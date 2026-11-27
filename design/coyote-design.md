@@ -2967,11 +2967,14 @@ link resolution on Linux so the running binary path is independent of
 **`Shell_Quote (Value : String) → String`:** Returns `Value` as one
 single-quoted POSIX shell word, escaping embedded apostrophes.
 
-**`Read_Whole_File (Path : String) → String`:** Reads the entire contents
-of `Path` as a `String` using `Stream_IO` chunk-based reading (8 KB buffer).
-Unlike `Ada.Text_IO.Get_Line` which recurses linearly with line length, this
-function handles arbitrarily long lines (including single-line JSON files)
-without stack overflow.  Returns `""` when `Path` is empty or does not exist.
+**`Read_Whole_File_Or_Raise (Path : String) → String`:** Reads the entire
+contents of `Path` using 8 KB `Stream_IO` chunks, without a line-length
+limit. GNAT's `shared=no` gives each read its own stream and file position,
+including when another reader has the same path open. I/O errors propagate
+so sandbox profile loading can distinguish unreadable files from bad JSON.
+
+**`Read_Whole_File (Path : String) → String`:** Uses the same reader, but
+returns `""` when the file cannot be read.
 
 **`Read_File_If_Exists (Path : String) → String`:** Thin wrapper that
 delegates to `Read_Whole_File`.  Preserved for backward compatibility.

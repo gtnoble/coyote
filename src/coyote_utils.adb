@@ -14,35 +14,45 @@ package body Coyote_Utils is
    --  Read the entire file at Path using Stream_IO chunk-based reading.
    --  Unlike Text_IO.Get_Line, this handles files with very long lines
    --  (including single-line JSON) without stack overflow.
-   function Read_Whole_File (Path : String) return String is
-      File    : Ada.Streams.Stream_IO.File_Type;
+   function Read_Whole_File_Or_Raise (Path : String) return String is
+      package Stream_IO renames Ada.Streams.Stream_IO;
+      Independent_Stream : constant String := "shared=no";
+      File    : Stream_IO.File_Type;
       Content : Unbounded_String;
       Buffer  : Ada.Streams.Stream_Element_Array (1 .. 8_192);
       pragma Suppress_Initialization (Buffer);
       Last : Ada.Streams.Stream_Element_Offset;
       use type Ada.Streams.Stream_Element_Offset;
    begin
-      if Path'Length = 0 or else not Ada.Directories.Exists (Path) then
-         return "";
-      end if;
+      --  GNAT's default rejects overlapping opens; shared=yes would use
+      --  the same stream and offset. Give each reader an independent one.
+      Stream_IO.Open (File, Stream_IO.In_File, Path,
+                      Form => Independent_Stream);
 
-      Ada.Streams.Stream_IO.Open (File, Ada.Streams.Stream_IO.In_File, Path);
-
+      Read_Chunks :
       loop
-         Ada.Streams.Stream_IO.Read (File, Buffer, Last);
-         exit when Last = 0;
+         Stream_IO.Read (File, Buffer, Last);
+         exit Read_Chunks when Last = 0;
          for I in 1 .. Last loop
             Append (Content, Character'Val (Buffer (I)));
          end loop;
-      end loop;
+      end loop Read_Chunks;
 
-      Ada.Streams.Stream_IO.Close (File);
+      Stream_IO.Close (File);
       return To_String (Content);
    exception
       when others =>
-         if Ada.Streams.Stream_IO.Is_Open (File) then
-            Ada.Streams.Stream_IO.Close (File);
+         if Stream_IO.Is_Open (File) then
+            Stream_IO.Close (File);
          end if;
+         raise;
+   end Read_Whole_File_Or_Raise;
+
+   function Read_Whole_File (Path : String) return String is
+   begin
+      return Read_Whole_File_Or_Raise (Path);
+   exception
+      when others =>
          return "";
    end Read_Whole_File;
 

@@ -7,6 +7,7 @@ with Ada.Characters.Handling;
 with Ada.Containers;
 with Ada.Directories;
 with Ada.Environment_Variables;
+with Ada.Exceptions;
 with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with Coyote_Utils;
@@ -269,30 +270,51 @@ package body LLM.Tools.Sandbox is
          raise Sandbox_Error with "unable to create sandbox profile";
    end Create_Profile;
 
-   function Load_Profile_Typed (Name : String) return Profile is
+   function Read_Profile_File (Name : String) return String is
       Path : constant String := Profile_Path (Name);
    begin
       if not Ada.Directories.Exists (Path)
         or else Ada.Directories.Kind (Path) /= Ada.Directories.Ordinary_File
       then
-         raise Sandbox_Error with "sandbox profile does not exist";
+         raise Sandbox_Error
+           with "sandbox profile '" & Name
+             & "' does not exist or is not a regular file";
       end if;
 
-      declare
-         Raw    : constant String := Coyote_Utils.Read_Whole_File (Path);
-         Parsed : constant GNATCOLL.JSON.Read_Result :=
-           GNATCOLL.JSON.Read (Raw);
-      begin
-         if not Parsed.Success then
-            raise Sandbox_Error with "malformed sandbox profile";
-         end if;
-         return Parse_Profile (Parsed.Value);
-      end;
+      return Coyote_Utils.Read_Whole_File_Or_Raise (Path);
    exception
       when Sandbox_Error =>
          raise;
-      when others        =>
-         raise Sandbox_Error with "unable to load sandbox profile";
+      when Ex : others   =>
+         raise Sandbox_Error
+           with "unable to read sandbox profile '" & Name & "': "
+             & Ada.Exceptions.Exception_Message (Ex);
+   end Read_Profile_File;
+
+   function Load_Profile_JSON
+     (Name : String) return GNATCOLL.JSON.JSON_Value
+   is
+      Raw    : constant String := Read_Profile_File (Name);
+      Parsed : constant GNATCOLL.JSON.Read_Result := GNATCOLL.JSON.Read (Raw);
+   begin
+      if not Parsed.Success then
+         raise Sandbox_Error
+           with "malformed sandbox profile '" & Name & "': "
+             & GNATCOLL.JSON.Format_Parsing_Error (Parsed.Error);
+      end if;
+      return Parsed.Value;
+   end Load_Profile_JSON;
+
+   function Load_Profile_Typed (Name : String) return Profile is
+   begin
+      return Parse_Profile (Load_Profile_JSON (Name));
+   exception
+      when Sandbox_Error =>
+         raise;
+      when Ex : others   =>
+         raise Sandbox_Error
+           with "unable to load sandbox profile '" & Name & "': "
+             & Ada.Exceptions.Exception_Message (Ex);
    end Load_Profile_Typed;
 
    procedure Copy_Profile (Source_Name : String; Target_Name : String) is
@@ -384,30 +406,7 @@ package body LLM.Tools.Sandbox is
 
    function Load_Profile (Name : String) return GNATCOLL.JSON.JSON_Value is
    begin
-      if not Is_Valid_Profile_Name (Name) then
-         return GNATCOLL.JSON.JSON_Null;
-      end if;
-
-      declare
-         Path : constant String := Profile_Path (Name);
-      begin
-         if not Ada.Directories.Exists (Path)
-           or else Ada.Directories.Kind (Path) /= Ada.Directories.Ordinary_File
-         then
-            return GNATCOLL.JSON.JSON_Null;
-         end if;
-
-         declare
-            Raw : constant String := Coyote_Utils.Read_Whole_File (Path);
-            Read_Result : constant GNATCOLL.JSON.Read_Result :=
-              GNATCOLL.JSON.Read (Raw);
-         begin
-            if not Read_Result.Success then
-               return GNATCOLL.JSON.JSON_Null;
-            end if;
-            return Read_Result.Value;
-         end;
-      end;
+      return Load_Profile_JSON (Name);
    exception
       when others =>
          return GNATCOLL.JSON.JSON_Null;

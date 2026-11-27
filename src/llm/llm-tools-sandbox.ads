@@ -53,8 +53,8 @@ package LLM.Tools.Sandbox is
    --  when no profiles exist or the sandbox directory is absent.
    function Available_Profiles return String_Vectors.Vector;
 
-   --  Load the legacy JSON representation.  Returns JSON_Null when the
-   --  profile is not found, invalid, or malformed.
+   --  Load the legacy JSON representation. Returns JSON_Null when the
+   --  profile is not found, invalid, malformed, or unreadable.
    function Load_Profile (Name : String) return GNATCOLL.JSON.JSON_Value;
 
    --  Build the bwrap argument list for the given profile and working
@@ -63,8 +63,8 @@ package LLM.Tools.Sandbox is
    --  relative paths, including ".", "..", and paths with mixed dot
    --  components, are normalized relative to Cwd
    --  and checked for existence; missing paths are silently skipped to match
-   --  sandshell's behaviour.  A non-empty invalid, missing, or malformed
-   --  profile raises Sandbox_Error.
+   --  sandshell's behaviour. A non-empty invalid, missing, malformed, or
+   --  unreadable profile raises Sandbox_Error.
    --
    --  The returned arguments are the bwrap-specific portion only
    --  (--ro-bind, --bind, --tmpfs directives).  The caller is

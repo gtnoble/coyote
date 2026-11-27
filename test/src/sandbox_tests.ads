@@ -32,6 +32,8 @@ package Sandbox_Tests is
    procedure Test_Load_Profile_Found (T : in out Test);
    procedure Test_Load_Profile_Not_Found (T : in out Test);
    procedure Test_Load_Profile_Bad_Json (T : in out Test);
+   procedure Test_Load_Profile_Already_Open (T : in out Test);
+   procedure Test_Shell_Rejects_Malformed_Profile (T : in out Test);
 
    --  ── Typed profile management tests ──────────────────────────────────
 

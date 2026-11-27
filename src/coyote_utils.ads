@@ -10,11 +10,11 @@ package Coyote_Utils is
    --  exist, or cannot be read.
    function Read_File_If_Exists (Path : String) return String;
 
-   --  Read the entire contents of Path as a String using Stream_IO.
-   --  Returns "" when Path is empty or does not exist.
-   --  Unlike Read_File_If_Exists, this does not use Text_IO.Get_Line
-   --  and therefore handles files with very long (or no) line breaks
-   --  without stack overflow.
+   --  Read the entire contents using an independent stream and no line
+   --  length limit. Propagates I/O exceptions (including for missing files).
+   function Read_Whole_File_Or_Raise (Path : String) return String;
+
+   --  Read the entire contents, or return "" if the file cannot be read.
    function Read_Whole_File (Path : String) return String;
 
    --  Return the absolute path of the executable image running this process.

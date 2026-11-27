@@ -1,5 +1,19 @@
 # Component Development Log — Core Agent
 
+## 2026-11-27 — Independent sandbox profile reads (PCR-147)
+
+Parallel shell workers now read profiles through independent GNAT streams,
+without sharing a file position or serializing shell execution. The common
+profile loader distinguishes I/O errors from JSON parsing errors; syntax
+errors include the profile name and line/column. The typed loader still
+blocks launch on failure, and the legacy JSON loader still returns null.
+
+The overlapping-open regression holds a default-mode stream open to force
+contention deterministically and verifies that the deny rule is retained.
+The shell regression confirms malformed JSON prevents launch. Both reproduced
+the old behavior; development builds and full Xvfb-backed AUnit passed
+1,151/1,151 with no failed assertions or unexpected errors.
+
 ## 2026-11-27 — Bound shell capture after cancellation (PCR-146)
 
 The shell executor supervises nonblocking stdin/output and direct-child exit

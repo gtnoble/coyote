@@ -9,6 +9,7 @@ with Ada.Containers;
 with Ada.Directories;
 with Ada.Environment_Variables;
 with Ada.Real_Time;
+with Ada.Streams.Stream_IO;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
@@ -157,6 +158,70 @@ package body Sandbox_Tests is
             "Load_Profile should return JSON_Null for bad JSON");
       end;
    end Test_Load_Profile_Bad_Json;
+
+   procedure Test_Load_Profile_Already_Open (T : in out Test) is
+      use LLM.Tools.Sandbox;
+      package Stream_IO renames Ada.Streams.Stream_IO;
+      Name : constant String := "already-open";
+      Path : constant String := Profiles_Dir & "/" & Name & ".json";
+      Home : constant String := To_String (T.Temp_Home);
+      Held : Stream_IO.File_Type;
+   begin
+      Write_File (Path, "{""denyRead"": ["".""]}");
+
+      --  A default GNAT open reserves the path until it closes. Hold it
+      --  throughout both loads so the overlap is not scheduler-dependent.
+      Stream_IO.Open (Held, Stream_IO.In_File, Path);
+      Check_Readers :
+      declare
+         Args : constant String_Vectors.Vector :=
+           Build_Bwrap_Args (Name, Home);
+         Raw  : constant GNATCOLL.JSON.JSON_Value := Load_Profile (Name);
+      begin
+         Assert
+           (Args.Contains ("--tmpfs") and then Args.Contains (Home),
+            "overlapping read should retain the denyRead rule");
+         Assert
+           (Raw.Kind = GNATCOLL.JSON.JSON_Object_Type
+            and then Raw.Has_Field ("denyRead"),
+            "legacy loader should also read an already-open profile");
+      end Check_Readers;
+      Stream_IO.Close (Held);
+   exception
+      when others =>
+         if Stream_IO.Is_Open (Held) then
+            Stream_IO.Close (Held);
+         end if;
+         raise;
+   end Test_Load_Profile_Already_Open;
+
+   procedure Test_Shell_Rejects_Malformed_Profile (T : in out Test) is
+      pragma Unreferenced (T);
+      Name       : constant String := "broken-profile";
+      Path       : constant String :=
+        LLM.Tools.Sandbox.Profiles_Dir & "/" & Name & ".json";
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+   begin
+      Write_File (Path, "{" & ASCII.LF & "  ""denyRead"": }");
+      LLM.Tools.Shell.Execute
+        (Args_Json       => "{""command"":""echo SHOULD_NOT_RUN""}",
+         Result          => Result,
+         Media_Type      => Media_Type,
+         Is_Error        => Is_Error,
+         Sandbox_Profile => Name);
+
+      Assert (Is_Error, "a malformed profile should block the command");
+      Assert
+        (Contains (To_String (Result), "malformed sandbox profile '" & Name
+                   & "'") and then Contains (To_String (Result), "2:"),
+         "expected a profile name and JSON position, got: "
+         & To_String (Result));
+      Assert
+        (not Contains (To_String (Result), "SHOULD_NOT_RUN"),
+         "shell command must not execute with a malformed profile");
+   end Test_Shell_Rejects_Malformed_Profile;
 
    --  ── Typed profile management ─────────────────────────────────────────
 
@@ -998,6 +1063,14 @@ package body Sandbox_Tests is
         (Sandbox_Caller.Create
            ("Sandbox Load_Profile returns JSON_Null for bad JSON",
             Sandbox_Tests.Test_Load_Profile_Bad_Json'Access));
+      Result.Add_Test
+        (Sandbox_Caller.Create
+           ("Sandbox overlapping profile reads retain rules",
+            Sandbox_Tests.Test_Load_Profile_Already_Open'Access));
+      Result.Add_Test
+        (Sandbox_Caller.Create
+           ("Sandbox malformed profile blocks shell launch",
+            Sandbox_Tests.Test_Shell_Rejects_Malformed_Profile'Access));
       Result.Add_Test
         (Sandbox_Caller.Create
            ("Sandbox Build_Bwrap_Args returns empty for empty profile",

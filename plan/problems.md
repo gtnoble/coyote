@@ -3,6 +3,23 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-147 — Parallel shell calls misreport a valid sandbox profile
+
+- **Date reported and resolved in development:** 2026-11-27
+- **Category:** Code, Test
+- **Priority:** 3-Moderate (retrying the call separately works).
+- **Cause:** GNAT's default stream open can reject a second overlapping
+  open of the same path. The file reader converted the I/O exception to an
+  empty string, which the profile loader reported as malformed JSON.
+- **Correction:** Give each read an independent GNAT stream. Use a strict
+  read for profile loading so I/O errors retain their cause and JSON syntax
+  errors identify the profile and source position. Invalid or unreadable
+  profiles still prevent shell launch.
+- **Verification:** Both new tests failed before the fix, then passed. They
+  hold a valid profile open while checking its rules and verify that bad
+  JSON blocks shell launch. Development builds passed; full Xvfb-backed
+  AUnit: 1,151/1,151.
+
 ## PCR-146 — Shell tool remains Running after its timeout
 
 - **Date reported and resolved in development:** 2026-11-27
