@@ -2916,8 +2916,9 @@ package body Coyote_App_Frontend_GUI_Tests is
       Canvas, Inspector : Gtk.Window.Gtk_Window;
       Tree : Gtk.Tree_View.Gtk_Tree_View;
       Model : Gtk_Tree_Model;
-      Add_Button : Gtk.Widget.Gtk_Widget;
-      Saved : Rev.Workspace;
+      Add_Button      : Gtk.Widget.Gtk_Widget;
+      Card_Add_Button : Gtk.Widget.Gtk_Widget;
+      Saved           : Rev.Workspace;
       Assets : Disk.Raster_Set;
       Status : Coyote_Canvas.Store.Result;
 
@@ -2934,6 +2935,9 @@ package body Coyote_App_Frontend_GUI_Tests is
          Details := Find_Canvas_Widget
            (Gtk.Widget.Gtk_Widget (Main_Window (F)), "coyote-tool-details");
          Assert (Details /= null, "Tool card provides View Details");
+         Card_Add_Button := Find_Canvas_Widget
+           (Gtk.Widget.Gtk_Widget (Main_Window (F)),
+            "coyote-tool-add-to-canvas");
          Gtk.Button.Gtk_Button (Details).Clicked;
          Inspector := Canvas_Toplevel ("tool-detail-window");
          Assert (Inspector /= null, "Tool Call Details opens");
@@ -3026,9 +3030,17 @@ package body Coyote_App_Frontend_GUI_Tests is
       end;
       F.Set_Session_Identity
         (To_String (A), To_String (Session_Dir), To_String (Session_Path));
+      F.Begin_Request ("Reuse the tool ID in a new request");
+      F.Begin_Tool ("shell", "{}", To_String (A), "saved-image");
+      F.End_Tool ("saved-image", Coyote_App.Frontend.Success, JPEG, "image/jpeg");
       Show_Details;
+      Assert (Card_Add_Button /= null
+              and then Card_Add_Button.Get_Sensitive
+              and then Gtk.Button.Gtk_Button (Card_Add_Button).Get_Label =
+                "Add to Canvas",
+              "Eligible replayed card offers Add to Canvas");
       Assert (Canvas_Window (F) = null, "Inspecting alone does not open Canvas");
-      Click_Add;
+      Gtk.Button.Gtk_Button (Card_Add_Button).Clicked;
       Read_Tree;
       Assert (N_Children (Model) = 0, "Lazy load and import do not block GTK");
       Wait_Roots (1);
@@ -3086,10 +3098,21 @@ package body Coyote_App_Frontend_GUI_Tests is
       end;
       Open_Inspector (B, "/tmp/no-such-image.png", "");
       Assert (Add_Button = null, "A path in tool text is not an image result");
+      Assert (Card_Add_Button = null,
+              "Text-only tool card has no Add to Canvas action");
       Open_Inspector (B, PNG, "image/webp");
       Assert (Add_Button = null, "Unsupported image formats do not offer Add");
+      Assert (Card_Add_Button = null,
+              "Unsupported image card has no Add to Canvas action");
       Open_Inspector (B, PNG, "image/png", Coyote_App.Frontend.Error);
       Assert (Add_Button = null, "Failed calls do not offer Add");
+      Assert (Card_Add_Button = null,
+              "Failed tool card has no Add to Canvas action");
+      Open_Inspector (B, "", "image/png");
+      Assert (Add_Button = null,
+              "Successful empty results do not offer Add");
+      Assert (Card_Add_Button = null,
+              "Empty image card has no Add to Canvas action");
       Open_Inspector (B, PNG, "image/jpeg");
       Click_Add;
       Read_Tree;
@@ -3113,7 +3136,12 @@ package body Coyote_App_Frontend_GUI_Tests is
       Gtk.Menu_Item.Gtk_Menu_Item (Control ("canvas-new")).Activate;
       Tree.Get_Selection.Select_Iter (Get_Iter_First (Model));
       Open_Inspector (B, JPEG, "image/jpeg");
-      Click_Add;
+      Assert (Card_Add_Button /= null
+              and then Card_Add_Button.Get_Sensitive
+              and then Gtk.Button.Gtk_Button (Card_Add_Button).Get_Label =
+                "Add to Canvas",
+              "Eligible live card offers Add to Canvas");
+      Gtk.Button.Gtk_Button (Card_Add_Button).Clicked;
       Wait_Roots (2);
       Assert (Tree.Get_Selection.Iter_Is_Selected (Get_Iter_First (Model))
               and then Attachment_Count (F) = 0,
@@ -3125,6 +3153,18 @@ package body Coyote_App_Frontend_GUI_Tests is
       begin
          Control ("coyote-canvas-drawing-area").Get_Size_Request (W, H);
          Assert (W = 11 and then H = 7, "JPEG retains its original geometry");
+      end;
+      Canvas.Hide;
+      F.Set_Session_Identity (To_String (A));
+      Drain_Events;
+      Gtk.Button.Gtk_Button (Card_Add_Button).Clicked;
+      declare
+         Feedback : constant Gtk.Widget.Gtk_Widget := Find_Canvas_Widget
+           (Card_Add_Button.Get_Parent, "coyote-tool-canvas-feedback");
+      begin
+         Assert (Feedback /= null and then Feedback.Get_Visible
+                 and then not Canvas.Get_Visible,
+                 "A retained card cannot open the replacement Canvas");
       end;
       F.Request_Shutdown;
       Main_Window (F).Destroy;

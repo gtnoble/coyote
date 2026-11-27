@@ -593,6 +593,11 @@ package body Coyote_GUI.Tool_Detail_Window is
          Context.Feedback.Show;
    end On_Add_Image_Clicked;
 
+   function Can_Add_Image (Info : Coyote_GUI.Tool_Info) return Boolean is
+     (Info.Completed and then Info.Result_Status = Success
+      and then Length (Info.Result_Text) > 0
+      and then To_String (Info.Media_Type) in "image/png" | "image/jpeg");
+
    procedure Show
      (Info        : Coyote_GUI.Tool_Info;
       Main_Window : not null access Gtk.Window.Gtk_Window_Record'Class;
@@ -698,10 +703,7 @@ package body Coyote_GUI.Tool_Detail_Window is
       else
          Add_Text_View (Result_Box, Result, "tool-detail-result");
       end if;
-      if On_Add_Image /= null and then Info.Completed
-        and then Info.Result_Status = Success and then Result'Length > 0
-        and then To_String (Info.Media_Type) in "image/png" | "image/jpeg"
-      then
+      if On_Add_Image /= null and then Can_Add_Image (Info) then
          declare
             Add_Button : Gtk.Button.Gtk_Button;
             Feedback : Gtk_Label;

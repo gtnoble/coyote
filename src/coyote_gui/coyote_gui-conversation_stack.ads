@@ -219,6 +219,7 @@ private
       Card_Box             : Gtk.Box.Gtk_Box;
       Thumbnail            : Gtk.Image.Gtk_Image;
       Detail_Index         : Positive;
+      Canvas_Binding       : Natural;
    end record;
 
    package Tool_Detail_Vectors is new Ada.Containers.Vectors

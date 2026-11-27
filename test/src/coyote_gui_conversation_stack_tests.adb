@@ -592,6 +592,15 @@ package body Coyote_GUI_Conversation_Stack_Tests is
       null;
    end Ignore_Response_Capture;
 
+   function Ignore_Tool_Import
+     (Parent : Gtk.Window.Gtk_Window; Binding : Natural;
+      Data : Unbounded_String; Media_Type : String) return Boolean
+   is
+      pragma Unreferenced (Parent, Binding, Data, Media_Type);
+   begin
+      return True;
+   end Ignore_Tool_Import;
+
    procedure Test_Actions_Fit_Narrow_Transcript (T : in out Test) is
       Width : constant Glib.Gint := 636;
       Long_Value : constant String (1 .. 80) := (others => 'W');
@@ -610,11 +619,29 @@ package body Coyote_GUI_Conversation_Stack_Tests is
             "transcript action fits at" & Width'Image & ": "
             & Gtk.Button.Gtk_Button (Button).Get_Label);
       end Check_Button;
+      function Child_Named (Box : Gtk.Box.Gtk_Box; Name : String)
+        return Gtk.Widget.Gtk_Widget
+      is
+         use Gtk.Widget.Widget_List;
+         Children : Glist := Box.Get_Children;
+         Node     : Glist := First (Children);
+         Found    : Gtk.Widget.Gtk_Widget;
+      begin
+         Search : while Node /= Null_List loop
+            Found := Get_Data (Node);
+            exit Search when Found.Get_Name = Name;
+            Found := null;
+            Node := Next (Node);
+         end loop Search;
+         Free (Children);
+         return Found;
+      end Child_Named;
    begin
       if not T.Display_Available then
          return;
       end if;
       T.Parent.Set_Default_Size (Width, 520);
+      Set_Tool_Image_Handler (T.Stack.all, Ignore_Tool_Import'Access, 0);
       Set_Response_Capture_Handler
         (T.Stack.all, Ignore_Response_Capture'Access);
       Begin_Request (T.Stack.all, "request", Prompt);
@@ -625,13 +652,22 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          Session_Id => "session",
          Tool_Id    => "wide-tool");
       End_Tool (T.Stack.all, "wide-tool", Error, Long_Value);
+      Begin_Tool
+        (C          => T.Stack.all,
+         Name       => "shell",
+         Args       => "{""command"":""" & Long_Value & """}",
+         Session_Id => "session",
+         Tool_Id    => "image-tool");
+      End_Tool
+        (T.Stack.all, "image-tool", Success,
+         "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4"
+         & "z8DAAMIg4j8QMAAAM94G+lX/f/AAAAAASUVORK5CYII=", "image/png");
       Append_Text (T.Stack.all, "response");
       declare
          Section : constant Gtk.Box.Gtk_Box := Gtk.Box.Gtk_Box
            (Active_Text_View (T.Stack.all).Get_Parent);
-         Children : Gtk.Widget.Widget_List.Glist;
-         Node : Gtk.Widget.Widget_List.Glist;
-         Canvas_Button : Gtk.Widget.Gtk_Widget := null;
+         Card : constant Gtk.Box.Gtk_Box := Gtk.Box.Gtk_Box
+           (Tool_Action_Box (T.Stack.all, "image-tool").Get_Parent);
       begin
          End_Response (T.Stack.all);
          Append_Turn_Footer (T.Stack.all, "step", Step_Footer);
@@ -639,23 +675,9 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          T.Parent.Show_All;
          Drain_Gtk_Events;
 
-         Children := Section.Get_Children;
-         Node := Gtk.Widget.Widget_List.First (Children);
-         Find_Button : while Node /= Gtk.Widget.Widget_List.Null_List loop
-            declare
-               Child : constant Gtk.Widget.Gtk_Widget :=
-                 Gtk.Widget.Widget_List.Get_Data (Node);
-            begin
-               if Child.Get_Name = "coyote-response-add-to-canvas" then
-                  Canvas_Button := Child;
-                  exit Find_Button;
-               end if;
-            end;
-            Node := Gtk.Widget.Widget_List.Next (Node);
-         end loop Find_Button;
-         Gtk.Widget.Widget_List.Free (Children);
-         Check_Button (Canvas_Button);
+         Check_Button (Child_Named (Section, "coyote-response-add-to-canvas"));
          Check_Button (Gtk.Widget.Gtk_Widget (Fork_Button (T.Stack.all)));
+         Check_Button (Child_Named (Card, "coyote-tool-add-to-canvas"));
       end;
    end Test_Actions_Fit_Narrow_Transcript;
 

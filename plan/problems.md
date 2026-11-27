@@ -3,6 +3,20 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-148 — Add tool images to Canvas directly from result cards
+
+- **Date reported and resolved in development:** 2026-11-27
+- **Category:** Enhancement, Code, Test, Help
+- **Priority:** 4-Minor (Tool Call Details already offers the action).
+- **Authorization:** User approved implementation of the card shortcut.
+- **Change:** Offer Add to Canvas on successful PNG/JPEG tool result
+  cards as well as in Details. Reuse the card's captured image and
+  session binding and keep Canvas import semantics unchanged.
+- **Verification:** Live and replayed imports, original pixels, reused
+  tool IDs, stale bindings, result eligibility, and the 636-pixel layout
+  passed automated checks. Full Xvfb-backed AUnit: 1,151/1,151. GTK
+  interactions (9/9), runner containment, and Help checks passed.
+
 ## PCR-147 — Parallel shell calls misreport a valid sandbox profile
 
 - **Date reported and resolved in development:** 2026-11-27

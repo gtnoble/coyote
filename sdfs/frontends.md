@@ -1,5 +1,19 @@
 # Component Development Log — Frontends
 
+## 2026-11-27 — Add tool images to Canvas from result cards (PCR-148)
+
+Successful PNG and JPEG result cards offer Add to Canvas above the preview.
+The card resolves its own recorded image and binding, including after a
+later request reuses the tool ID. This uses the same importer and eligibility
+rules as Tool Call Details without widening the existing action row.
+
+Developer verification: both development builds passed; display-backed
+AUnit passed 1,151/1,151; GTK interactions passed 9/9; and runner containment
+and Help validation passed. The focused regressions cover the 636-pixel
+layout, saved PNG pixels, live JPEG dimensions, stale binding, and exclusion
+of text, failed, empty, and unsupported results. No independent visual
+acceptance was performed.
+
 ## 2026-11-26 — Preserve older tool call details (PCR-145)
 
 Each View Details button now opens its own card's arguments, status, and

@@ -17,6 +17,9 @@ package Coyote_GUI.Tool_Detail_Window is
       Data : Ada.Strings.Unbounded.Unbounded_String;
       Media_Type : String) return Boolean;
 
+   --  Eligibility based on captured metadata; Canvas validates the bytes.
+   function Can_Add_Image (Info : Coyote_GUI.Tool_Info) return Boolean;
+
    --  Show a modeless co-primary snapshot of Info, transient for Main_Window.
    --  Metadata and actions remain fixed; arguments and result scroll in
    --  separate resizable panes. Each window remains independent until closed.

@@ -73,6 +73,7 @@ package body Coyote_GUI.Conversation_Stack is
    use type Gdk.Pixbuf.Gdk_Pixbuf;
    use type GNAT.OS_Lib.File_Descriptor;
    use type Coyote_GUI.Math_Element.Instance_Access;
+   use type Tool_Detail_Window.Image_Handler;
    use type Gtk.Window.Gtk_Window;
    use type Ada.Real_Time.Time;
    use type Ada.Real_Time.Time_Span;
@@ -949,6 +950,75 @@ package body Coyote_GUI.Conversation_Stack is
       end if;
    end On_Detail_Clicked;
 
+   type Tool_Image_Context is record
+      Detail   : Detail_Context;
+      Feedback : Gtk.Label.Gtk_Label;
+   end record;
+
+   package Tool_Image_Callback is new Gtk.Handlers.User_Callback
+     (Gtk.Button.Gtk_Button_Record, Tool_Image_Context);
+
+   procedure On_Tool_Image_Clicked
+     (Button : access Gtk.Button.Gtk_Button_Record'Class;
+      Data   : Tool_Image_Context)
+   is
+      pragma Unreferenced (Button);
+      C : constant Instance_Access := Data.Detail.Stack;
+   begin
+      if C = null or else C.Main_Window = null
+        or else C.Tool_Image_Handler = null
+        or else Data.Detail.Detail_Index > C.Tool_Details.Last_Index
+      then
+         return;
+      end if;
+      declare
+         Info : constant Tool_Detail_Vectors.Constant_Reference_Type :=
+           C.Tool_Details.Constant_Reference (Data.Detail.Detail_Index);
+      begin
+         if C.Tool_Image_Handler.all
+           (C.Main_Window, Data.Detail.Binding, Info.Result_Text,
+            To_String (Info.Media_Type))
+         then
+            Data.Feedback.Hide;
+         else
+            Data.Feedback.Set_Text
+              ("This result cannot be added to the current Canvas.");
+            Data.Feedback.Show;
+         end if;
+      end;
+   exception
+      when others =>
+         Data.Feedback.Set_Text ("Could not add the result to Canvas.");
+         Data.Feedback.Show;
+   end On_Tool_Image_Clicked;
+
+   procedure Add_Tool_Image_Action
+     (C : in out Instance; Tool_Value : Tool_Entry)
+   is
+      Button   : Gtk.Button.Gtk_Button;
+      Feedback : Gtk.Label.Gtk_Label;
+   begin
+      Gtk.Button.Gtk_New (Button, "Add to Canvas");
+      Button.Set_Name ("coyote-tool-add-to-canvas");
+      Button.Set_Halign (Gtk.Widget.Align_Start);
+      Button.Set_Tooltip_Text ("Add the full-size image as a Canvas Original");
+      Gtk.Label.Gtk_New (Feedback, "");
+      Feedback.Set_Name ("coyote-tool-canvas-feedback");
+      Feedback.Set_Xalign (0.0);
+      Feedback.Set_Line_Wrap (True);
+      Feedback.Set_Line_Wrap_Mode (Pango.Enums.Pango_Wrap_Word_Char);
+      Feedback.Set_No_Show_All (True);
+      Tool_Image_Callback.Connect
+        (Button, Gtk.Button.Signal_Clicked, On_Tool_Image_Clicked'Access,
+         (Detail => (Stack        => C'Unchecked_Access,
+                     Detail_Index => Tool_Value.Detail_Index,
+                     Binding      => Tool_Value.Canvas_Binding),
+          Feedback => Feedback));
+      Tool_Value.Card_Box.Pack_Start (Button, False, False, 0);
+      Tool_Value.Card_Box.Pack_Start (Feedback, False, False, 0);
+      Button.Show;
+   end Add_Tool_Image_Action;
+
    procedure On_Tool_Abort_Clicked
      (Button : access Gtk.Button.Gtk_Button_Record'Class;
       Data   : Tool_Action_Context)
@@ -1821,7 +1891,8 @@ package body Coyote_GUI.Conversation_Stack is
           Action_Box           => Action_Box,
           Card_Box             => Box,
           Thumbnail            => null,
-          Detail_Index         => C.Tool_Details.Last_Index));
+          Detail_Index         => C.Tool_Details.Last_Index,
+          Canvas_Binding       => C.Canvas_Image_Binding));
       C.Tool_Flow.Insert (Frame, -1);
       Show_Contents (C);
       if Initial_Status = Coyote_GUI.Running then
@@ -1941,6 +2012,12 @@ package body Coyote_GUI.Conversation_Stack is
         ("Status: " & Tool_Status_Text
            (Status, (if Media_Type'Length > 0 then "" else Result),
             Running => False));
+      C.Tool_Details.Replace_Element (Tool_Value.Detail_Index, Info);
+      if C.Tool_Image_Handler /= null
+        and then Tool_Detail_Window.Can_Add_Image (Info)
+      then
+         Add_Tool_Image_Action (C, Tool_Value);
+      end if;
       if Media_Type'Length >= 6
         and then Media_Type (Media_Type'First .. Media_Type'First + 5)
           = "image/"
@@ -1951,7 +2028,6 @@ package body Coyote_GUI.Conversation_Stack is
       Tool_Value.Abort_Button.Set_Sensitive (False);
       Tool_Value.Abort_Message_Button.Set_Sensitive (False);
       Tool_Value.Details.Set_Sensitive (True);
-      C.Tool_Details.Replace_Element (Tool_Value.Detail_Index, Info);
       C.Tools.Replace (Tool_Id, Tool_Value);
       Stop_Timer_If_Idle (C);
    end End_Tool;
