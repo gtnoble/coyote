@@ -47,6 +47,12 @@ package body Coyote_Signal_Shutdown_Tests is
       Run_Worker ("escalate");
    end Test_Second_Signal_Escalates;
 
+   procedure Test_Shutdown_Detached_Writer (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Worker ("detached-writer");
+   end Test_Shutdown_Detached_Writer;
+
    package Coyote_Signal_Shutdown_Caller is new AUnit.Test_Caller (Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
@@ -61,6 +67,10 @@ package body Coyote_Signal_Shutdown_Tests is
         (Coyote_Signal_Shutdown_Caller.Create
            ("Coyote.Signal_Shutdown second signal escalates",
             Test_Second_Signal_Escalates'Access));
+      Result.Add_Test
+        (Coyote_Signal_Shutdown_Caller.Create
+           ("Coyote.Signal_Shutdown bounds detached output writer",
+            Test_Shutdown_Detached_Writer'Access));
       return Result;
    end Suite;
 

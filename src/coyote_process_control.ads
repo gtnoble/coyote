@@ -51,6 +51,9 @@ package Coyote_Process_Control is
    --  True after the first SIGTERM shutdown sequence has begun.
    function Shutdown_Requested return Boolean;
 
+   --  True once the shutdown monitor has sent the final SIGKILL pass.
+   function Shutdown_Escalated return Boolean;
+
    --  Stop the signal monitor during ordinary UI-driven shutdown.
    procedure Stop_Monitor;
    function Monitor_Should_Stop return Boolean;

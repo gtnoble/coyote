@@ -2,6 +2,11 @@
 --  Project: coyote
 
 with Ada.Command_Line;
+with Ada.Directories;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Coyote_Temp_Files;
+with GNAT.OS_Lib;
+with LLM.Tools.Shell;
 with Ada.Exceptions;
 with Ada.Real_Time;
 with Ada.Text_IO;
@@ -94,6 +99,67 @@ procedure Signal_Shutdown_Worker is
       return Ada.Real_Time.To_Duration (Finished - Started);
    end Seconds_Elapsed;
 
+   procedure Check_Detached_Writer is
+      use type LLM.Tools.Shell.Execution_Status;
+      Marker       : Unbounded_String;
+      FD           : GNAT.OS_Lib.File_Descriptor;
+      First        : Boolean;
+      End_Of_Start : Ada.Real_Time.Time;
+   begin
+      Coyote_Temp_Files.Create (FD, Marker);
+      GNAT.OS_Lib.Close (FD);
+      Coyote_Temp_Files.Delete (To_String (Marker));
+      Coyote_Process_Control.Set_Grace_Seconds (1);
+      declare
+         task Executor;
+         task body Executor is
+            Result, Media_Type : Unbounded_String;
+            Is_Error           : Boolean;
+            Status             : LLM.Tools.Shell.Execution_Status;
+         begin
+            --  The orphan retains stderr until it exits on its own.
+            LLM.Tools.Shell.Execute_With_Status
+              (Args_Json  => "{""command"":""setsid -f sh -c 'sleep 6' "
+                 & ">/dev/null; touch '" & To_String (Marker) & "'""}",
+               Result     => Result,
+               Media_Type => Media_Type,
+               Is_Error   => Is_Error,
+               Status     => Status);
+            if not Is_Error or else Status /= LLM.Tools.Shell.Aborted then
+               Outcome.Record_Failure ("expected shell shutdown abort");
+            end if;
+         exception
+            when E : others =>
+               Outcome.Record_Failure (Ada.Exceptions.Exception_Message (E));
+         end Executor;
+      begin
+         End_Of_Start := Ada.Real_Time.Clock + Ada.Real_Time.Seconds (2);
+         while not Ada.Directories.Exists (To_String (Marker)) loop
+            if Ada.Real_Time.Clock >= End_Of_Start then
+               raise Program_Error with "shell did not write ready marker";
+            end if;
+            delay 0.01;
+         end loop;
+         Coyote_Process_Control.Begin_Shutdown (First);
+         declare
+            Started : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
+         begin
+            Coyote_Process_Control.Complete_Shutdown;
+            if Seconds_Elapsed (Started, Ada.Real_Time.Clock) >= 3.0 then
+               raise Program_Error with "shutdown waited for detached writer";
+            end if;
+         end;
+      end;
+      Coyote_Temp_Files.Delete (To_String (Marker));
+      if Outcome.Failed then
+         raise Program_Error with Outcome.Message;
+      end if;
+   exception
+      when others =>
+         Coyote_Temp_Files.Delete (To_String (Marker));
+         raise;
+   end Check_Detached_Writer;
+
    Mode : constant String :=
      (if Ada.Command_Line.Argument_Count = 1
       then Ada.Command_Line.Argument (1) else "");
@@ -104,6 +170,12 @@ procedure Signal_Shutdown_Worker is
    Accepted : Boolean;
    Second : Escalator;
 begin
+   if Mode = "detached-writer" then
+      Gate.Release (False);
+      Check_Detached_Writer;
+      return;
+   end if;
+
    if Mode /= "grace" and then Mode /= "escalate" then
       Gate.Release (False);
       Ada.Text_IO.Put_Line (Ada.Text_IO.Standard_Error, "invalid mode");

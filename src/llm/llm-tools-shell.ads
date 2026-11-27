@@ -20,7 +20,7 @@ package LLM.Tools.Shell is
    --  Args_Json must provide a required string field "command" and may
    --  provide an optional string field "description" (ignored by the
    --  executor), an optional string field "stdin" whose value is written to
-   --  the command's standard input before reading output, and an optional
+   --  the command's standard input while reading output, and an optional
    --  string field "media_type".
    --
    --  When "media_type" is non-empty the command's stdout is treated as raw
@@ -32,11 +32,11 @@ package LLM.Tools.Shell is
    --
    --  When "stdin" is absent or empty the command reads from /dev/null.
    --
-   --  When "timeout" is present and positive the command is automatically
-   --  terminated after that many seconds.  SIGTERM is sent first, followed
-   --  by the configured shell termination grace period and SIGKILL if the
-   --  process group is still running.  The combined output collected up to
-   --  that point is returned as Result with a timeout notice appended.
+   --  A positive "timeout" covers stdin delivery, output capture and child
+   --  exit. At expiry the tool sends SIGTERM, waits the configured grace
+   --  period if still active, then sends SIGKILL. Timeout and manual abort
+   --  return the output captured so far with a termination notice, without
+   --  requiring detached output writers to close the pipe.
    --  A timeout of 0 or a missing / non-integer "timeout" field disables
    --  the timer (the default: no per-command time limit).
    --

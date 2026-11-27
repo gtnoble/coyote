@@ -91,6 +91,40 @@ package body LLM_Tools_Tests is
          "output should contain the text piped through stdin");
    end Test_Shell_Stdin_Piped;
 
+   procedure Test_Shell_Stdin_Large (T : in out Test) is
+      pragma Unreferenced (T);
+      Input      : constant String (1 .. 131_072) := (others => 'x');
+      Result     : Unbounded_String;
+      Is_Error   : Boolean;
+      Media_Type : Unbounded_String;
+   begin
+      LLM.Tools.Shell.Execute
+        (Args_Json  => "{""command"":""cat"",""timeout"":4,""stdin"":"""
+           & Input & """}",
+         Result     => Result,
+         Media_Type => Media_Type,
+         Is_Error   => Is_Error);
+      Assert (not Is_Error and then To_String (Result) = Input,
+              "large stdin and stdout must flow concurrently without loss");
+   end Test_Shell_Stdin_Large;
+
+   procedure Test_Shell_Stdin_Closed (T : in out Test) is
+      pragma Unreferenced (T);
+      Input      : constant String (1 .. 131_072) := (others => 'x');
+      Result     : Unbounded_String;
+      Is_Error   : Boolean;
+      Media_Type : Unbounded_String;
+   begin
+      LLM.Tools.Shell.Execute
+        (Args_Json  => "{""command"":""exec <&-; sleep 0.2; echo ready"","
+           & """timeout"":4,""stdin"":""" & Input & """}",
+         Result     => Result,
+         Media_Type => Media_Type,
+         Is_Error   => Is_Error);
+      Assert (not Is_Error and then Contains (To_String (Result), "ready"),
+              "child closing stdin must not interrupt output capture");
+   end Test_Shell_Stdin_Closed;
+
    procedure Test_Shell_Stdin_Empty_Ignored (T : in out Test) is
       pragma Unreferenced (T);
 
@@ -845,6 +879,101 @@ package body LLM_Tools_Tests is
          raise;
    end Test_Shell_Timeout_Escalates_After_Grace;
 
+   Detached_Writer : constant String :=
+     "setsid -f sh -c 'sleep 5; echo late >&2' >/dev/null; echo ready";
+
+   procedure Check_Bounded_Timeout
+     (Command : String; Input : String := "")
+   is
+      use Ada.Real_Time;
+      Result      : Unbounded_String;
+      Media_Type  : Unbounded_String;
+      Is_Error    : Boolean;
+      Status      : LLM.Tools.Shell.Execution_Status;
+      Saved_Grace : constant Natural := Coyote_Process_Control.Grace_Seconds;
+      Start       : constant Time := Clock;
+   begin
+      Coyote_Process_Control.Set_Grace_Seconds (1);
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json   => "{""command"":""" & Command & """,""timeout"":1,"
+           & """stdin"":""" & Input & """}",
+         Result      => Result,
+         Media_Type  => Media_Type,
+         Is_Error    => Is_Error,
+         Status      => Status);
+      Coyote_Process_Control.Set_Grace_Seconds (Saved_Grace);
+
+      Assert (Is_Error and then Status = LLM.Tools.Shell.Timed_Out,
+              "expected a timeout, got: " & To_String (Result));
+      Assert (Ada.Strings.Fixed.Index (To_String (Result), "ready") in
+                1 .. Ada.Strings.Fixed.Index (To_String (Result), "timed out"),
+              "partial output must precede the timeout notice");
+      Assert (not Contains (To_String (Result), "late"),
+              "a detached writer must not keep capture open");
+      Assert (To_Duration (Clock - Start) < 4.0,
+              "timeout should return before the fixture exits at 5 seconds");
+   exception
+      when others =>
+         Coyote_Process_Control.Set_Grace_Seconds (Saved_Grace);
+         raise;
+   end Check_Bounded_Timeout;
+
+   procedure Test_Shell_Timeout_Detached_Writer (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Check_Bounded_Timeout (Detached_Writer);
+   end Test_Shell_Timeout_Detached_Writer;
+
+   procedure Test_Shell_Timeout_After_Output_EOF (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Check_Bounded_Timeout
+        ("echo ready; exec >/dev/null 2>&1; exec sleep 5");
+   end Test_Shell_Timeout_After_Output_EOF;
+
+   procedure Test_Shell_Timeout_Blocked_Stdin (T : in out Test) is
+      pragma Unreferenced (T);
+      Input : constant String (1 .. 131_072) := (others => 'x');
+   begin
+      Check_Bounded_Timeout ("echo ready; sleep 5; cat >/dev/null", Input);
+   end Test_Shell_Timeout_Blocked_Stdin;
+
+   procedure Test_Shell_Abort_Detached_Writer (T : in out Test) is
+      pragma Unreferenced (T);
+      use Ada.Real_Time;
+      Flag        : aliased LLM.Tools.Abort_Flag;
+      Result      : Unbounded_String;
+      Media_Type  : Unbounded_String;
+      Is_Error    : Boolean;
+      Status      : LLM.Tools.Shell.Execution_Status;
+      Start       : constant Time := Clock;
+   begin
+      declare
+         task Canceller;
+         task body Canceller is
+         begin
+            delay 0.5;
+            Flag.Set;
+         end Canceller;
+      begin
+         LLM.Tools.Shell.Execute_With_Status
+           (Args_Json   => "{""command"":""" & Detached_Writer & """}",
+            Result      => Result,
+            Media_Type  => Media_Type,
+            Is_Error    => Is_Error,
+            Status      => Status,
+            Abort_Flg   => Flag'Access);
+      end;
+
+      Assert (Is_Error and then Status = LLM.Tools.Shell.Aborted,
+              "expected an abort with no timeout configured");
+      Assert (Contains (To_String (Result), "ready")
+                and then not Contains (To_String (Result), "late"),
+              "abort must retain early output but not wait for the writer");
+      Assert (To_Duration (Clock - Start) < 2.5,
+              "manual abort must not wait for the detached writer to exit");
+   end Test_Shell_Abort_Detached_Writer;
+
    package LLM_Tools_Caller is new AUnit.Test_Caller (LLM_Tools_Tests.Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
@@ -1010,6 +1139,31 @@ package body LLM_Tools_Tests is
         (LLM_Tools_Caller.Create
            ("LLM.Tools.Shell abort preserves stdout emitted before kill",
             LLM_Tools_Tests.Test_Shell_Abort_Preserves_Stdout'Access));
+
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell large stdin and stdout flow concurrently",
+            Test_Shell_Stdin_Large'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell early stdin closure preserves output",
+            Test_Shell_Stdin_Closed'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell timeout bounds detached output writer",
+            Test_Shell_Timeout_Detached_Writer'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell timeout bounds wait after output EOF",
+            Test_Shell_Timeout_After_Output_EOF'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell timeout bounds a blocked stdin write",
+            Test_Shell_Timeout_Blocked_Stdin'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell abort bounds detached output writer",
+            Test_Shell_Abort_Detached_Writer'Access));
 
       return Result;
    end Suite;

@@ -305,8 +305,13 @@ package body Coyote_Process_Trees is
             Reachable : constant PID_Array :=
               Descendants (Root_Pid, Records);
          begin
-            Ignored := C_Kill
-              (Interfaces.C.int (-Root_Pid), Interfaces.C.int (Signal));
+            if C_Kill (Interfaces.C.int (-Root_Pid),
+                       Interfaces.C.int (Signal)) /= 0
+            then
+               --  Cancellation can arrive before the new child runs setsid.
+               Ignored := C_Kill
+                 (Interfaces.C.int (Root_Pid), Interfaces.C.int (Signal));
+            end if;
             for Position in Reachable'Range loop
                declare
                   Child : constant Integer := Reachable (Position);
@@ -331,8 +336,12 @@ package body Coyote_Process_Trees is
          --  Discovery is best effort.  Even allocation failure must not
          --  prevent root-group signalling or the caller's escalation pass.
          if Root_Pid > 1 and then Signal >= 0 then
-            Ignored := C_Kill
-              (Interfaces.C.int (-Root_Pid), Interfaces.C.int (Signal));
+            if C_Kill (Interfaces.C.int (-Root_Pid),
+                       Interfaces.C.int (Signal)) /= 0
+            then
+               Ignored := C_Kill
+                 (Interfaces.C.int (Root_Pid), Interfaces.C.int (Signal));
+            end if;
          end if;
    end Signal_Group_Tree;
 

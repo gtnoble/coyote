@@ -3,6 +3,23 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-146 — Shell tool remains Running after its timeout
+
+- **Date reported and resolved in development:** 2026-11-27
+- **Category:** Code, Test
+- **Priority:** 2-Serious (a hung tool can also prevent Abort or shutdown).
+- **Cause:** Child signalling did not interrupt capture when a detached
+  descendant retained a writer. EOF could instead disable the timer before
+  child exit, and the initial stdin write could block before it started.
+- **Correction:** Poll nonblocking parent-side pipes while checking the
+  monotonic deadline, abort, and child state. Preserve TERM grace and immediate
+  manual abort; after forced termination stop waiting for pipe EOF and return
+  captured output. Keep the direct child registered until it has been reaped.
+- **Verification:** Four new timeout/abort tests failed on the original code.
+  Seven added regressions now pass, including large/closed stdin and isolated
+  process-wide shutdown. Full Xvfb-backed AUnit: 1,149/1,149; GTK interactions:
+  9/9; runner containment self-test and strict C11 checks passed.
+
 ## PCR-145 — Older tool cards open an empty details window
 
 - **Date reported and resolved in development:** 2026-11-26

@@ -512,7 +512,7 @@ not wait for the complete user turn.
 | `LLM.Providers.Codex` | OpenAI Codex subscription provider (ChatGPT backend) | `src/llm/llm-providers-codex.ads/.adb` |
 | `LLM.Providers.Codex.Catalogue` | Live Codex model catalogue with 24-hour disk cache | `src/llm/llm-providers-codex-catalogue.ads/.adb` |
 | `LLM.Tools` | Abort_Flag, Pause_Flag, Tool_Descriptor | `src/llm/llm-tools.ads/.adb` |
-| `LLM.Tools.Shell` | Built-in shell tool and tracked process-group execution | `src/llm/llm-tools-shell.ads/.adb` |
+| `LLM.Tools.Shell` | Built-in shell tool and tracked process-group execution | `src/llm/llm-tools-shell.ads/.adb`; native pipe polling and I/O in `src/coyote_shell_io.c` |
 | `LLM.Tools.Sandbox` | Sandbox profile discovery and bwrap arg construction | `src/llm/llm-tools-sandbox.ads/.adb` |
 | `Coyote_Process_Control` | SIGTERM bridge, shell process-group registry, persistence freeze, and escalation | `src/coyote_process_control.ads/.adb`, `src/coyote_signal_bridge.c/.h` |
 | `Coyote_Process_Trees` | Complete chunked `/proc` stat-record reads (64 KiB maximum), parsing, snapshots, breadth-first descendant traversal, and process-group tree signalling | `src/coyote_process_trees.ads/.adb`; native `pid_t` kill/getpgid adapters in `src/coyote_signal_bridge.c/.h` |
@@ -1363,19 +1363,22 @@ a delayed response; connect-timeout has no separate timing-specific AUnit test.
    disposition before executing either `bwrap` or `$SHELL -lc command`.
 4. Register the returned process-group leader before releasing the reservation;
    a shutdown racing `Start` signals the newly registered group immediately.
-5. Write `stdin` content to the child's stdin if non-empty and read combined
-   stdout/stderr.
+5. Poll the parent-side pipes and transfer stdin and stdout/stderr in
+   nonblocking chunks. The child-facing descriptors remain blocking.
 6. If `media_type` non-empty: base64-encode the raw bytes; set `Media_Type`.
 7. If result exceeds `LLM.Tools.Temp_File.Result_Threshold`: call
    `LLM.Tools.Temp_File.Truncated` before returning.
 8. Set `Is_Error := exit_code /= 0`; unregister the group on every cleanup path.
 
-For a positive `timeout`, a local supervisor races the timeout against the
-abort flag.  Timeout sends SIGTERM through `Coyote_Process_Control.Signal_Group`,
-waits the configured grace interval, and sends SIGKILL to the process group and
-nested descendants if the command remains active.  Manual abort retains its
-immediate SIGKILL policy.  The direct child is reaped exactly once before the
-process group is unregistered.
+The I/O loop checks a positive monotonic `timeout` and the abort flag between
+bounded polls and chunks. It observes child exit without reaping and treats
+it independently of output EOF. Timeout sends SIGTERM through
+`Coyote_Process_Control.Signal_Group` and allows the configured grace before
+SIGKILL. Manual abort outside process-wide shutdown sends SIGKILL immediately.
+After forced termination, the executor returns captured output and a notice
+without waiting for EOF from detached writers. Without timeout or cancellation,
+normal completion still waits for both child exit and output EOF. The direct
+child is reaped exactly once before the process group is unregistered.
 
 **Process-wide shutdown:** `Coyote_Process_Control` receives SIGTERM through
 an async-signal-safe self-pipe. Its deferred monitor freezes persistence,
@@ -3620,8 +3623,10 @@ individually.
 The first SIGTERM freezes new JSONL writes, requests agent cancellation, sends
 SIGTERM to all registered groups and nested shell-launched coyote groups, waits
 0 through 30 configured seconds, then sends SIGKILL and waits for group cleanup.
-A second observed SIGTERM bypasses the grace interval. GUI Stop requests direct
-agent cancellation. GUI window-close and File → Exit use the frontend shutdown
+The completed SIGKILL pass lets shell executors release any still-open output
+pipe before reaping and unregistering. A second observed SIGTERM bypasses the
+grace interval. GUI Stop requests direct agent cancellation. GUI window-close
+and File → Exit use the frontend shutdown
 operation, which requests direct cancellation, stops the monitor, wakes the
 prompt queue, and stops update producers. The callbacks then quit GTK.
 

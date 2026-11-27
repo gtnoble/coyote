@@ -1,5 +1,20 @@
 # Component Development Log — Core Agent
 
+## 2026-11-27 — Bound shell capture after cancellation (PCR-146)
+
+The shell executor supervises nonblocking stdin/output and direct-child exit
+in the same monotonic-deadline loop. Output EOF no longer stops supervision,
+and cancellation no longer waits for a detached writer to release the pipe.
+TERM grace, abort notices, partial capture, and single reaping are retained.
+Process-wide shutdown releases stuck capture after the monitor's SIGKILL pass.
+
+The original executor failed the four timing/cancellation regressions at
+about five seconds each. The corrected development builds pass all seven new
+regressions, including successful large/closed stdin and isolated shutdown.
+Full Xvfb-backed AUnit passes 1,149/1,149 from `test/`; GTK interactions pass
+9/9 and the containment self-test and strict C11 checks pass. This verifies
+the failure mode with synthetic subprocesses, not a replay of the Wine launch.
+
 ## 2026-11-22 — Canvas capability notes and executable path
 
 Provider requests describe Attach → Send for image-capable GUI root

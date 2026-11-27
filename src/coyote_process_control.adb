@@ -34,6 +34,8 @@ package body Coyote_Process_Control is
       entry Wait_For_Groups;
       procedure Begin_Shutdown (First : out Boolean);
       function Shutdown_Requested return Boolean;
+      procedure Mark_Shutdown_Escalated;
+      function Shutdown_Escalated return Boolean;
       procedure Stop_Monitor;
       function Monitor_Should_Stop return Boolean;
 
@@ -47,6 +49,7 @@ package body Coyote_Process_Control is
       Groups             : Group_Array := (others => 0);
       Group_Count        : Natural     := 0;
       Shutdown           : Boolean     := False;
+      Escalated          : Boolean     := False;
       Monitor_Stop       : Boolean     := False;
       Persistence_Frozen : Boolean     := False;
       Freeze_Requested   : Boolean     := False;
@@ -130,6 +133,16 @@ package body Coyote_Process_Control is
       begin
          return Shutdown;
       end Shutdown_Requested;
+
+      procedure Mark_Shutdown_Escalated is
+      begin
+         Escalated := True;
+      end Mark_Shutdown_Escalated;
+
+      function Shutdown_Escalated return Boolean is
+      begin
+         return Escalated;
+      end Shutdown_Escalated;
 
       procedure Stop_Monitor is
       begin
@@ -257,6 +270,7 @@ package body Coyote_Process_Control is
          end loop;
       end if;
       Signal_All (SIGKILL_Signal);
+      State.Mark_Shutdown_Escalated;
       Wait_For_Groups;
    end Complete_Shutdown;
 
@@ -264,6 +278,11 @@ package body Coyote_Process_Control is
    begin
       return State.Shutdown_Requested;
    end Shutdown_Requested;
+
+   function Shutdown_Escalated return Boolean is
+   begin
+      return State.Shutdown_Escalated;
+   end Shutdown_Escalated;
 
    procedure Stop_Monitor is
    begin

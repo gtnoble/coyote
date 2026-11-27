@@ -15,6 +15,8 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Coyote_Temp_Files;
 with GNATCOLL.JSON;
 with GNATCOLL.OS.FS;        use GNATCOLL.OS.FS;
+with Interfaces.C;          use Interfaces.C;
+
 with LLM.Tools.Sandbox;
 with Coyote_Process_Control;
 with GNATCOLL.OS.Process;   use GNATCOLL.OS.Process;
@@ -25,6 +27,32 @@ package body LLM.Tools.Shell is
 
    --  Local process-group signalling is provided by Coyote_Process_Control.
    Default_Shell : constant String := "/bin/sh";
+
+   --  Native pipe operations leave the child-facing descriptors blocking.
+   IO_ERROR    : constant int := -1;
+   IO_QUANTUM  : constant int := 50;
+
+   function Set_Nonblocking (FD : File_Descriptor) return int
+     with Import, Convention => C,
+       External_Name => "coyote_shell_nonblocking";
+
+   function Poll (Output, Input : File_Descriptor; Timeout_MS : int)
+     return int
+     with Import, Convention => C, External_Name => "coyote_shell_poll";
+   --  Return a readiness mask (bit 0 output, bit 1 input), or IO_ERROR.
+   --  A negative descriptor is ignored.
+
+   function Read_Chunk
+     (FD : File_Descriptor; Buffer : System.Address; Size : size_t)
+     return int
+     with Import, Convention => C, External_Name => "coyote_shell_read";
+
+   function Write_Chunk
+     (FD : File_Descriptor; Buffer : System.Address; Size : size_t)
+     return int
+     with Import, Convention => C, External_Name => "coyote_shell_write";
+   --  Chunk operations return a byte count, -1 on error, -2 to retry, or
+   --  zero at EOF (read) or when the peer closed stdin (write).
 
    --  Standard base64 alphabet (RFC 4648, Table 1).
    Base64_Alphabet : constant String :=
@@ -237,8 +265,9 @@ package body LLM.Tools.Shell is
       Timeout_P.Set_Field
         ("description",
          "Optional wall-clock timeout in seconds. When positive the"
-         & " command is automatically terminated after that many seconds."
-         & " The output collected up to that point is returned with a"
+         & " command is sent SIGTERM after that many seconds, then SIGKILL"
+         & " after the configured grace period if needed. Output captured"
+         & " so far is returned with a"
          & " timeout notice appended. Omit, or use 0, for no time limit.");
       Props.Set_Field ("command", Command);
       Props.Set_Field ("description", Desc_P);
@@ -347,7 +376,6 @@ package body LLM.Tools.Shell is
             Handle          : Process_Handle   := Invalid_Handle;
             Args            : Argument_List;
             Chunk           : String (1 .. 4_096);
-            Bytes_Read      : Integer;
             Exit_Code       : Integer          := 0;
             Output          : Unbounded_String;
             Diagnostic      : Unbounded_String;
@@ -355,6 +383,9 @@ package body LLM.Tools.Shell is
             Has_Stdin_Text  : Boolean          := False;
             Stdin_Text      : Unbounded_String := Null_Unbounded_String;
             Timeout_Seconds : Integer          := 0;
+            Deadline        : Ada.Real_Time.Time := Ada.Real_Time.Time_Last;
+            Grace_End       : Ada.Real_Time.Time := Ada.Real_Time.Time_Last;
+            Terminated_By   : Execution_Status   := Completed;
             Stdin_R         : File_Descriptor  := Invalid_FD;
             Stdin_W         : File_Descriptor  := Invalid_FD;
             Requested_Mime  : Unbounded_String := Null_Unbounded_String;
@@ -362,52 +393,13 @@ package body LLM.Tools.Shell is
             Waited          : Boolean          := False;
             Registered      : Boolean          := False;
 
-            protected type Termination_State is
-               procedure Mark_Timeout;
-               procedure Mark_Aborted;
-               procedure Mark_Killed;
-               function Timed_Out return Boolean;
-               function Aborted return Boolean;
-               function Killed return Boolean;
-            private
-               Timeout_Fired : Boolean := False;
-               Abort_Fired   : Boolean := False;
-               Kill_Fired    : Boolean := False;
-            end Termination_State;
-
-            protected body Termination_State is
-               procedure Mark_Timeout is
-               begin
-                  Timeout_Fired := True;
-               end Mark_Timeout;
-
-               procedure Mark_Aborted is
-               begin
-                  Abort_Fired := True;
-               end Mark_Aborted;
-
-               procedure Mark_Killed is
-               begin
-                  Kill_Fired := True;
-               end Mark_Killed;
-
-               function Timed_Out return Boolean is
-               begin
-                  return Timeout_Fired;
-               end Timed_Out;
-
-               function Aborted return Boolean is
-               begin
-                  return Abort_Fired;
-               end Aborted;
-
-               function Killed return Boolean is
-               begin
-                  return Kill_Fired;
-               end Killed;
-            end Termination_State;
-
-            Termination : Termination_State;
+            procedure Close_FD (FD : in out File_Descriptor) is
+            begin
+               if FD /= Invalid_FD then
+                  Close (FD);
+                  FD := Invalid_FD;
+               end if;
+            end Close_FD;
 
             procedure Reap_Child is
             begin
@@ -441,35 +433,12 @@ package body LLM.Tools.Shell is
                   Registered := False;
                end if;
 
-               if Output_R /= Invalid_FD then
-                  Close (Output_R);
-                  Output_R := Invalid_FD;
-               end if;
-
-               if Output_W /= Invalid_FD then
-                  Close (Output_W);
-                  Output_W := Invalid_FD;
-               end if;
-
-               if Null_In /= Invalid_FD then
-                  Close (Null_In);
-                  Null_In := Invalid_FD;
-               end if;
-
-               if Stdin_R /= Invalid_FD then
-                  Close (Stdin_R);
-                  Stdin_R := Invalid_FD;
-               end if;
-
-               if Stdin_W /= Invalid_FD then
-                  Close (Stdin_W);
-                  Stdin_W := Invalid_FD;
-               end if;
-
-               if Diagnostic_W /= Invalid_FD then
-                  Close (Diagnostic_W);
-                  Diagnostic_W := Invalid_FD;
-               end if;
+               Close_FD (Output_R);
+               Close_FD (Output_W);
+               Close_FD (Null_In);
+               Close_FD (Stdin_R);
+               Close_FD (Stdin_W);
+               Close_FD (Diagnostic_W);
 
                Coyote_Temp_Files.Delete (To_String (Diagnostic_Path));
             end Cleanup;
@@ -544,15 +513,16 @@ package body LLM.Tools.Shell is
             Open_Pipe (Output_R, Output_W);
 
             if Has_Stdin_Text then
-               --  Open a pipe whose write end the parent fills after Start.
-               --  Note: this pattern is safe for stdin content that fits in
-               --  the OS pipe buffer (typically 64 KB on Linux).  Larger
-               --  payloads are handled correctly because the child begins
-               --  consuming stdin as soon as it starts, and the parent
-               --  drains stdout immediately afterward.
                Open_Pipe (Stdin_R, Stdin_W);
             else
                Null_In := Open (Null_File, Read_Mode);
+            end if;
+            if Set_Nonblocking (Output_R) = IO_ERROR
+              or else (Has_Stdin_Text
+                       and then Set_Nonblocking (Stdin_W) = IO_ERROR)
+            then
+               raise GNATCOLL.OS.OS_Error
+                 with "cannot set nonblocking shell pipes";
             end if;
 
             --  Place setsid outside the optional bwrap wrapper.  The PID
@@ -605,9 +575,14 @@ package body LLM.Tools.Shell is
                Env             : Environment_Dict;
                package Importer renames Coyote_Canvas.Import_Service;
             begin
-               Env.Include (Importer.SOCKET_ENV, To_String (Canvas_Target.Path));
+               Env.Include (Importer.SOCKET_ENV,
+                            To_String (Canvas_Target.Path));
                Env.Include (Importer.TOKEN_ENV,
                             To_String (Canvas_Target.Capability));
+               if Timeout_Seconds > 0 then
+                  Deadline := Ada.Real_Time.Clock
+                    + Ada.Real_Time.Seconds (Timeout_Seconds);
+               end if;
                Coyote_Process_Control.Begin_Launch (Launch_Accepted);
                if not Launch_Accepted then
                   Set_Error
@@ -645,242 +620,141 @@ package body LLM.Tools.Shell is
                end;
             end;
 
-            --  The child has inherited the read end of the stdin pipe; the
-            --  parent no longer needs it.  Write the stdin content and close
-            --  the write end so the child receives EOF when done reading.
-            if Has_Stdin_Text then
-               Close (Stdin_R);
-               Stdin_R := Invalid_FD;
-               Write (Stdin_W, To_String (Stdin_Text));
-               Close (Stdin_W);
-               Stdin_W := Invalid_FD;
-            else
-               Close (Null_In);
-               Null_In := Invalid_FD;
-            end if;
+            Close_FD (Stdin_R);
+            Close_FD (Null_In);
+            Close_FD (Output_W);
+            Close_FD (Diagnostic_W);
 
-            Close (Output_W);
-            Output_W := Invalid_FD;
-            if Diagnostic_W /= Invalid_FD then
-               Close (Diagnostic_W);
-               Diagnostic_W := Invalid_FD;
-            end if;
-
-            --  When a timeout is requested, the supervisor sends SIGTERM
-            --  at expiry, waits the configured grace period, and sends
-            --  SIGKILL to the process group if it is still running.  Manual
-            --  abort retains immediate SIGKILL.  The child runs under
-            --  setsid(1), so Signal_Group also covers nested descendants.
-            --  The supervisor is cancelled as soon as the read loop
-            --  completes.
-            if Timeout_Seconds > 0 then
-               declare
-                  task Timer;
-                  task body Timer is
-                     Deadline  : Ada.Real_Time.Time;
-                     Timed_Out : Boolean := False;
-                  begin
-                     --  Manual abort retains its immediate KILL policy.
-                     if Abort_Flg /= null then
-                        select
-                           Abort_Flg.Wait_Requested;
-                           Termination.Mark_Aborted;
-                           if not Coyote_Process_Control.Shutdown_Requested
-                           then
-                              Coyote_Process_Control.Signal_Group
-                                (Integer (Handle),
-                                 Coyote_Process_Control.SIGKILL_Signal);
-                              Termination.Mark_Killed;
-                           end if;
-                        or
-                           delay Duration (Timeout_Seconds);
-                           Timed_Out := True;
-                        end select;
-                     else
-                        delay Duration (Timeout_Seconds);
-                        Timed_Out := True;
-                     end if;
-
-                     if Timed_Out then
-                        Termination.Mark_Timeout;
-                        if not Coyote_Process_Control.Shutdown_Requested then
-                           --  Allow a TERM-aware command to exit cleanly.
-                           Coyote_Process_Control.Signal_Group
-                             (Integer (Handle),
-                              Coyote_Process_Control.SIGTERM_Signal);
-                           Deadline :=
-                             Ada.Real_Time.Clock
-                             + Ada.Real_Time.Seconds
-                               (Integer
-                                  (Coyote_Process_Control.Grace_Seconds));
-                           if Abort_Flg /= null then
-                              select
-                                 Abort_Flg.Wait_Requested;
-                                 Termination.Mark_Aborted;
-                                 if not Coyote_Process_Control
-                                     .Shutdown_Requested
-                                 then
-                                    Coyote_Process_Control.Signal_Group
-                                      (Integer (Handle),
-                                       Coyote_Process_Control.SIGKILL_Signal);
-                                    Termination.Mark_Killed;
-                                 end if;
-                              or
-                                 delay until Deadline;
-                              end select;
-                           else
-                              delay until Deadline;
-                           end if;
-                           if not Coyote_Process_Control.Shutdown_Requested
-                             and then not Termination.Aborted
-                           then
-                              Coyote_Process_Control.Signal_Group
-                                (Integer (Handle),
-                                 Coyote_Process_Control.SIGKILL_Signal);
-                              Termination.Mark_Killed;
-                           end if;
-                        end if;
-                     end if;
-                  exception
-                     when others =>
-                        null;
-                  end Timer;
-               begin
-                  Read_Loop :
-                  loop
-                     begin
-                        Bytes_Read := Read (Output_R, Chunk);
-                     exception
-                        when others =>
-                           if Termination.Killed or else Termination.Timed_Out
-                             or else Termination.Aborted
-                           then
-                              --  Termination released the output pipe;
-                              --  read() returning 0 is handled below.
-                              exit Read_Loop;
-                           end if;
-                           raise;
-                     end;
-                     exit Read_Loop when Bytes_Read <= 0;
-                     Append (Output, Chunk (1 .. Bytes_Read));
-                  end loop Read_Loop;
-
-                  abort Timer;
-               end;
-
-            else
-               --  When an abort flag is provided, spawn an Abort_Watcher
-               --  task that sends SIGKILL to the child's process group
-               --  as soon as the flag is set.  The child runs under
-               --  setsid(1), so kill(-Handle, SIGKILL) kills the shell
-               --  and all descendants, unblocking any blocked read().
-               if Abort_Flg /= null then
+            --  EOF and child exit are independent. Keep the PID unreaped
+            --  while draining so any group can still be signalled safely.
+            --  Neither idle nor continuously ready pipes bypass the checks.
+            declare
+               Stdin_Sent : Natural := 0;
+               Stdin_Size : constant Natural := Length (Stdin_Text);
+            begin
+               Pump : loop
                   declare
-                     Aborted : Boolean := False;
-
-                     task Abort_Watcher;
-                     task body Abort_Watcher is
-                     begin
-                        Abort_Flg.Wait_Requested;
-                        Aborted := True;
-                        --  kill(-Handle, SIGKILL) kills the setsid child's
-                        --  process group (shell + descendants).  The kernel
-                        --  closes the pipe's write-end → blocked read()
-                        --  returns EOF immediately.
-                        if not Coyote_Process_Control.Shutdown_Requested then
+                     Now : constant Ada.Real_Time.Time := Ada.Real_Time.Clock;
+                     Child_Exited : constant Boolean :=
+                       State (Handle) /= RUNNING;
+                     Shutting_Down : constant Boolean :=
+                       Coyote_Process_Control.Shutdown_Requested;
+                     Ready, Count : int;
+                  begin
+                     if Abort_Flg /= null and then Abort_Flg.Requested then
+                        Terminated_By := Aborted;
+                        if not Shutting_Down then
                            Coyote_Process_Control.Signal_Group
                              (Integer (Handle),
                               Coyote_Process_Control.SIGKILL_Signal);
-                           Termination.Mark_Killed;
+                           exit Pump;
                         end if;
-                     end Abort_Watcher;
-                  begin
-                     Read_Output_Loop :
-                     loop
+                     end if;
+
+                     if Child_Exited then
+                        Close_FD (Stdin_W);
+                        exit Pump when Output_R = Invalid_FD;
+                     end if;
+
+                     if Shutting_Down then
+                        --  The process-wide monitor owns TERM/KILL ordering.
+                        Close_FD (Stdin_W);
+                        if Coyote_Process_Control.Shutdown_Escalated then
+                           Terminated_By := Aborted;
+                           exit Pump;
+                        end if;
+                     else
+                        if Terminated_By /= Timed_Out and then Now >= Deadline
+                        then
+                           Terminated_By := Timed_Out;
+                           Coyote_Process_Control.Signal_Group
+                             (Integer (Handle),
+                              Coyote_Process_Control.SIGTERM_Signal);
+                           Grace_End := Ada.Real_Time.Clock
+                             + Ada.Real_Time.Seconds
+                               (Integer
+                                  (Coyote_Process_Control.Grace_Seconds));
+                           Close_FD (Stdin_W);
+                        end if;
+                        if Terminated_By = Timed_Out
+                          and then Ada.Real_Time.Clock >= Grace_End
+                        then
+                           Coyote_Process_Control.Signal_Group
+                             (Integer (Handle),
+                              Coyote_Process_Control.SIGKILL_Signal);
+                           exit Pump;
+                        end if;
+                     end if;
+
+                     Ready := Poll (Output_R, Stdin_W, IO_QUANTUM);
+                     if Ready = IO_ERROR then
+                        raise GNATCOLL.OS.OS_Error
+                          with "cannot poll shell pipes";
+                     end if;
+                     if Ready mod 2 = 1 then
+                        Count := Read_Chunk
+                          (Output_R, Chunk'Address, Chunk'Length);
+                        if Count = IO_ERROR then
+                           raise GNATCOLL.OS.OS_Error
+                             with "cannot read shell output";
+                        elsif Count = 0 then
+                           Close_FD (Output_R);
+                        elsif Count > 0 then
+                           Append (Output, Chunk (1 .. Integer (Count)));
+                        end if;
+                     end if;
+                     if Ready >= 2 then
+                        declare
+                           Input : constant String := Slice
+                             (Stdin_Text, Stdin_Sent + 1,
+                              Stdin_Sent + Natural'Min
+                                (Chunk'Length, Stdin_Size - Stdin_Sent));
                         begin
-                           Bytes_Read := Read (Output_R, Chunk);
-                        exception
-                           when others =>
-                              if Aborted then
-                                 --  Child killed by Abort_Watcher →
-                                 --  expected error; read() returning 0
-                                 --  is handled by the Bytes_Read exit.
-                                 exit Read_Output_Loop;
-                              end if;
-                              raise;
+                           Count := Write_Chunk
+                             (Stdin_W, Input'Address, Input'Length);
                         end;
-                        exit Read_Output_Loop when Bytes_Read <= 0;
-                        Append (Output, Chunk (1 .. Bytes_Read));
-                     end loop Read_Output_Loop;
-
-                     abort Abort_Watcher;
+                        if Count = IO_ERROR then
+                           raise GNATCOLL.OS.OS_Error
+                             with "cannot write shell stdin";
+                        elsif Count = 0 then
+                           Close_FD (Stdin_W);
+                        elsif Count > 0 then
+                           Stdin_Sent := Stdin_Sent + Natural (Count);
+                           if Stdin_Sent = Stdin_Size then
+                              Close_FD (Stdin_W);
+                           end if;
+                        end if;
+                     end if;
                   end;
-               else
-                  No_Abort_Read_Loop :
-                  loop
-                     Bytes_Read := Read (Output_R, Chunk);
-                     exit No_Abort_Read_Loop when Bytes_Read <= 0;
-                     Append (Output, Chunk (1 .. Bytes_Read));
-                  end loop No_Abort_Read_Loop;
-               end if;
-            end if;
+               end loop Pump;
+            end;
 
-            --  If timed out, return the result after graceful termination.
-            if Termination.Timed_Out and then not Termination.Aborted then
-               Close (Output_R);
-               Output_R := Invalid_FD;
-               Reap_Child;
-               --  Preserve partial stdout/stderr as the result so the
-               --  model sees how much work the command completed before
-               --  the timeout expired.
-               Is_Error   := True;
-               Status     := Timed_Out;
-               Media_Type := Null_Unbounded_String;
-               if Length (Output) > 0 then
-                  Append (Output, ASCII.LF);
-                  Append
-                    (Output,
-                     "[command timed out after"
-                     & Integer'Image (Timeout_Seconds) & " seconds]");
-                  Result := Output;
-               else
-                  Result :=
-                    To_Unbounded_String
-                      ("[command timed out after"
-                       & Integer'Image (Timeout_Seconds)
-                       & " seconds -- no output]");
-               end if;
-               Cleanup;
-               return;
-            end if;
-
-            --  If aborted, terminate the child process before waiting.
-            if Abort_Flg /= null and then Abort_Flg.Requested then
-               Close (Output_R);
-               Output_R := Invalid_FD;
-               Reap_Child;
-               --  Preserve partial stdout/stderr as the result so the
-               --  model sees how much work the command completed before
-               --  the abort signal arrived.
-               Is_Error   := True;
-               Status     := Aborted;
-               Media_Type := Null_Unbounded_String;
-               if Length (Output) > 0 then
-                  Append (Output, ASCII.LF);
-                  Append (Output, "[command was aborted]");
-                  Result := Output;
-               else
-                  Result :=
-                    To_Unbounded_String ("[command was aborted -- no output]");
-               end if;
-               Cleanup;
-               return;
-            end if;
-
-            Close (Output_R);
-            Output_R := Invalid_FD;
-
+            --  After forced termination, do not wait for pipe EOF: an
+            --  orphaned writer may outlive the whole registered group.
+            Close_FD (Output_R);
+            Close_FD (Stdin_W);
             Reap_Child;
+
+            if Terminated_By = Timed_Out or else Terminated_By = Aborted then
+               declare
+                  Notice : constant String :=
+                    (if Terminated_By = Aborted then "command was aborted"
+                     else "command timed out after"
+                     & Integer'Image (Timeout_Seconds) & " seconds");
+               begin
+                  Is_Error := True;
+                  Status := Terminated_By;
+                  if Length (Output) > 0 then
+                     Append (Output, ASCII.LF & "[" & Notice & "]");
+                     Result := Output;
+                  else
+                     Result := To_Unbounded_String
+                       ("[" & Notice & " -- no output]");
+                  end if;
+               end;
+               Cleanup;
+               return;
+            end if;
 
             if Length (Diagnostic_Path) > 0 then
                Diagnostic :=
