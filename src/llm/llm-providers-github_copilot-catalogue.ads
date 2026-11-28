@@ -21,6 +21,10 @@ package LLM.Providers.GitHub_Copilot.Catalogue is
       Supports_Tools      : Boolean                                := True;
       Supports_Images     : Boolean                                := False;
       Reasoning           : Boolean                                := False;
+      --  Derived comma-separated input-mode list ("text" or
+      --  "text,image"); empty when unreported.
+      Input_Modes         : Ada.Strings.Unbounded.Unbounded_String :=
+        Ada.Strings.Unbounded.Null_Unbounded_String;
       Max_Thinking_Budget : Natural                                := 0;
       Min_Thinking_Budget : Natural                                := 0;
       Supports_Anthropic  : Boolean                                := False;

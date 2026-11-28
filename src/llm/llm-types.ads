@@ -104,6 +104,13 @@ package LLM.Types is
       Cache_Write : Long_Float := 0.0;
    end record;
 
+   --  Canonical comma-separated input-mode list for a model.  Known
+   --  mode classes are ordered text, image, audio, video, file; MIME
+   --  type tokens map onto those classes (any unknown MIME type and
+   --  "pdf" fold into file); unknown tokens are preserved after the
+   --  known classes.  Empty input yields an empty string.
+   function Canonical_Input_Modes (Modes : String) return String;
+
    --  One complete conversation message.
    --  Timestamp stores the raw ISO-8601 string used by session files and
    --  provider APIs.

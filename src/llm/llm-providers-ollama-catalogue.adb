@@ -212,6 +212,15 @@ package body LLM.Providers.Ollama.Catalogue is
          then
            Value.Get ("vision").Get
          else False);
+      Modes : constant String :=
+        (if
+           Value.Kind = GNATCOLL.JSON.JSON_Object_Type
+           and then Value.Has_Field ("input_modes")
+           and then Value.Get ("input_modes").Kind
+             = GNATCOLL.JSON.JSON_String_Type
+         then
+           Value.Get ("input_modes").Get
+         else "");
    begin
       return
         (Model_Id        => To_Unbounded_String (Id),
@@ -220,7 +229,8 @@ package body LLM.Providers.Ollama.Catalogue is
          Max_Tokens      => 16_384,
          Reasoning       => Has_Reason,
          Supports_Tools  => True,
-         Supports_Images => Has_Vis);
+         Supports_Images => Has_Vis,
+         Input_Modes     => To_Unbounded_String (Modes));
    end Parse_Model;
 
    procedure Parse_Models
@@ -321,11 +331,14 @@ package body LLM.Providers.Ollama.Catalogue is
         (Model_Name :     String;
          Ctx        : out Natural;
          Has_Reason : out Boolean;
-         Has_Vis    : out Boolean)
+         Has_Vis    : out Boolean;
+         In_Modes   : out Unbounded_String)
       is
          Body_Text : Unbounded_String;
          Hdrs      : LLM.HTTP.Header_List;
          St        : Natural := 0;
+         Has_Text  : Boolean := False;
+         Has_Aud   : Boolean := False;
 
          procedure On_Chunk_Show (Chunk : String) is
          begin
@@ -369,6 +382,7 @@ package body LLM.Providers.Ollama.Catalogue is
                Caps_Array : GNATCOLL.JSON.JSON_Array;
                MI_Obj     : GNATCOLL.JSON.JSON_Value;
             begin
+               In_Modes := Null_Unbounded_String;
                if Show_Root.Has_Field ("capabilities")
                  and then Show_Root.Get ("capabilities").Kind
                    = GNATCOLL.JSON.JSON_Array_Type
@@ -383,10 +397,35 @@ package body LLM.Providers.Ollama.Catalogue is
                         if Cap = "thinking" then
                            Has_Reason := True;
                         elsif Cap = "vision" then
-                           Has_Vis := True;
+                           Has_Vis  := True;
+                           Has_Text := True;
+                        elsif Cap = "image" then
+                           Has_Text := True;
+                        elsif Cap = "audio" then
+                           Has_Text := True;
+                           Has_Aud  := True;
                         end if;
                      end;
                   end loop;
+               end if;
+
+               --  Map the documented /api/show capability vocabulary
+               --  (ollama/ollama types/model/capability.go) onto coarse
+               --  input modes: "vision" means image input and "audio"
+               --  means audio input; text is implied when any input
+               --  capability is present.
+               if Has_Text or else Has_Vis or else Has_Aud then
+                  declare
+                     Modes : Unbounded_String := To_Unbounded_String ("text");
+                  begin
+                     if Has_Vis then
+                        Append (Modes, ",image");
+                     end if;
+                     if Has_Aud then
+                        Append (Modes, ",audio");
+                     end if;
+                     In_Modes := Modes;
+                  end;
                end if;
 
                if Show_Root.Has_Field ("model_info")
@@ -426,6 +465,7 @@ package body LLM.Providers.Ollama.Catalogue is
             Ctx        := 128_000;
             Has_Reason := False;
             Has_Vis    := False;
+            In_Modes   := Null_Unbounded_String;
       end Fetch_Show_Detail;
    begin
       Models.Clear;
@@ -466,6 +506,7 @@ package body LLM.Providers.Ollama.Catalogue is
          Ctx              : Natural;
          Has_Reason       : Boolean;
          Has_Vis          : Boolean;
+         In_Modes         : Unbounded_String;
          Enriched_Entries : GNATCOLL.JSON.JSON_Array          :=
            GNATCOLL.JSON.Empty_Array;
       begin
@@ -476,7 +517,8 @@ package body LLM.Providers.Ollama.Catalogue is
                Name_Str : constant String := Get_String_Field (Item, "name");
             begin
                if Name_Str'Length > 0 then
-                  Fetch_Show_Detail (Name_Str, Ctx, Has_Reason, Has_Vis);
+                  Fetch_Show_Detail
+                    (Name_Str, Ctx, Has_Reason, Has_Vis, In_Modes);
                   declare
                      Entry_Obj : constant GNATCOLL.JSON.JSON_Value :=
                        GNATCOLL.JSON.Create_Object;
@@ -485,6 +527,7 @@ package body LLM.Providers.Ollama.Catalogue is
                      Entry_Obj.Set_Field ("context", Long_Integer (Ctx));
                      Entry_Obj.Set_Field ("reasoning", Has_Reason);
                      Entry_Obj.Set_Field ("vision", Has_Vis);
+                     Entry_Obj.Set_Field ("input_modes", To_String (In_Modes));
                      GNATCOLL.JSON.Append (Enriched_Entries, Entry_Obj);
                   end;
                end if;

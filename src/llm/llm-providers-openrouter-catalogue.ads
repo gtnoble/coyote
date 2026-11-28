@@ -19,6 +19,9 @@ package LLM.Providers.OpenRouter.Catalogue is
       Supports_Tools   : Boolean    := True;
       Supports_Images  : Boolean    := False;
       Reasoning        : Boolean    := False;
+      --  Raw comma-separated input_modalities list as reported by the
+      --  API (for example "text,image"); empty when unreported.
+      Input_Modes      : Ada.Strings.Unbounded.Unbounded_String;
       Cost_Input       : Long_Float := 0.0;
       Cost_Output      : Long_Float := 0.0;
       Cost_Cache_Read  : Long_Float := 0.0;

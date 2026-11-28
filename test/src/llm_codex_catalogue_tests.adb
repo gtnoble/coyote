@@ -239,6 +239,9 @@ package body LLM_Codex_Catalogue_Tests is
       Assert
         (To_String (Models.Element (Astra).Name) /= "",
          "display_name should become the model name");
+      Assert
+        (To_String (Models.Element (Astra).Input_Modes) = "text,image",
+         "input_modalities should be kept as a raw list");
 
       Restore_Env ("COYOTE_CODEX_BASE_URL", Base_Was_Set, Old_Base);
       Restore_Env ("HOME", Home_Was_Set, Old_Home);

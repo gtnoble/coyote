@@ -102,6 +102,7 @@ package body Coyote_GUI.Model_Picker is
          else To_String (Model_Info.Model_Id));
       Context  : constant String :=
         Format_SI_Count (Model_Info.Context_Window) & " ctx";
+      Input_M  : constant String := To_String (Model_Info.Input_Modes);
       Input_P  : constant String :=
         Price_Text (Model_Info.Cost.Input, Price_Display);
       Output_P : constant String :=
@@ -123,6 +124,7 @@ package body Coyote_GUI.Model_Picker is
       Store.Set (Row, 5, Read_P);
       Store.Set (Row, 6, Write_P);
       Store.Set (Row, 7, Spec);
+      Store.Set (Row, 13, Input_M);
       Store.Set (Row, 8, Glib.Gint (Model_Info.Context_Window));
       Store.Set (Row, 9, Price_Sort (Model_Info.Cost.Input));
       Store.Set (Row, 10, Price_Sort (Model_Info.Cost.Output));
@@ -416,7 +418,8 @@ package body Coyote_GUI.Model_Picker is
           9  => Glib.GType_Int,
           10 => Glib.GType_Int,
           11 => Glib.GType_Int,
-          12 => Glib.GType_Int));
+          12 => Glib.GType_Int,
+          13 => Glib.GType_String));
 
       if Allow_Default then
          Append_Default_Row (Store);
@@ -466,6 +469,7 @@ package body Coyote_GUI.Model_Picker is
           else "CW $/MTok"),
          6,
          12);
+      Add_Text_Column (View, "Input Modes", 13, 13);
 
       Gtk.Scrolled_Window.Gtk_New (Scroll);
       Scroll.Set_Policy

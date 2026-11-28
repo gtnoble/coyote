@@ -2982,3 +2982,14 @@ remain. Thresholds unchanged. Evidence and limitations: report §11.7 and
 `plan/evidence/native-math-2026-11-07-accent-skew/`. Valgrind/resource/GTK/callable
 and human acceptance gates remain open; developer/agent review is not independent
 acceptance. PCR-125 OPEN, feature NOT COMPLETE; no release or commit.
+
+## 2026-11-28 — Input Modes column in the Select Model dialog (PCR-153)
+
+`Coyote_GUI.Model_Picker.Choose` now shows an **Input Modes** column after
+the cache-write price column, rendering
+`LLM.Model_Registry.Model_Info.Input_Modes` (see the core-agent SDF entry of
+the same date). The list store gains one string column; row fill, column
+sorting, and search-filter behaviour are unchanged. The column is
+informational only and never gates model selection or requests. Verification
+summary and evidence are recorded with PCR-153 in `plan/problems.md` and
+`plan/evidence/model-input-modes-2026-11-28/`.

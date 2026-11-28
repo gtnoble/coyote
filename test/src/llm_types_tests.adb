@@ -209,6 +209,27 @@ package body LLM_Types_Tests is
       Assert (not Block.Is_Error, "Is_Error should be False");
    end Test_Tool_Result_Block_Media_Type;
 
+   procedure Test_Canonical_Input_Modes (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Assert
+        (Canonical_Input_Modes ("image,text") = "text, image",
+         "known classes should be ordered text then image");
+      Assert
+        (Canonical_Input_Modes ("text,image/jpeg,video/mp4,application/pdf")
+         = "text, image, video, file",
+         "MIME type tokens should map onto the canonical classes");
+      Assert
+        (Canonical_Input_Modes ("text,text,foo") = "text, foo",
+         "duplicates should collapse and unknown tokens should be kept");
+      Assert
+        (Canonical_Input_Modes ("audio") = "audio",
+         "single non-image classes should survive");
+      Assert
+        (Canonical_Input_Modes ("") = "",
+         "an empty list should stay empty");
+   end Test_Canonical_Input_Modes;
+
    package LLM_Types_Caller is new AUnit.Test_Caller (LLM_Types_Tests.Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
@@ -247,6 +268,10 @@ package body LLM_Types_Tests is
         (LLM_Types_Caller.Create
            ("LLM.Types message vectors append and preserve values",
             LLM_Types_Tests.Test_Message_Vectors'Access));
+      Result.Add_Test
+        (LLM_Types_Caller.Create
+           ("LLM.Types canonical input modes normalise provider lists",
+            LLM_Types_Tests.Test_Canonical_Input_Modes'Access));
 
       return Result;
    end Suite;

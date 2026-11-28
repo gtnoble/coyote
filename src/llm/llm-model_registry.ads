@@ -25,6 +25,10 @@ package LLM.Model_Registry is
       Supports_Images     : Boolean := False;
       Max_Thinking_Budget : Natural := 0;
       Min_Thinking_Budget : Natural := 0;
+      --  Canonical comma-separated input-mode list (see
+      --  LLM.Types.Canonical_Input_Modes), for example "text, image".
+      --  Empty when the source reported none.
+      Input_Modes         : Ada.Strings.Unbounded.Unbounded_String;
       --  Wire format: "anthropic-messages", "openai-completions",
       --  or "openai-responses".
       Wire_Format         : Ada.Strings.Unbounded.Unbounded_String;

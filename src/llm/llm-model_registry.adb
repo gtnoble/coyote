@@ -110,6 +110,9 @@ package body LLM.Model_Registry is
          Supports_Images     => Item.Supports_Images,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         =>
+           To_Unbounded_String
+             (LLM.Types.Canonical_Input_Modes (To_String (Item.Input_Modes))),
          Wire_Format         =>
            (if
               Item.Wire
@@ -144,6 +147,7 @@ package body LLM.Model_Registry is
          Supports_Images     => False,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         => Null_Unbounded_String,
          Wire_Format         =>
            (if
               Wire
@@ -189,6 +193,9 @@ package body LLM.Model_Registry is
          Supports_Images     => Item.Supports_Images,
          Max_Thinking_Budget => Item.Max_Thinking_Budget,
          Min_Thinking_Budget => Item.Min_Thinking_Budget,
+         Input_Modes         =>
+           To_Unbounded_String
+             (LLM.Types.Canonical_Input_Modes (To_String (Item.Input_Modes))),
          Wire_Format         =>
            (if
               Item.Supports_Anthropic
@@ -214,6 +221,9 @@ package body LLM.Model_Registry is
          Supports_Images     => Item.Supports_Images,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         =>
+           To_Unbounded_String
+             (LLM.Types.Canonical_Input_Modes (To_String (Item.Input_Modes))),
          Wire_Format         => To_Unbounded_String ("openai-responses"),
          Cost                =>
            (Input       => Item.Cost_Input,
@@ -237,6 +247,9 @@ package body LLM.Model_Registry is
          Supports_Images     => Item.Supports_Images,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         =>
+           To_Unbounded_String
+             (LLM.Types.Canonical_Input_Modes (To_String (Item.Input_Modes))),
          Wire_Format         => To_Unbounded_String ("openai-completions"),
          Cost                =>
            (others => 0.0));
@@ -255,6 +268,7 @@ package body LLM.Model_Registry is
          Supports_Images     => False,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         => To_Unbounded_String ("text"),
          Wire_Format         => To_Unbounded_String ("openai-completions"),
          Cost                =>
            (others => 0.0));
@@ -273,6 +287,7 @@ package body LLM.Model_Registry is
          Supports_Images     => True,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         => To_Unbounded_String ("text, image"),
          Wire_Format         => To_Unbounded_String ("openai-responses"),
          Cost                =>
            (others => 0.0));
@@ -291,6 +306,7 @@ package body LLM.Model_Registry is
          Supports_Images     => False,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         => To_Unbounded_String ("text"),
          Wire_Format         => To_Unbounded_String ("openai-responses"),
          Cost                =>
            (others => 0.0));
@@ -315,6 +331,7 @@ package body LLM.Model_Registry is
           Supports_Images     => True,
           Max_Thinking_Budget => 0,
           Min_Thinking_Budget => 0,
+          Input_Modes         => To_Unbounded_String ("text, image"),
           Wire_Format         => To_Unbounded_String ("anthropic-messages"),
           Cost                =>
             (others => 0.0)));
@@ -375,6 +392,10 @@ package body LLM.Model_Registry is
              Supports_Images     => Item.Supports_Images,
              Max_Thinking_Budget => 0,
              Min_Thinking_Budget => 0,
+             Input_Modes         =>
+               To_Unbounded_String
+                 (LLM.Types.Canonical_Input_Modes
+                    (To_String (Item.Input_Modes))),
              Wire_Format         => To_Unbounded_String ("openai-responses"),
              Cost                =>
                (others => 0.0)));
@@ -571,6 +592,7 @@ package body LLM.Model_Registry is
          Supports_Images     => False,
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
+         Input_Modes         => To_Unbounded_String ("text"),
          Wire_Format         =>
            (if Is_Claude then To_Unbounded_String ("anthropic-messages")
             else To_Unbounded_String ("openai-completions")),

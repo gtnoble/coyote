@@ -1849,3 +1849,27 @@ tests and the full Xvfb-backed AUnit suite passed (1,155/1,155, zero assertion
 failures or unexpected errors). GTK interactions passed 9/9; the runner's
 injected failure containment self-test passed. This is developer verification,
 not live-provider qualification or independent acceptance.
+
+## 2026-11-28 — Model input-modes catalogue plumbing (PCR-153)
+
+`LLM.Model_Registry.Model_Info` gains `Input_Modes`, a canonical
+comma-separated input-mode list (`text`, `image`, `audio`, `video`, `file`
+order; PDF folds into `file`; unknown tokens preserved after the known
+classes). `LLM.Types.Canonical_Input_Modes` performs the normalisation.
+Provider catalogues now retain what their APIs report: OpenRouter and Codex
+keep raw `input_modalities` lists joined with commas, Copilot derives `text`
+or `text,image` from `capabilities.supports.vision`, Ollama derives modes
+from the documented `/api/show` capability vocabulary (`vision` means image
+input, `audio` means audio input) and caches an `input_modes` enrichment
+field, and OpenCode Go passes the OpenRouter cross-reference match through.
+Curated fallbacks derive `text, image` or `text` from the existing
+`Supports_Images` flags; no per-model modality data is hardcoded. The column
+is informational only and never gates or alters requests.
+
+Both development builds pass. Focused groups: LLM.Types 9/9,
+LLM.OpenRouter.Catalogue 3/3, LLM.Codex.Catalogue 8/8, LLM.Catalogue 3/3,
+LLM.Model_Registry 18/18. Full Xvfb-backed AUnit 1,156/1,156 (209.18 s
+wall). GTK interactions 9/9; runner containment and the HTTP-timeout
+lifecycle check pass. Evidence under
+`plan/evidence/model-input-modes-2026-11-28/`. This is developer
+verification, not live-provider qualification or independent acceptance.

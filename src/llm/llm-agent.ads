@@ -188,6 +188,7 @@ private
       Supports_Images     => False,
       Max_Thinking_Budget => 0,
       Min_Thinking_Budget => 0,
+      Input_Modes         => Ada.Strings.Unbounded.Null_Unbounded_String,
       Wire_Format         => Ada.Strings.Unbounded.Null_Unbounded_String,
       Cost                =>
         (others => 0.0));

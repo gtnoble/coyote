@@ -20,6 +20,10 @@ package LLM.Providers.Ollama.Catalogue is
       Reasoning       : Boolean := False;
       Supports_Tools  : Boolean := True;
       Supports_Images : Boolean := False;
+      --  Raw comma-separated input-mode list derived from the
+      --  /api/show capabilities array ("text", "text,image",
+      --  "text,audio", ...); empty when unreported.
+      Input_Modes     : Ada.Strings.Unbounded.Unbounded_String;
    end record;
 
    package Catalogue_Vectors is new Ada.Containers.Vectors

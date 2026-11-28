@@ -32,6 +32,9 @@ package LLM.Providers.Codex.Catalogue is
       Reasoning          : Boolean := False;
       Supports_Tools     : Boolean := False;
       Supports_Images    : Boolean := False;
+      --  Raw comma-separated input_modalities list as reported by the
+      --  backend (for example "text,image"); empty when unreported.
+      Input_Modes        : Ada.Strings.Unbounded.Unbounded_String;
    end record;
 
    package Catalogue_Vectors is new Ada.Containers.Vectors

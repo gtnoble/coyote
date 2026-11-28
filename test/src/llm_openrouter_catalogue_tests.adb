@@ -238,6 +238,12 @@ package body LLM_OpenRouter_Catalogue_Tests is
       Assert
         (not Models.Element (Grok).Reasoning,
          "include_reasoning alone should not enable reasoning support");
+      Assert
+        (To_String (Models.Element (Claude).Input_Modes) = "text,image",
+         "input_modalities should be kept as a raw list");
+      Assert
+        (To_String (Models.Element (Llama).Input_Modes) = "text",
+         "text-only input_modalities should be kept verbatim");
 
       Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Base_Was_Set, Old_Base);
       Restore_Env ("HOME", Home_Was_Set, Old_Home);

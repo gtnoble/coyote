@@ -253,6 +253,12 @@ package body LLM_Catalogue_Tests is
       Assert
         (not Models.Element (O3_Index).Supports_Tools,
          "tool_calls=false should disable tool support");
+      Assert
+        (To_String (Models.Element (Claude_Index).Input_Modes) = "text,image",
+         "vision support should report text and image input");
+      Assert
+        (To_String (Models.Element (O3_Index).Input_Modes) = "text",
+         "models without vision should report text-only input");
 
       Restore_Env ("HOME", Home_Was_Set, Old_Home);
       Cleanup_Test_Home (Home);

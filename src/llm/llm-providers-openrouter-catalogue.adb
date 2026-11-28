@@ -284,6 +284,28 @@ package body LLM.Providers.OpenRouter.Catalogue is
          return Default;
    end Parse_Price;
 
+   --  Join the string Items of a JSON array with commas so the caller
+   --  keeps the complete reported list.
+   function Joined_Array (Items : GNATCOLL.JSON.JSON_Array) return String is
+      Result : Unbounded_String := Null_Unbounded_String;
+   begin
+      for I in 1 .. GNATCOLL.JSON.Length (Items) loop
+         declare
+            Item     : constant GNATCOLL.JSON.JSON_Value :=
+              GNATCOLL.JSON.Get (Items, I);
+            Item_Str : constant String := Item.Get;
+         begin
+            if Item.Kind = GNATCOLL.JSON.JSON_String_Type then
+               if Length (Result) > 0 then
+                  Append (Result, ",");
+               end if;
+               Append (Result, Item_Str);
+            end if;
+         end;
+      end loop;
+      return To_String (Result);
+   end Joined_Array;
+
    function Parse_Model (Value : GNATCOLL.JSON.JSON_Value) return Model_Info is
       Result         : Model_Info;
       Top_Provider   : constant GNATCOLL.JSON.JSON_Value :=
@@ -296,9 +318,10 @@ package body LLM.Providers.OpenRouter.Catalogue is
         Get_Array_Field (Value, "supported_parameters");
       Input_Modes    : constant GNATCOLL.JSON.JSON_Array :=
         Get_Array_Field (Architecture, "input_modalities");
-      Top_Context    : constant Natural                  :=
+      Input_Text     : constant String := Joined_Array (Input_Modes);
+      Top_Context    : constant Natural :=
         Get_Natural_Field (Top_Provider, "context_length", 0);
-      Top_Max_Tokens : constant Natural                  :=
+      Top_Max_Tokens : constant Natural :=
         Get_Natural_Field (Top_Provider, "max_completion_tokens", 0);
    begin
       Result.Model_Id := To_Unbounded_String (Get_String_Field (Value, "id"));
@@ -320,6 +343,7 @@ package body LLM.Providers.OpenRouter.Catalogue is
       Result.Supports_Tools   := Array_Contains (Parameters, "tools");
       Result.Reasoning        := Array_Contains (Parameters, "reasoning");
       Result.Supports_Images  := Array_Contains (Input_Modes, "image");
+      Result.Input_Modes      := To_Unbounded_String (Input_Text);
       Result.Cost_Input       := Parse_Price (Pricing, "prompt");
       Result.Cost_Output      := Parse_Price (Pricing, "completion");
       Result.Cost_Cache_Read  := Parse_Price (Pricing, "input_cache_read");

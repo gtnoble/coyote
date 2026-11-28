@@ -27,6 +27,9 @@ package LLM.Providers.OpenCode_Go.Catalogue is
       Reasoning        : Boolean    := False;
       Supports_Tools   : Boolean    := True;
       Supports_Images  : Boolean    := False;
+      --  Canonical input-mode list built from the modalities.input
+      --  MIME type list; empty when the API reported none.
+      Input_Modes      : Ada.Strings.Unbounded.Unbounded_String;
       Wire             : Wire_Kind  := OpenAI_Completions_Wire;
       Cost_Input       : Long_Float := 0.0;
       Cost_Output      : Long_Float := 0.0;

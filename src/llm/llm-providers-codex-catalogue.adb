@@ -293,6 +293,42 @@ package body LLM.Providers.Codex.Catalogue is
       return False;
    end Array_Field_Contains;
 
+   --  Join the string array named Field with commas so the caller keeps
+   --  the complete reported modality list.
+   function Joined_Array_Field
+     (Value : GNATCOLL.JSON.JSON_Value; Field : String) return String
+   is
+      Result : Unbounded_String := Null_Unbounded_String;
+   begin
+      if Value.Kind /= GNATCOLL.JSON.JSON_Object_Type
+        or else not Value.Has_Field (Field)
+        or else Value.Get (Field).Kind /= GNATCOLL.JSON.JSON_Array_Type
+      then
+         return "";
+      end if;
+
+      declare
+         Items : constant GNATCOLL.JSON.JSON_Array := Value.Get (Field).Get;
+      begin
+         for I in 1 .. GNATCOLL.JSON.Length (Items) loop
+            declare
+               Item      : constant GNATCOLL.JSON.JSON_Value :=
+                 GNATCOLL.JSON.Get (Items, I);
+               Item_Str  : constant String := Item.Get;
+            begin
+               if Item.Kind = GNATCOLL.JSON.JSON_String_Type then
+                  if Length (Result) > 0 then
+                     Append (Result, ",");
+                  end if;
+                  Append (Result, Item_Str);
+               end if;
+            end;
+         end loop;
+      end;
+
+      return To_String (Result);
+   end Joined_Array_Field;
+
    function Parse_Model (Value : GNATCOLL.JSON.JSON_Value) return Model_Info is
       Result : Model_Info;
    begin
@@ -311,6 +347,9 @@ package body LLM.Providers.Codex.Catalogue is
         Get_Boolean_Field (Value, "supports_parallel_tool_calls", False);
       Result.Supports_Images    :=
         Array_Field_Contains (Value, "input_modalities", "image");
+      Result.Input_Modes        :=
+        To_Unbounded_String
+          (Joined_Array_Field (Value, "input_modalities"));
       return Result;
    end Parse_Model;
 

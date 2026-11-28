@@ -18,6 +18,35 @@ client-controlled work product gets an entry here.
   persisted results, dispatch failure cleanup, and reuse of a tool ID. GTK
   interactions (9/9) and runner containment passed.
 
+## PCR-153 — Add Input Modes to the Select Model dialog
+
+- **Date reported:** 2026-11-28
+- **Category:** Design, Code, Test
+- **Priority:** 4-Minor (informational catalogue metadata; model selection and
+  request behavior remain available without capability gating).
+- **Description:** The Select Model dialog does not display model input modes.
+  The provider catalogue investigation found machine-readable input modality
+  data for every investigated source except OpenAI `GET /v1/models`; curated
+  OpenAI entries can use existing capability metadata or cross-source matches.
+- **Affected work products:** `plan/model-input-modes-investigation.md`,
+  `LLM.Types`, `LLM.Model_Registry`, provider catalogue mappings, and
+  `Coyote_GUI.Model_Picker.Choose`.
+- **Change:** Add a comma-separated **Input Modes** column using canonical
+  `text`, `image`, `audio`, `video`, `file` ordering (PDF maps to `file`),
+  with unknown API values retained after known classes. Populate it from
+  provider catalogue data, using the recorded fallback order for curated
+  sources. The column is informational only and must not gate or alter
+  requests, including when a catalogue advertises modes the backend rejects.
+- **Investigation:** Completed 2026-11-28; findings and mappings are recorded
+  in `plan/model-input-modes-investigation.md`.
+- **Verification:** Both development builds pass. Focused groups pass
+  (LLM.Types 9/9, LLM.OpenRouter.Catalogue 3/3, LLM.Codex.Catalogue 8/8,
+  LLM.Catalogue 3/3, LLM.Model_Registry 18/18) and the full Xvfb-backed AUnit
+  suite passes 1,156/1,156 (209.18 s wall). GTK interactions 9/9, runner
+  containment, and the HTTP-timeout lifecycle check pass. Evidence:
+  `plan/evidence/model-input-modes-2026-11-28/`. This is developer
+  verification; no live-provider qualification or independent acceptance.
+
 ## PCR-152 — Align inline tool arguments with metadata
 
 - **Date reported:** 2026-11-28

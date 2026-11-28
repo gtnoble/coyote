@@ -302,6 +302,11 @@ package body LLM.Providers.GitHub_Copilot.Catalogue is
       Result.Supports_Images     :=
         Get_Boolean_Field (Supports, "vision", Result.Supports_Images);
       Result.Reasoning           := GNATCOLL.JSON.Length (Reasoning) > 0;
+      --  The catalogue reports vision as a boolean rather than a
+      --  modality list; derive the coarse input-mode list from it.
+      Result.Input_Modes         :=
+        To_Unbounded_String
+          ((if Result.Supports_Images then "text,image" else "text"));
       Result.Max_Thinking_Budget :=
         Get_Natural_Field
           (Supports, "max_thinking_budget", Result.Max_Thinking_Budget);

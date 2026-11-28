@@ -751,6 +751,9 @@ package body LLM_Model_Registry_Tests is
         (To_String (Model.Wire_Format) = "openai-responses",
          "OpenAI fallback should use Responses wire format");
       Assert (Model.Supports_Images, "OpenAI Responses supports images");
+      Assert
+        (To_String (Model.Input_Modes) = "text, image",
+         "OpenAI fallback should report canonical text and image input");
    end Test_OpenAI_Default_Fallback;
 
    procedure Test_OpenAI_Available_With_Key (T : in out Test) is
