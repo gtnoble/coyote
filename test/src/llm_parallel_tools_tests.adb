@@ -19,6 +19,7 @@ package body LLM_Parallel_Tools_Tests is
    use AUnit.Assertions;
    use type Ada.Containers.Count_Type;
    use type LLM.Types.Role;
+   use type LLM.Types.Tool_Result_Status;
 
    function Natural_Image (Value : Natural) return String is
       Image : constant String := Natural'Image (Value);
@@ -1035,6 +1036,254 @@ package body LLM_Parallel_Tools_Tests is
          raise;
    end Test_Tools_Run_In_Group_Order;
 
+   procedure Test_Large_Batch_Cancels_High_Index_Tool (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home           : constant String   := "/tmp/coyote_parallel_test_5";
+      Port           : constant Positive := 18_805;
+      Agent_Session  : LLM.Agent.Session;
+      Messages       : LLM.Types.Message_Vectors.Vector;
+      Server_Stopped : Boolean           := False;
+      Home_Was_Set   : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home       : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Key_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("OPENROUTER_API_KEY");
+      Old_Key        : constant String   :=
+        Ada.Environment_Variables.Value ("OPENROUTER_API_KEY", "");
+      Url_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("COYOTE_OPENROUTER_BASE_URL");
+      Old_Url        : constant String   :=
+        Ada.Environment_Variables.Value ("COYOTE_OPENROUTER_BASE_URL", "");
+      Cancel_Accepted : Boolean := False;
+      Cancelled_End   : Boolean := False;
+      Cancel_Note_Seen : Boolean := False;
+      Fail_Dispatch    : Boolean := False;
+      Dispatch_Error  : exception;
+
+      function Large_Batch_SSE return String is
+         Calls : Tool_Call_Definition_Array (1 .. 65);
+      begin
+         for I in Calls'Range loop
+            Calls (I) :=
+              Tool_Call_Def
+                (Tool_Call_Id   => "large_" & Natural_Image (I),
+                 Tool_Name      =>
+                   (if I = 65 then "shell" else "missing_tool"),
+                 Arguments_Json =>
+                   (if I = 65 then "{""command"":""true""}" else "{}"));
+         end loop;
+         return Tool_Call_SSE_Payload (Calls);
+      end Large_Batch_SSE;
+
+      Request_Count : aliased Natural := 0;
+
+      procedure On_Event (E : LLM.Events.Agent_Event'Class) is
+      begin
+         if E in LLM.Events.Tool_Execution_Start_Event then
+            declare
+               Event : constant LLM.Events.Tool_Execution_Start_Event :=
+                 LLM.Events.Tool_Execution_Start_Event (E);
+            begin
+               if To_String (Event.Tool_Call_Id) = "large_65"
+                 and then Request_Count = 1
+                 and then not Cancel_Accepted
+               then
+                  Cancel_Accepted :=
+                    LLM.Agent.Request_Tool_Abort
+                      (Agent_Session, "large_65", "high-index cancel note");
+               end if;
+            end;
+         elsif Fail_Dispatch and then
+           E in LLM.Events.Tool_Execution_Running_Event
+         then
+            declare
+               Event : constant LLM.Events.Tool_Execution_Running_Event :=
+                 LLM.Events.Tool_Execution_Running_Event (E);
+            begin
+               if To_String (Event.Tool_Call_Id) = "fail_second" then
+                  raise Dispatch_Error with "injected tool callback failure";
+               end if;
+            end;
+         elsif E in LLM.Events.Tool_Execution_End_Event then
+            declare
+               Event : constant LLM.Events.Tool_Execution_End_Event :=
+                 LLM.Events.Tool_Execution_End_Event (E);
+            begin
+               if To_String (Event.Tool_Call_Id) = "large_65"
+                 and then Request_Count = 1
+               then
+                  Cancelled_End := Event.Is_Cancelled;
+                  Cancel_Note_Seen :=
+                    Ada.Strings.Fixed.Index
+                      (To_String (Event.Result_Text), "high-index cancel note")
+                    > 0;
+               end if;
+            end;
+         end if;
+      end On_Event;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         use GNATCOLL.JSON;
+         Parsed   : constant Read_Result := Read (To_String (Req.Body_Data));
+         Req_Body : constant JSON_Value  := Parsed.Value;
+         All_Msgs : constant JSON_Array  := Legacy_Message_Array (Req_Body);
+         pragma Unreferenced (All_Msgs);
+      begin
+         Request_Count := Request_Count + 1;
+         Res.Status    := 200;
+         Add_SSE_Header (Res);
+         if Request_Count = 1 then
+            Append (Res.Body_Data, Large_Batch_SSE);
+         elsif Request_Count = 2 then
+            Append (Res.Body_Data, Text_SSE_Payload ("first batch done"));
+         elsif Request_Count = 3 then
+            Append
+              (Res.Body_Data,
+               Tool_Call_SSE_Payload
+                 ((Tool_Call_Def
+                     ("large_65", "shell",
+                      "{""command"":""sleep 5"",""run_group"":1}"),
+                   Tool_Call_Def
+                     ("fail_second", "missing_tool", "{""run_group"":1}"))));
+         elsif Request_Count = 4 then
+            Append
+              (Res.Body_Data,
+               Tool_Call_SSE_Payload
+                 ((1 => Tool_Call_Def
+                    (Tool_Call_Id   => "large_65",
+                     Tool_Name      => "shell",
+                     Arguments_Json => "{""command"":""printf fresh""}"))));
+         else
+            Append (Res.Body_Data, Text_SSE_Payload ("large batch done"));
+         end if;
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Write_Minimal_OpenRouter_Cache (Home, "openai/gpt-4o-mini");
+      Write_Settings_File (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OPENROUTER_API_KEY", "test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OPENROUTER_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port) & "/api/v1");
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "openrouter/openai/gpt-4o-mini",
+         No_Tools   => False);
+      Srv.Bind (Port);
+
+      LLM.Agent.Run_Prompt
+        (S => Agent_Session, Prompt => "Run a large tool batch",
+         On_Event => On_Event'Access);
+      Messages :=
+        LLM.Session_Store.Load_Messages (LLM.Agent.Session_Id (Agent_Session));
+
+      Assert
+        (Cancel_Accepted,
+         "High-index queued tool should accept cancellation");
+      Assert (Cancelled_End, "High-index tool should finish cancelled");
+      Assert
+        (Cancel_Note_Seen,
+         "Cancelled result event should include user note");
+      Assert
+        (Messages.Length = 68,
+         "Expected user, assistant batch, 65 results, and final reply");
+      Assert (Messages.Element (1).Content.Length = 65,
+              "Assistant message should retain all 65 distinct tool calls");
+      for I in 1 .. 65 loop
+         declare
+            Msg : constant LLM.Types.Message := Messages.Element (I + 1);
+            Result : constant LLM.Types.Content_Block :=
+              Msg.Content.Element (0);
+         begin
+            Assert
+              (Msg.Role = LLM.Types.Tool_Result and then Msg.Content.Length = 1
+               and then To_String (Result.Result_Id) =
+                 "large_" & Natural_Image (I),
+               "Tool results should be persisted in call order");
+            Assert
+              (Result.Status = (if I = 65 then LLM.Types.Result_Cancelled
+                                else LLM.Types.Result_Error),
+               "Wrong status for call " & Natural_Image (I));
+         end;
+      end loop;
+      Assert
+        (Ada.Strings.Fixed.Index
+           (To_String (Messages.Element (66).Content.Element (0).Result_Text),
+            "high-index cancel note") > 0,
+         "Persisted high-index result should include cancellation note");
+      Assert
+        (not LLM.Agent.Request_Tool_Abort (Agent_Session, "large_65"),
+         "Completed call must be removed from the registry");
+
+      Fail_Dispatch := True;
+      begin
+         LLM.Agent.Run_Prompt
+           (S => Agent_Session, Prompt => "Fail during group dispatch",
+            On_Event => On_Event'Access);
+         Assert (False, "Dispatch callback should raise");
+      exception
+         when Dispatch_Error =>
+            null;
+      end;
+      Fail_Dispatch := False;
+      Assert
+        (not LLM.Agent.Request_Tool_Abort (Agent_Session, "large_65")
+         and then not LLM.Agent.Request_Tool_Abort
+           (Agent_Session, "fail_second"),
+         "Both started and queued calls must be removed on dispatch failure");
+
+      LLM.Agent.Run_Prompt
+        (S => Agent_Session, Prompt => "Reuse completed tool ID",
+         On_Event => On_Event'Access);
+      Srv.Stop;
+      Server_Stopped := True;
+      Messages :=
+        LLM.Session_Store.Load_Messages (LLM.Agent.Session_Id (Agent_Session));
+
+      Assert
+        (Request_Count = 5,
+         "Two successful turns and one failed turn should use five requests");
+      declare
+         Result : constant LLM.Types.Content_Block :=
+           Messages.Element (Messages.Last_Index - 1).Content.Element (0);
+      begin
+         Assert (Result.Status = LLM.Types.Result_Success,
+                 "Reused ID has no stale cancellation on next batch");
+         Assert
+           (Ada.Strings.Fixed.Index (To_String (Result.Result_Text), "fresh")
+            > 0,
+            "Reused ID should execute fresh shell command");
+      end;
+
+      Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Large_Batch_Cancels_High_Index_Tool;
+
    package LLM_Parallel_Caller is new AUnit.Test_Caller
      (LLM_Parallel_Tools_Tests.Test);
 
@@ -1060,6 +1309,12 @@ package body LLM_Parallel_Tools_Tests is
         (LLM_Parallel_Caller.Create
            ("Group order: group 1 runs before group 2",
             LLM_Parallel_Tools_Tests.Test_Tools_Run_In_Group_Order'Access));
+
+      Result.Add_Test
+        (LLM_Parallel_Caller.Create
+           ("Large batch: cancel call 65, clean up errors, and reuse ID",
+            LLM_Parallel_Tools_Tests
+              .Test_Large_Batch_Cancels_High_Index_Tool'Access));
 
       return Result;
    end Suite;

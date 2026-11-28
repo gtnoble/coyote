@@ -30,6 +30,10 @@ package LLM_Parallel_Tools_Tests is
    --  group 2 runs in parallel after group 1 completes.
    procedure Test_Tools_Run_In_Group_Order (T : in out Test);
 
+   --  A batch larger than the former 64-entry limit can cancel its final
+   --  queued tool, preserve the note, and release the ID for a later batch.
+   procedure Test_Large_Batch_Cancels_High_Index_Tool (T : in out Test);
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite;
 
 end LLM_Parallel_Tools_Tests;

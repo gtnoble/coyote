@@ -8,6 +8,8 @@
 --  For revision history, see the project version-control log.
 
 with Coyote_Canvas.Import_Service;
+with Ada.Containers.Indefinite_Hashed_Maps;
+with Ada.Strings.Hash;
 with Ada.Strings.Unbounded;
 with LLM.Compaction;
 with LLM.Events;
@@ -198,40 +200,30 @@ private
       Model_Id : String)
       return LLM.Types.Message_Vectors.Vector;
 
-   Max_Active_Tools : constant Positive := 64;
-
    type Tool_Control_Entry is record
-      Tool_Id  : Ada.Strings.Unbounded.Unbounded_String;
-      Flag     : LLM.Tools.Abort_Flag_Access := null;
-      Note     : Ada.Strings.Unbounded.Unbounded_String;
-      Active   : Boolean                     := False;
-      Finished : Boolean                     := False;
+      Flag : not null LLM.Tools.Abort_Flag_Access;
+      Note : Ada.Strings.Unbounded.Unbounded_String;
    end record;
-   type Tool_Control_Entry_Array is
-     array (Positive range <>)
-     of Tool_Control_Entry;
 
-   protected type Tool_Control_Registry (Capacity : Positive) is
+   package Tool_Control_Maps is new Ada.Containers.Indefinite_Hashed_Maps
+     (Key_Type        => String,
+      Element_Type    => Tool_Control_Entry,
+      Hash            => Ada.Strings.Hash,
+      Equivalent_Keys => "=");
+
+   protected type Tool_Control_Registry is
       procedure Register
-        (Tool_Id  :     String;
-         Flag     :     LLM.Tools.Abort_Flag_Access;
-         Accepted : out Boolean);
+        (Tool_Id : String; Flag : not null LLM.Tools.Abort_Flag_Access);
       procedure Request
         (Tool_Id : String; Message : String; Accepted : out Boolean);
       procedure Complete
         (Tool_Id :     String;
          Message : out Ada.Strings.Unbounded.Unbounded_String);
-      function Requested (Tool_Id : String) return Boolean;
-      function Message (Tool_Id : String) return String;
       procedure Abort_All;
-      procedure Unregister (Tool_Id : String);
+      procedure Clear;
    private
-      Entries : Tool_Control_Entry_Array (1 .. Capacity);
+      Entries : Tool_Control_Maps.Map;
    end Tool_Control_Registry;
-
-   type Tool_Flag_Array is
-     array (Positive range <>)
-     of aliased LLM.Tools.Abort_Flag;
 
    type Session is limited record
       Model_Spec              : Ada.Strings.Unbounded.Unbounded_String :=
@@ -251,8 +243,7 @@ private
       Canvas_Attachments      : Boolean := False;
       Canvas_Target           : aliased Coyote_Canvas.Import_Service.Endpoint;
       Abort_State             : aliased LLM.Tools.Abort_Flag;
-      Tool_Registry : aliased Tool_Control_Registry (Max_Active_Tools);
-      Tool_Flags              : Tool_Flag_Array (1 .. Max_Active_Tools);
+      Tool_Registry           : Tool_Control_Registry;
       Pause_State             : aliased LLM.Tools.Pause_Flag;
       Streaming               : Boolean := False;
       Cwd                     : Ada.Strings.Unbounded.Unbounded_String :=

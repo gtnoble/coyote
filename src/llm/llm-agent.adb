@@ -41,7 +41,6 @@ package body LLM.Agent is
    use type LLM.Types.Stop_Reason;
    use type LLM.Types.Usage;
    use type LLM.Tools.Shell.Execution_Status;
-   use type LLM.Tools.Abort_Flag_Access;
    use type GNATCOLL.JSON.JSON_Value_Type;
 
    type Pending_Tool is record
@@ -74,116 +73,58 @@ package body LLM.Agent is
       Status : LLM.Tools.Shell.Execution_Status := LLM.Tools.Shell.Aborted;
    end record;
 
+   type Tool_Flag_Array is
+     array (Positive range <>) of aliased LLM.Tools.Abort_Flag;
+
    protected body Tool_Control_Registry is
 
       procedure Register
-        (Tool_Id  :     String;
-         Flag     :     LLM.Tools.Abort_Flag_Access;
-         Accepted : out Boolean)
+        (Tool_Id : String; Flag : not null LLM.Tools.Abort_Flag_Access)
       is
       begin
-         Accepted := False;
-         for I in Entries'Range loop
-            if not Entries (I).Active then
-               if Flag /= null then
-                  Flag.Clear;
-               end if;
-               Entries (I) :=
-                 (Tool_Id  => To_Unbounded_String (Tool_Id),
-                  Flag     => Flag,
-                  Note     => Null_Unbounded_String,
-                  Active   => True,
-                  Finished => False);
-               Accepted    := True;
-               return;
-            end if;
-         end loop;
+         Entries.Insert
+           (Key => Tool_Id,
+            New_Item => (Flag => Flag, Note => Null_Unbounded_String));
       end Register;
 
       procedure Request
         (Tool_Id : String; Message : String; Accepted : out Boolean)
       is
+         Position : constant Tool_Control_Maps.Cursor :=
+           Entries.Find (Tool_Id);
       begin
-         Accepted := False;
-         for I in Entries'Range loop
-            if Entries (I).Active
-              and then To_String (Entries (I).Tool_Id) = Tool_Id
-              and then not Entries (I).Finished
-            then
-               Entries (I).Note := To_Unbounded_String (Message);
-               if Entries (I).Flag /= null then
-                  Entries (I).Flag.Set;
-               end if;
-               Accepted := True;
-               return;
-            end if;
-         end loop;
+         Accepted := Tool_Control_Maps.Has_Element (Position);
+         if Accepted then
+            declare
+               Tool : Tool_Control_Entry renames Entries (Position);
+            begin
+               Tool.Note := To_Unbounded_String (Message);
+               Tool.Flag.Set;
+            end;
+         end if;
       end Request;
 
       procedure Complete
         (Tool_Id :     String;
          Message : out Ada.Strings.Unbounded.Unbounded_String)
       is
+         Position : Tool_Control_Maps.Cursor := Entries.Find (Tool_Id);
       begin
-         Message := Null_Unbounded_String;
-         for I in Entries'Range loop
-            if Entries (I).Active
-              and then To_String (Entries (I).Tool_Id) = Tool_Id
-            then
-               Message              := Entries (I).Note;
-               Entries (I).Finished := True;
-               return;
-            end if;
-         end loop;
+         Message := Entries (Position).Note;
+         Entries.Delete (Position);
       end Complete;
-
-      function Requested (Tool_Id : String) return Boolean is
-      begin
-         for I in Entries'Range loop
-            if Entries (I).Active
-              and then To_String (Entries (I).Tool_Id) = Tool_Id
-            then
-               return
-                 Entries (I).Flag /= null and then Entries (I).Flag.Requested;
-            end if;
-         end loop;
-         return False;
-      end Requested;
-
-      function Message (Tool_Id : String) return String is
-      begin
-         for I in Entries'Range loop
-            if Entries (I).Active
-              and then To_String (Entries (I).Tool_Id) = Tool_Id
-            then
-               return To_String (Entries (I).Note);
-            end if;
-         end loop;
-         return "";
-      end Message;
 
       procedure Abort_All is
       begin
-         for I in Entries'Range loop
-            if Entries (I).Active and then not Entries (I).Finished
-              and then Entries (I).Flag /= null
-            then
-               Entries (I).Flag.Set;
-            end if;
+         for Tool of Entries loop
+            Tool.Flag.Set;
          end loop;
       end Abort_All;
 
-      procedure Unregister (Tool_Id : String) is
+      procedure Clear is
       begin
-         for I in Entries'Range loop
-            if Entries (I).Active
-              and then To_String (Entries (I).Tool_Id) = Tool_Id
-            then
-               Entries (I).Active := False;
-               return;
-            end if;
-         end loop;
-      end Unregister;
+         Entries.Clear;
+      end Clear;
 
    end Tool_Control_Registry;
 
@@ -264,10 +205,14 @@ package body LLM.Agent is
       Is_Error    : Boolean                          := False;
       Status      : LLM.Tools.Shell.Execution_Status := LLM.Tools.Shell.Failed;
    begin
-      accept Start (Index : Positive; Tool : Pending_Tool) do
-         My_Index := Index;
-         My_Tool  := Tool;
-      end Start;
+      select
+         accept Start (Index : Positive; Tool : Pending_Tool) do
+            My_Index := Index;
+            My_Tool  := Tool;
+         end Start;
+      or
+         terminate;
+      end select;
 
       begin
          if Abort_Flg /= null and then Abort_Flg.Requested then
@@ -2308,7 +2253,8 @@ package body LLM.Agent is
                     Assistant_Message (Builder);
                   Tool_Messages : LLM.Types.Message_Vectors.Vector;
                   N : constant Positive := Positive (Pending_Tools.Length);
-                  type Worker_Access is access all Worker_Task;
+                  --  The registry borrows these flags only for this batch.
+                  Tool_Flags : Tool_Flag_Array (1 .. N);
 
                   --  Collect results in a persistent array so the persisted
                   --  tool-result batch can retain original call order.
@@ -2372,8 +2318,6 @@ package body LLM.Agent is
                      begin
                         Emit (On_Event, End_Event);
                      end;
-                     S.Tool_Registry.Unregister
-                       (To_String (Tool_Block.Tool_Call_Id));
                   end Complete_Tool;
                begin
                   if not Has_Assistant_Message (Builder) then
@@ -2384,23 +2328,14 @@ package body LLM.Agent is
                   --  Register each invocation before publishing its card so
                   --  a control request can cancel a queued tool.
                   for I in 1 .. N loop
-                     declare
-                        Accepted : Boolean;
-                     begin
-                        S.Tool_Registry.Register
-                          (Tool_Id  =>
-                             To_String
-                               (Pending_Tools.Element (I - 1).Tool_Call_Id),
-                           Flag     => S.Tool_Flags (I)'Unchecked_Access,
-                           Accepted => Accepted);
-                        if not Accepted then
-                           raise Program_Error
-                             with "active tool registry is full";
-                        end if;
-                        if S.Abort_State.Requested then
-                           S.Tool_Flags (I).Set;
-                        end if;
-                     end;
+                     S.Tool_Registry.Register
+                       (Tool_Id =>
+                          To_String
+                            (Pending_Tools.Element (I - 1).Tool_Call_Id),
+                        Flag    => Tool_Flags (I)'Unchecked_Access);
+                     if S.Abort_State.Requested then
+                        Tool_Flags (I).Set;
+                     end if;
                   end loop;
 
                   --  Phase 1: emit Tool_Execution_Start_Event for every
@@ -2490,27 +2425,19 @@ package body LLM.Agent is
                               declare
                                  Store   :
                                    aliased Results_Store (Count => Group_Size);
-                                 Workers : array (1 .. Group_Size)
-                                   of Worker_Access;
+                                 --  This master waits for workers before
+                                 --  releasing the result store.
+                                 type Worker_Access is access Worker_Task;
                               begin
                                  for W in 1 .. Group_Size loop
                                     declare
                                        Tool_Index : constant Positive :=
                                          Slot_Map (W);
+                                       Tool : constant Pending_Tool :=
+                                         Pending_Tools.Element
+                                           (Tool_Index - 1);
                                     begin
-                                       Workers (W) :=
-                                         new Worker_Task
-                                           (Store => Store'Unchecked_Access,
-                                            Abort_Flg       =>
-                                              S.Tool_Flags (Tool_Index)'
-                                                Unchecked_Access,
-                                            Context_Window  =>
-                                              S.Model_Info.Context_Window,
-                                            Sandbox_Profile =>
-                                              S.Sandbox_Profile'Access,
-                                            Canvas_Target => S.Canvas_Target'Access);
-                                       if not S.Tool_Flags (Tool_Index)
-                                           .Requested
+                                       if not Tool_Flags (Tool_Index).Requested
                                        then
                                           declare
                                              Running_Event :
@@ -2518,18 +2445,28 @@ package body LLM.Agent is
                                                  .Tool_Execution_Running_Event :=
                                                (LLM.Events.Agent_Event with
                                                 Tool_Call_Id =>
-                                                  Pending_Tools.Element
-                                                    (Tool_Index - 1)
-                                                    .Tool_Call_Id);
+                                                  Tool.Tool_Call_Id);
                                           begin
                                              Emit (On_Event, Running_Event);
                                           end;
                                        end if;
-                                       Workers (W).Start
-                                         (Index => W,
-                                          Tool  =>
-                                            Pending_Tools.Element
-                                              (Tool_Index - 1));
+                                       declare
+                                          Worker : constant Worker_Access :=
+                                            new Worker_Task
+                                              (Store           => Store'Access,
+                                               Abort_Flg       =>
+                                                 Tool_Flags
+                                                   (Tool_Index)'Access,
+                                               Context_Window  =>
+                                                 S.Model_Info.Context_Window,
+                                               Sandbox_Profile =>
+                                                 S.Sandbox_Profile'Access,
+                                               Canvas_Target   =>
+                                                 S.Canvas_Target'Access);
+                                       begin
+                                          Worker.Start
+                                            (Index => W, Tool => Tool);
+                                       end;
                                     end;
                                  end loop;
 
@@ -2553,6 +2490,10 @@ package body LLM.Agent is
                                        end;
                                     end;
                                  end loop;
+                              exception
+                                 when others =>
+                                    S.Tool_Registry.Abort_All;
+                                    raise;
                               end;
                            end;
                         end loop;
@@ -2564,13 +2505,13 @@ package body LLM.Agent is
                         exit when S.Abort_State.Requested;
 
                         declare
-                           Store           : aliased Results_Store (Count => 1);
-                           Worker          : Worker_Access;
+                           Store : aliased Results_Store (Count => 1);
+                           type Worker_Access is access Worker_Task;
                            Completed_Index : Positive;
                            Tool            : constant Pending_Tool :=
                              Pending_Tools.Element (I - 1);
                         begin
-                           if S.Tool_Flags (I).Requested then
+                           if Tool_Flags (I).Requested then
                               Results (I) :=
                                 (Result_Text =>
                                    To_Unbounded_String
@@ -2579,26 +2520,28 @@ package body LLM.Agent is
                                  Is_Error    => True,
                                  Status      => LLM.Tools.Shell.Aborted);
                            else
-                              Worker :=
-                                new Worker_Task
-                                  (Store           => Store'Unchecked_Access,
-                                   Abort_Flg       =>
-                                     S.Tool_Flags (I)'Unchecked_Access,
-                                   Context_Window  =>
-                                     S.Model_Info.Context_Window,
-                                   Sandbox_Profile =>
-                                     S.Sandbox_Profile'Access,
-                                            Canvas_Target => S.Canvas_Target'Access);
                               declare
-                                 Running_Event :
-                                   constant LLM.Events
-                                     .Tool_Execution_Running_Event :=
+                                 Running_Event : constant LLM.Events
+                                   .Tool_Execution_Running_Event :=
                                    (LLM.Events.Agent_Event with
                                     Tool_Call_Id => Tool.Tool_Call_Id);
                               begin
                                  Emit (On_Event, Running_Event);
                               end;
-                              Worker.Start (Index => 1, Tool => Tool);
+                              declare
+                                 Worker : constant Worker_Access :=
+                                   new Worker_Task
+                                     (Store           => Store'Access,
+                                      Abort_Flg       => Tool_Flags (I)'Access,
+                                      Context_Window  =>
+                                        S.Model_Info.Context_Window,
+                                      Sandbox_Profile =>
+                                        S.Sandbox_Profile'Access,
+                                      Canvas_Target   =>
+                                        S.Canvas_Target'Access);
+                              begin
+                                 Worker.Start (Index => 1, Tool => Tool);
+                              end;
                               Store.Take_Next
                                 (Index  => Completed_Index,
                                  Result => Results (I));
@@ -2607,6 +2550,10 @@ package body LLM.Agent is
                                  Slot    => Results (I),
                                  Is_Last => I = N);
                            end if;
+                        exception
+                           when others =>
+                              S.Tool_Registry.Abort_All;
+                              raise;
                         end;
                      end loop;
                   end if;
@@ -2650,6 +2597,11 @@ package body LLM.Agent is
                   --  so the partial conversation is recoverable.
                   Flush_Pending_Messages;
                   Messages_To_Persist.Clear;
+               exception
+                  when others =>
+                     --  Drop borrowed flags before their batch leaves scope.
+                     S.Tool_Registry.Clear;
+                     raise;
                end;
 
                Maybe_Auto_Compact (Another_Request => True);

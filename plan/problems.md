@@ -3,6 +3,21 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-154 — Remove the fixed tool cancellation capacity
+
+- **Date reported:** 2026-11-28
+- **Category:** Design, Code, Test
+- **Priority:** 3 — Moderate (large batches fail; smaller batches work).
+- **Cause:** Pending tool batches could grow beyond the 64 cancellation slots,
+  causing an Ada bounds check during registration of call 65.
+- **Correction:** Track active call IDs in a protected growable map and allocate
+  cancellation flags per batch. Workers finish before flags expire, and failed
+  dispatch clears the registry. Tool grouping and ordering are unchanged.
+- **Verification:** Both development builds and the full Xvfb-backed suite
+  (1,155/1,155) passed. The mocked regression covers cancellation of call 65,
+  persisted results, dispatch failure cleanup, and reuse of a tool ID. GTK
+  interactions (9/9) and runner containment passed.
+
 ## PCR-152 — Align inline tool arguments with metadata
 
 - **Date reported:** 2026-11-28

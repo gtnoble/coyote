@@ -1100,6 +1100,7 @@ loop:
   if was_aborted: exit
   append assistant message to History
   if no tool calls in response: exit
+  --  Register all tool calls with batch-sized cancellation flags.
   --  Phase 1: emit Tool_Execution_Start_Event for every tool in call order.
   --  Phase 2: execute tools.  Before each worker starts, emit
   --    Tool_Execution_Running_Event for that tool.  If all tools carry a

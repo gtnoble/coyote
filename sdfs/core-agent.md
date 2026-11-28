@@ -1831,3 +1831,21 @@ zero failures/unexpected errors (`/tmp/coyote-math-prompt-build.log`,
 `/tmp/coyote-math-prompt-tests.log`). `git diff --check` passes. The prompt is
 loaded from the resource at runtime; no embedded-prompt regeneration is needed.
 This is developer verification, not live-provider behavioural qualification.
+
+## 2026-11-28 — Dynamic tool cancellation tracking (PCR-154)
+
+The protected cancellation registry now maps tool IDs to non-owning flag
+references and cancellation notes. The batch owns one stable flag per call
+and registers every call before publishing execution-start events. Completion
+removes an entry and returns its note in one protected operation. On dispatch
+failure, the agent signals outstanding workers, waits for the group's local
+tasks to finish, and clears remaining entries before the batch flags expire.
+This does not add a parallelism limit or alter `run_group` scheduling.
+
+Both development builds succeeded. The new mocked-provider regression cancels
+call 65, checks all persisted results and the note, injects a grouped dispatch
+failure, and verifies that the tool ID can be reused. All five focused batch
+tests and the full Xvfb-backed AUnit suite passed (1,155/1,155, zero assertion
+failures or unexpected errors). GTK interactions passed 9/9; the runner's
+injected failure containment self-test passed. This is developer verification,
+not live-provider qualification or independent acceptance.
