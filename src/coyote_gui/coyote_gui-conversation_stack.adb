@@ -29,6 +29,7 @@ with Coyote_Renderer.Markup;
 with Coyote_Renderer.Tables;
 with Glib;                  use Glib;
 with Glib.Main;
+with Glib.Convert;
 with Glib.Error;
 with Gtk.Adjustment;
 with Gtk.Handlers;
@@ -1729,28 +1730,6 @@ package body Coyote_GUI.Conversation_Stack is
       end if;
    end End_Thinking;
 
-   procedure Add_Tool_Argument
-     (Grid        : not null access Gtk.Grid.Gtk_Grid_Record'Class;
-      Row         : Glib.Gint;
-      Field_Name  : String;
-      Field_Value : String)
-   is
-      Key   : Gtk.Label.Gtk_Label;
-      Value : Gtk.Label.Gtk_Label;
-   begin
-      Gtk.Label.Gtk_New (Key, Field_Name);
-      Key.Set_Xalign (0.0);
-      Grid.Attach (Key, 0, Row);
-
-      Gtk.Label.Gtk_New (Value, Field_Value);
-      Value.Set_Xalign (0.0);
-      Value.Set_Line_Wrap (True);
-      Value.Set_Line_Wrap_Mode (Pango.Enums.Pango_Wrap_Word_Char);
-      Value.Set_Max_Width_Chars (80);
-      Value.Set_Selectable (True);
-      Grid.Attach (Value, 1, Row);
-   end Add_Tool_Argument;
-
    procedure Ensure_Tool_Flow (C : in out Instance) is
    begin
       if C.Tool_Flow = null then
@@ -1783,13 +1762,12 @@ package body Coyote_GUI.Conversation_Stack is
    is
       Frame                : Gtk.Frame.Gtk_Frame;
       Box                  : Gtk.Box.Gtk_Box;
-      Header               : Gtk.Grid.Gtk_Grid;
+      Fields               : Gtk.Grid.Gtk_Grid;
       Tool_Name            : Gtk.Label.Gtk_Label;
       Key_Label            : Gtk.Label.Gtk_Label;
       Status               : Gtk.Label.Gtk_Label;
       Elapsed              : Gtk.Label.Gtk_Label;
       Elapsed_Key          : Gtk.Label.Gtk_Label;
-      Arguments            : Gtk.Grid.Gtk_Grid;
       Details              : Gtk.Button.Gtk_Button;
       Abort_Button         : Gtk.Button.Gtk_Button;
       Abort_Message_Button : Gtk.Button.Gtk_Button;
@@ -1798,23 +1776,29 @@ package body Coyote_GUI.Conversation_Stack is
       Summary_Text         : constant String :=
         Format_Tool_Summary (Name, Args, Initial_Status, "", Running => False);
 
-      procedure Add_Header_Row
+      FIRST_ARGUMENT_ROW : constant Glib.Gint := 3;
+      ARGUMENT_GAP       : constant Glib.Gint := 4;
+
+      procedure Add_Field_Row
         (Row        : Glib.Gint;
          Key, Text  : String;
          Key_Widget : out Gtk.Label.Gtk_Label;
          Value      : out Gtk.Label.Gtk_Label) is
       begin
          Gtk.Label.Gtk_New (Key_Widget);
-         --  Keys are fixed; tool-supplied content is plain text.
-         Key_Widget.Set_Markup ("<b>" & Key & "</b>");
+         Key_Widget.Set_Markup
+           ("<b>" & Glib.Convert.Escape_Text (Key) & "</b>");
          Key_Widget.Set_Xalign (0.0);
          Key_Widget.Set_Valign (Gtk.Widget.Align_Start);
-         Header.Attach (Key_Widget, 0, Row);
+         Fields.Attach (Key_Widget, 0, Row);
 
          Gtk.Label.Gtk_New (Value, Text);
          Value.Set_Xalign (0.0);
-         Header.Attach (Value, 1, Row);
-      end Add_Header_Row;
+         Value.Set_Valign (Gtk.Widget.Align_Start);
+         Value.Set_Line_Wrap (True);
+         Value.Set_Line_Wrap_Mode (Pango.Enums.Pango_Wrap_Word_Char);
+         Fields.Attach (Value, 1, Row);
+      end Add_Field_Row;
    begin
       if not C.Has_Exchange then
          Begin_Request (C, "", Coyote_GUI.Prompt);
@@ -1843,20 +1827,15 @@ package body Coyote_GUI.Conversation_Stack is
       Box.Set_Border_Width (6);
       Frame.Add (Box);
 
-      Gtk.Grid.Gtk_New (Header);
-      Header.Set_Name ("tool-card-header");
-      Header.Set_Column_Spacing (12);
-      Header.Set_Row_Spacing (2);
-      Add_Header_Row (0, "Tool", Name, Key_Label, Tool_Name);
-      Tool_Name.Set_Line_Wrap (True);
-      Tool_Name.Set_Line_Wrap_Mode (Pango.Enums.Pango_Wrap_Word_Char);
-      Add_Header_Row
+      Gtk.Grid.Gtk_New (Fields);
+      Fields.Set_Name ("tool-card-fields");
+      Fields.Set_Column_Spacing (12);
+      Fields.Set_Row_Spacing (2);
+      Add_Field_Row (0, "Tool", Name, Key_Label, Tool_Name);
+      Add_Field_Row
         (1, "Status", Tool_Status_Text (Initial_Status, "", Running => False),
          Key_Label, Status);
-      --  Error details must not set the minimum width of the transcript.
-      Status.Set_Line_Wrap (True);
-      Status.Set_Line_Wrap_Mode (Pango.Enums.Pango_Wrap_Word_Char);
-      Add_Header_Row
+      Add_Field_Row
         (2, "Elapsed", (case Initial_Status is
                            when Coyote_GUI.Queued  => "-",
                            when Coyote_GUI.Running => "00:00",
@@ -1865,44 +1844,41 @@ package body Coyote_GUI.Conversation_Stack is
       Set_Elapsed_Row_Visible
         (Elapsed_Key, Elapsed,
          Visible => Initial_Status in Coyote_GUI.Queued .. Coyote_GUI.Running);
-      Box.Pack_Start (Header, Expand => False, Fill => True, Padding => 0);
 
-      Gtk.Grid.Gtk_New (Arguments);
-      Arguments.Set_Column_Spacing (12);
-      Arguments.Set_Row_Spacing (3);
       declare
          use type GNATCOLL.JSON.JSON_Value_Type;
          Parsed   : constant GNATCOLL.JSON.Read_Result :=
            GNATCOLL.JSON.Read (Args);
-         Args_Val : constant GNATCOLL.JSON.JSON_Value  :=
+         Args_Val : constant GNATCOLL.JSON.JSON_Value :=
            (if Parsed.Success then Parsed.Value else GNATCOLL.JSON.JSON_Null);
-         Row      : Glib.Gint                          := 0;
+         Row      : Glib.Gint := FIRST_ARGUMENT_ROW;
+
+         procedure Add_Argument
+           (Field_Name  : GNATCOLL.JSON.UTF8_String;
+            Field_Value : GNATCOLL.JSON.JSON_Value)
+         is
+            Key, Value : Gtk.Label.Gtk_Label;
+         begin
+            if not Is_Hidden_Tool_Argument (Field_Name, Field_Value) then
+               Add_Field_Row
+                 (Row, String (Field_Name),
+                  Compact_Tool_Value (JSON_Scalar_Image (Field_Value)),
+                  Key, Value);
+               Value.Set_Max_Width_Chars (80);
+               Value.Set_Selectable (True);
+               if Row = FIRST_ARGUMENT_ROW then
+                  Key.Set_Margin_Top (ARGUMENT_GAP);
+                  Value.Set_Margin_Top (ARGUMENT_GAP);
+               end if;
+               Row := Row + 1;
+            end if;
+         end Add_Argument;
       begin
          if Args_Val.Kind = GNATCOLL.JSON.JSON_Object_Type then
-            declare
-               procedure Add_Argument
-                 (Field_Name  : GNATCOLL.JSON.UTF8_String;
-                  Field_Value : GNATCOLL.JSON.JSON_Value)
-               is
-               begin
-                  if not Is_Hidden_Tool_Argument (Field_Name, Field_Value) then
-                     Add_Tool_Argument
-                       (Arguments.all'Access,
-                        Row,
-                        String (Field_Name),
-                        Compact_Tool_Value (JSON_Scalar_Image (Field_Value)));
-                     Row := Row + 1;
-                  end if;
-               end Add_Argument;
-            begin
-               Args_Val.Map_JSON_Object (Add_Argument'Access);
-            end;
-         end if;
-         if Row > 0 then
-            Box.Pack_Start
-              (Arguments, Expand => False, Fill => True, Padding => 0);
+            Args_Val.Map_JSON_Object (Add_Argument'Access);
          end if;
       end;
+      Box.Pack_Start (Fields, Expand => False, Fill => True, Padding => 0);
 
       Gtk.Button.Gtk_New_From_Icon_Name
         (Details, "document-properties", Gtk.Enums.Icon_Size_Button);

@@ -3,6 +3,21 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-152 — Align inline tool arguments with metadata
+
+- **Date reported:** 2026-11-28
+- **Category:** Design, Code, Test
+- **Authorization:** Product owner approved unifying the inline row styles.
+- **Cause:** Separate grids styled their labels differently and sized their
+  value columns independently.
+- **Correction:** Use one grid with bold keys and a gap above the first
+  visible argument. Preserve wrapping, selectable previews, elapsed-row
+  visibility, card actions, and the Details window.
+- **Verification:** The mapped regression failed on the two-grid renderer
+  and passed with the shared grid. Both development builds and full
+  Xvfb-backed AUnit (1,154/1,154) passed, including narrow transcript
+  layout. GTK interactions (9/9) and runner containment passed.
+
 ## PCR-151 — Match inline tool-call header styling to Details
 
 - **Date reported:** 2026-11-28

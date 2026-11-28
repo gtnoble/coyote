@@ -1,5 +1,17 @@
 # Component Development Log — Frontends
 
+## 2026-11-28 — Unify inline tool-call fields (PCR-152)
+
+Metadata and argument previews now share one two-column grid with bold field
+names and aligned values. A small gap marks the first visible argument.
+Argument values stay selectable and wrapped, and the inspector is unchanged.
+
+The mapped regression failed against the two-grid renderer and passed with
+one grid. It checks alignment, literal argument names, the gap after
+metadata, wrapping, selection, and elapsed-row visibility. Both development
+builds passed; Xvfb-backed AUnit passed 1,154/1,154, GTK interactions passed
+9/9, and runner containment passed. No manual desktop review was performed.
+
 ## 2026-11-28 — Align inline tool-call headers (PCR-151)
 
 Inline tool cards use a compact two-column header with bold Tool, Status,

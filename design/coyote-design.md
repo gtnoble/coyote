@@ -1593,8 +1593,9 @@ flag are not part of the product.
 **Hierarchy:** Each exchange contains a request element and one or more visible
 step frames. Step frames contain thinking, response, tool-flow, footer, and
 fork-action elements. Notices are placed at the appropriate exchange or step
-level. Tool cards use a compact two-column header with bold Tool, Status, and
-Elapsed labels and aligned values above the existing argument grid. Status
+level. Tool cards use one compact two-column grid for Tool, Status, Elapsed,
+and visible arguments. All field names are bold and all values start in the
+same column; a small gap separates the metadata from the arguments. Status
 text wraps, and the elapsed row is hidden when no duration is known for a
 terminal call. Cards retain complete `Tool_Info` payloads for the modeless
 co-primary `coyote : Tool Call Details` window and update by stable `Tool_Id`.

@@ -2756,37 +2756,50 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          "tool cards retain insertion order in the flow host");
    end Test_Tool_Cards_Use_Responsive_Flow;
 
-   procedure Test_Tool_Card_Header (T : in out Test) is
+   procedure Test_Tool_Card_Fields (T : in out Test) is
       use Gtk.Widget.Widget_List;
       Card     : Gtk.Box.Gtk_Box;
-      Header   : Gtk.Grid.Gtk_Grid;
+      Fields   : Gtk.Grid.Gtk_Grid;
       Children : Glist;
 
       function Cell (Column, Row : Glib.Gint) return Gtk.Label.Gtk_Label is
          Widget : constant Gtk.Widget.Gtk_Widget :=
-           Header.Get_Child_At (Column, Row);
+           Fields.Get_Child_At (Column, Row);
       begin
          Assert
            (Widget /= null
             and then Widget.all in Gtk.Label.Gtk_Label_Record'Class,
-            "tool header cell is a native label");
+            "tool field cell is a native label");
          return Gtk.Label.Gtk_Label (Widget);
       end Cell;
 
       procedure Check_Row (Row : Glib.Gint; Key, Value : String) is
       begin
          Assert (Cell (0, Row).Get_Label = "<b>" & Key & "</b>",
-                 "tool header key is bold: " & Key);
+                 "tool field key is bold: " & Key);
          Assert (Cell (1, Row).Get_Text = Value,
-                 "tool header value is in the second column: " & Key);
+                 "tool field value is in the second column: " & Key);
       end Check_Row;
+
+      function Value_X (Row : Glib.Gint) return Glib.Gint is
+         X, Y       : Glib.Gint;
+         Translated : Boolean;
+         Value      : constant Gtk.Label.Gtk_Label := Cell (1, Row);
+      begin
+         Value.Translate_Coordinates (Fields, 0, 0, X, Y, Translated);
+         Assert (Translated and then Value.Get_Mapped,
+                 "tool field has a mapped value");
+         return X;
+      end Value_X;
    begin
       if not T.Display_Available then
          return;
       end if;
       Begin_Request (T.Stack.all, "request", Prompt);
       Begin_Tool
-        (C => T.Stack.all, Name => "shell", Args => "{}",
+        (C => T.Stack.all, Name => "shell",
+         Args => "{""run_group"":0,""description<&"":""preview <&"","
+           & """timeout"":12}",
          Session_Id => "session", Tool_Id => "tool-header",
          Initial_Status => Queued);
       Card := Gtk.Box.Gtk_Box
@@ -2799,13 +2812,27 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          Free (Children);
          Assert
            (First_Widget.all in Gtk.Grid.Gtk_Grid_Record'Class,
-            "tool card starts with a native header grid");
-         Header := Gtk.Grid.Gtk_Grid (First_Widget);
+            "tool card starts with a native field grid");
+         Fields := Gtk.Grid.Gtk_Grid (First_Widget);
       end;
-      Assert (Header.Get_Name = "tool-card-header", "header is identifiable");
       Check_Row (0, "Tool", "shell");
       Check_Row (1, "Status", "Queued");
       Check_Row (2, "Elapsed", "-");
+      Check_Row (3, "description&lt;&amp;", "preview <&");
+      Check_Row (4, "timeout", "12");
+      Assert (Cell (0, 3).Get_Text = "description<&",
+              "argument names are styled but rendered as literal text");
+      Assert (Cell (1, 3).Get_Line_Wrap and then Cell (1, 3).Get_Selectable,
+              "argument previews still wrap and can be selected");
+      Assert
+        (Cell (0, 3).Get_Margin_Top > Cell (0, 4).Get_Margin_Top
+         and then Cell (0, 3).Get_Margin_Top = Cell (1, 3).Get_Margin_Top,
+         "only the first visible argument has space above both cells");
+      T.Parent.Show_All;
+      Drain_Gtk_Events;
+      Assert (Value_X (0) = Value_X (1) and then Value_X (0) = Value_X (3)
+              and then Value_X (0) = Value_X (4),
+              "metadata and arguments share one on-screen value column");
       Assert (Cell (1, 1).Get_Line_Wrap, "long status text can wrap");
       Assert (Cell (0, 2).Get_Visible and then Cell (1, 2).Get_Visible,
               "queued cards show the elapsed placeholder row");
@@ -2814,7 +2841,9 @@ package body Coyote_GUI_Conversation_Stack_Tests is
       Check_Row (1, "Status", "Cancelled");
       Assert (not Cell (0, 2).Get_Visible and then not Cell (1, 2).Get_Visible,
               "cancellation before running hides the whole elapsed row");
-   end Test_Tool_Card_Header;
+      Assert (Cell (0, 3).Get_Visible and then Cell (1, 3).Get_Visible,
+              "arguments remain visible when elapsed time is hidden");
+   end Test_Tool_Card_Fields;
 
    procedure Test_Tool_Card_Uses_Native_Labels (T : in out Test) is
       Summary        : String (1 .. 4_096);
@@ -4231,8 +4260,8 @@ package body Coyote_GUI_Conversation_Stack_Tests is
               Access));
       Result.Add_Test
         (Coyote_GUI_Conversation_Stack_Caller.Create
-           ("Coyote.GUI.Conversation_Stack aligns tool header rows",
-            Test_Tool_Card_Header'Access));
+           ("Coyote.GUI.Conversation_Stack aligns tool field rows",
+            Test_Tool_Card_Fields'Access));
       Result.Add_Test
         (Coyote_GUI_Conversation_Stack_Caller.Create
            ("Coyote.GUI.Conversation_Stack uses native labels and "
