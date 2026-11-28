@@ -1,5 +1,19 @@
 # Component Development Log — Frontends
 
+## 2026-11-28 — Align inline tool-call headers (PCR-151)
+
+Inline tool cards use a compact two-column header with bold Tool, Status,
+and Elapsed keys. Long status values still wrap, and both elapsed cells
+hide for terminal calls with no recorded runtime. Argument previews, card
+actions, and the Tool Call Details window are unchanged.
+
+Both development builds passed. Xvfb-backed GUI tests passed 140/140,
+including the new header regression, and the final Conversation Stack run
+passed 59/59. GTK interactions (9/9), runner containment, and Help checks
+passed. The full Xvfb-backed AUnit rerun passed 1,154/1,154 after the
+initial attempt reached its time limit. No independent desktop acceptance
+was performed.
+
 ## 2026-11-28 — Adaptive GFM response-table layout (PCR-150)
 
 The shared `Coyote_GUI.Conversation_Stack` renderer realizes native GFM tables

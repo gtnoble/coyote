@@ -3,6 +3,21 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-151 — Match inline tool-call header styling to Details
+
+- **Date reported:** 2026-11-28
+- **Category:** Design, Code, Test
+- **Authorization:** Product owner approved implementation following review.
+- **Change:** Align bold Tool, Status, and Elapsed keys with their values
+  in a compact header above the existing argument previews. Preserve
+  wrapping, timing, actions, and the inspector's full metadata.
+- **Verification:** Production and test development builds passed. The new
+  GTK regression checks row layout, bold keys, terminations without
+  runtime, and status wrapping. Display-backed GUI tests passed 140/140;
+  Conversation Stack passed 59/59 after the final rebuild. GTK interactions
+  (9/9), runner containment, and Help checks passed. The full Xvfb-backed
+  AUnit rerun passed 1,154/1,154 after the initial time limit was reached.
+
 ## PCR-150 — Adaptive GTK GFM response-table layout
 
 - **Date reported:** 2026-11-28

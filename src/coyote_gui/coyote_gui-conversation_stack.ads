@@ -208,6 +208,7 @@ private
       Summary_Text         : Ada.Strings.Unbounded.Unbounded_String;
       Status               : Gtk.Label.Gtk_Label;
       Elapsed              : Gtk.Label.Gtk_Label;
+      Elapsed_Key          : Gtk.Label.Gtk_Label;
       Started_At           : Ada.Real_Time.Time := Ada.Real_Time.Time_First;
       Ended_At             : Ada.Real_Time.Time := Ada.Real_Time.Time_First;
       Result_Received      : Boolean := False;

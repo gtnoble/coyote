@@ -356,13 +356,13 @@ package body Coyote_App_Frontend_GUI_Tests is
          & """sessionId"":""session"",""toolId"":""rpc-tool"","
          & """turn"":1,""call"":1,""status"":""queued""}");
       Assert
-        (Tool_Status_Label (Frontend, "rpc-tool") = "Status: Queued",
+        (Tool_Status_Label (Frontend, "rpc-tool") = "Queued",
          "RPC tool start preserves queued status");
       Apply_Event
         (Frontend, "root", 3, Coyote_App.Agent_RPC.Tool_Status,
          "{""toolId"":""rpc-tool"",""status"":""running""}");
       Assert
-        (Tool_Status_Label (Frontend, "rpc-tool") = "Status: Running",
+        (Tool_Status_Label (Frontend, "rpc-tool") = "Running",
          "RPC tool status transitions to running");
       Apply_Event
         (Frontend, "root", 4, Coyote_App.Agent_RPC.Tool_End,
@@ -374,7 +374,7 @@ package body Coyote_App_Frontend_GUI_Tests is
          "RPC timed-out tool reaches a terminal state");
       Assert
         (Tool_Status_Label (Frontend, "rpc-tool")
-         = "Status: Timed out - timeout",
+         = "Timed out - timeout",
          "RPC timed-out status is visible");
       Frontend.Request_Shutdown;
       Main_Window (Frontend).Destroy;
@@ -408,7 +408,7 @@ package body Coyote_App_Frontend_GUI_Tests is
       Select_Agent (Frontend, "worker");
       Refresh_Tool_Times (Frontend, T0 + Seconds (15));
       Assert
-        (Tool_Elapsed_Label (Frontend, "watch") = "Elapsed: 00:05",
+        (Tool_Elapsed_Label (Frontend, "watch") = "00:05",
          "running tool elapsed time starts at the running event timestamp");
 
       Select_Agent (Frontend, "root");
@@ -416,7 +416,7 @@ package body Coyote_App_Frontend_GUI_Tests is
       Select_Agent (Frontend, "worker");
       Refresh_Tool_Times (Frontend, T0 + Seconds (15));
       Assert
-        (Tool_Elapsed_Label (Frontend, "watch") = "Elapsed: 00:05",
+        (Tool_Elapsed_Label (Frontend, "watch") = "00:05",
          "replaying a running tool preserves its original start timestamp");
 
       Apply_Event
@@ -425,14 +425,14 @@ package body Coyote_App_Frontend_GUI_Tests is
          & """status"":""success""}", T0 + Seconds (30));
       Refresh_Tool_Times (Frontend, T0 + Seconds (40));
       Assert
-        (Tool_Elapsed_Label (Frontend, "watch") = "Elapsed: 00:20",
+        (Tool_Elapsed_Label (Frontend, "watch") = "00:20",
          "tool end freezes elapsed time at its event timestamp");
       Select_Agent (Frontend, "root");
       Refresh_Tool_Times (Frontend, T0 + Seconds (50));
       Select_Agent (Frontend, "worker");
       Refresh_Tool_Times (Frontend, T0 + Seconds (50));
       Assert
-        (Tool_Elapsed_Label (Frontend, "watch") = "Elapsed: 00:20",
+        (Tool_Elapsed_Label (Frontend, "watch") = "00:20",
          "replay of a completed tool retains its frozen duration");
       Apply_Event
         (Frontend, "worker", 5, Request_End,
@@ -442,7 +442,7 @@ package body Coyote_App_Frontend_GUI_Tests is
          T0 + Seconds (70));
       Refresh_Tool_Times (Frontend, T0 + Seconds (80));
       Assert
-        (Tool_Elapsed_Label (Frontend, "watch") = "Elapsed: 00:20",
+        (Tool_Elapsed_Label (Frontend, "watch") = "00:20",
          "terminal completion after a normal request cannot alter "
          & "frozen time");
 
@@ -487,7 +487,7 @@ package body Coyote_App_Frontend_GUI_Tests is
          Select_Agent (Frontend, Id);
          Refresh_Tool_Times (Frontend, T0 + Seconds (50));
          Assert
-           (Tool_Elapsed_Label (Frontend, "tool-" & Id) = "Elapsed: 00:20",
+           (Tool_Elapsed_Label (Frontend, "tool-" & Id) = "00:20",
             "terminal status freezes unfinished tool at original "
             & "terminal time");
          Apply_Event
@@ -500,7 +500,7 @@ package body Coyote_App_Frontend_GUI_Tests is
             T0 + Seconds (70));
          Refresh_Tool_Times (Frontend, T0 + Seconds (80));
          Assert
-           (Tool_Elapsed_Label (Frontend, "tool-" & Id) = "Elapsed: 00:20",
+           (Tool_Elapsed_Label (Frontend, "tool-" & Id) = "00:20",
             "late running and end frames cannot restart a terminal "
             & "tool clock");
       end loop;

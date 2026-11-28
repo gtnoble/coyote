@@ -127,6 +127,16 @@ package body Coyote_GUI.Conversation_Stack is
       return Two_Digits (Seconds / 60) & ":" & Two_Digits (Remainder);
    end Elapsed_Text;
 
+   procedure Set_Elapsed_Row_Visible
+     (Key, Value : not null access Gtk.Label.Gtk_Label_Record'Class;
+      Visible    : Boolean) is
+   begin
+      Key.Set_No_Show_All (not Visible);
+      Value.Set_No_Show_All (not Visible);
+      Key.Set_Visible (Visible);
+      Value.Set_Visible (Visible);
+   end Set_Elapsed_Row_Visible;
+
    procedure Show_Elapsed
      (Tool_Value : in out Tool_Entry; At_Time : Ada.Real_Time.Time) is
       Duration_Seconds : Natural;
@@ -141,8 +151,7 @@ package body Coyote_GUI.Conversation_Stack is
                  then Tool_Value.Started_At else At_Time))
           - Tool_Value.Started_At) / Ada.Real_Time.Seconds (1));
       if Tool_Value.Last_Elapsed_Second /= Duration_Seconds then
-         Tool_Value.Elapsed.Set_Text
-           ("Elapsed: " & Elapsed_Text (Duration_Seconds));
+         Tool_Value.Elapsed.Set_Text (Elapsed_Text (Duration_Seconds));
          Tool_Value.Last_Elapsed_Second := Duration_Seconds;
       end if;
    end Show_Elapsed;
@@ -1774,9 +1783,12 @@ package body Coyote_GUI.Conversation_Stack is
    is
       Frame                : Gtk.Frame.Gtk_Frame;
       Box                  : Gtk.Box.Gtk_Box;
-      Header               : Gtk.Label.Gtk_Label;
+      Header               : Gtk.Grid.Gtk_Grid;
+      Tool_Name            : Gtk.Label.Gtk_Label;
+      Key_Label            : Gtk.Label.Gtk_Label;
       Status               : Gtk.Label.Gtk_Label;
       Elapsed              : Gtk.Label.Gtk_Label;
+      Elapsed_Key          : Gtk.Label.Gtk_Label;
       Arguments            : Gtk.Grid.Gtk_Grid;
       Details              : Gtk.Button.Gtk_Button;
       Abort_Button         : Gtk.Button.Gtk_Button;
@@ -1785,6 +1797,24 @@ package body Coyote_GUI.Conversation_Stack is
       Info                 : Coyote_GUI.Tool_Info;
       Summary_Text         : constant String :=
         Format_Tool_Summary (Name, Args, Initial_Status, "", Running => False);
+
+      procedure Add_Header_Row
+        (Row        : Glib.Gint;
+         Key, Text  : String;
+         Key_Widget : out Gtk.Label.Gtk_Label;
+         Value      : out Gtk.Label.Gtk_Label) is
+      begin
+         Gtk.Label.Gtk_New (Key_Widget);
+         --  Keys are fixed; tool-supplied content is plain text.
+         Key_Widget.Set_Markup ("<b>" & Key & "</b>");
+         Key_Widget.Set_Xalign (0.0);
+         Key_Widget.Set_Valign (Gtk.Widget.Align_Start);
+         Header.Attach (Key_Widget, 0, Row);
+
+         Gtk.Label.Gtk_New (Value, Text);
+         Value.Set_Xalign (0.0);
+         Header.Attach (Value, 1, Row);
+      end Add_Header_Row;
    begin
       if not C.Has_Exchange then
          Begin_Request (C, "", Coyote_GUI.Prompt);
@@ -1813,30 +1843,29 @@ package body Coyote_GUI.Conversation_Stack is
       Box.Set_Border_Width (6);
       Frame.Add (Box);
 
-      Gtk.Label.Gtk_New (Header, Name);
-      Header.Set_Xalign (0.0);
-      Box.Pack_Start (Header, Expand => False, Fill => False, Padding => 0);
-
-      Gtk.Label.Gtk_New
-        (Status,
-         "Status: "
-         & Tool_Status_Text (Initial_Status, "", Running => False));
-      Status.Set_Xalign (0.0);
+      Gtk.Grid.Gtk_New (Header);
+      Header.Set_Name ("tool-card-header");
+      Header.Set_Column_Spacing (12);
+      Header.Set_Row_Spacing (2);
+      Add_Header_Row (0, "Tool", Name, Key_Label, Tool_Name);
+      Tool_Name.Set_Line_Wrap (True);
+      Tool_Name.Set_Line_Wrap_Mode (Pango.Enums.Pango_Wrap_Word_Char);
+      Add_Header_Row
+        (1, "Status", Tool_Status_Text (Initial_Status, "", Running => False),
+         Key_Label, Status);
       --  Error details must not set the minimum width of the transcript.
       Status.Set_Line_Wrap (True);
       Status.Set_Line_Wrap_Mode (Pango.Enums.Pango_Wrap_Word_Char);
-      Box.Pack_Start (Status, Expand => False, Fill => False, Padding => 0);
-
-      Gtk.Label.Gtk_New
-        (Elapsed, (if Initial_Status = Coyote_GUI.Queued
-                   then "Elapsed: -" else ""));
-      Elapsed.Set_Xalign (0.0);
-      Elapsed.Set_No_Show_All
-        (Initial_Status in Coyote_GUI.Success .. Coyote_GUI.Cancelled);
-      Box.Pack_Start (Elapsed, False, False, 0);
-      if Initial_Status = Coyote_GUI.Running then
-         Elapsed.Show;
-      end if;
+      Add_Header_Row
+        (2, "Elapsed", (case Initial_Status is
+                           when Coyote_GUI.Queued  => "-",
+                           when Coyote_GUI.Running => "00:00",
+                           when others             => ""),
+         Elapsed_Key, Elapsed);
+      Set_Elapsed_Row_Visible
+        (Elapsed_Key, Elapsed,
+         Visible => Initial_Status in Coyote_GUI.Queued .. Coyote_GUI.Running);
+      Box.Pack_Start (Header, Expand => False, Fill => True, Padding => 0);
 
       Gtk.Grid.Gtk_New (Arguments);
       Arguments.Set_Column_Spacing (12);
@@ -1938,6 +1967,7 @@ package body Coyote_GUI.Conversation_Stack is
         (Summary_Text          => To_Unbounded_String (Summary_Text),
           Status               => Status,
           Elapsed              => Elapsed,
+          Elapsed_Key          => Elapsed_Key,
           Started_At           => (if Initial_Status = Coyote_GUI.Running
                                    then At_Time
                                    else Ada.Real_Time.Time_First),
@@ -1955,7 +1985,6 @@ package body Coyote_GUI.Conversation_Stack is
       C.Tool_Flow.Insert (Frame, -1);
       Show_Contents (C);
       if Initial_Status = Coyote_GUI.Running then
-         Elapsed.Set_Text ("Elapsed: 00:00");
          Start_Tool_Timer (C);
       end if;
    end Begin_Tool;
@@ -1981,9 +2010,9 @@ package body Coyote_GUI.Conversation_Stack is
         and then Tool_Value.Started_At = Ada.Real_Time.Time_First
       then
          Tool_Value.Started_At := At_Time;
-         Tool_Value.Elapsed.Set_No_Show_All (False);
-         Tool_Value.Elapsed.Show;
-         Tool_Value.Elapsed.Set_Text ("Elapsed: 00:00");
+         Tool_Value.Elapsed.Set_Text ("00:00");
+         Set_Elapsed_Row_Visible
+           (Tool_Value.Elapsed_Key, Tool_Value.Elapsed, Visible => True);
          Tool_Value.Last_Elapsed_Second := 0;
          Start_Tool_Timer (C);
       elsif Status in Coyote_GUI.Success .. Coyote_GUI.Cancelled then
@@ -1995,8 +2024,8 @@ package body Coyote_GUI.Conversation_Stack is
             end if;
             Show_Elapsed (Tool_Value, At_Time);
          else
-            Tool_Value.Elapsed.Set_No_Show_All (True);
-            Tool_Value.Elapsed.Hide;
+            Set_Elapsed_Row_Visible
+              (Tool_Value.Elapsed_Key, Tool_Value.Elapsed, Visible => False);
          end if;
       end if;
       Info.Result_Status := Status;
@@ -2011,8 +2040,7 @@ package body Coyote_GUI.Conversation_Stack is
               To_String (Info.Result_Text),
               Running => Status = Coyote_GUI.Running));
       Tool_Value.Status.Set_Text
-        ("Status: "
-         & Tool_Status_Text
+        (Tool_Status_Text
            (Status, To_String (Info.Result_Text),
             Running => Status = Coyote_GUI.Running));
       Tool_Value.Abort_Button.Set_Sensitive
@@ -2051,8 +2079,8 @@ package body Coyote_GUI.Conversation_Stack is
          end if;
          Show_Elapsed (Tool_Value, At_Time);
       else
-         Tool_Value.Elapsed.Set_No_Show_All (True);
-         Tool_Value.Elapsed.Hide;
+         Set_Elapsed_Row_Visible
+           (Tool_Value.Elapsed_Key, Tool_Value.Elapsed, Visible => False);
       end if;
       Tool_Value.Result_Received := True;
       Info.Result_Text   := To_Unbounded_String (Result);
@@ -2068,7 +2096,7 @@ package body Coyote_GUI.Conversation_Stack is
               (if Media_Type'Length > 0 then "" else Result),
               Running => False));
       Tool_Value.Status.Set_Text
-        ("Status: " & Tool_Status_Text
+        (Tool_Status_Text
            (Status, (if Media_Type'Length > 0 then "" else Result),
             Running => False));
       C.Tool_Details.Replace_Element (Tool_Value.Detail_Index, Info);

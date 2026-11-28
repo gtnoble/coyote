@@ -2329,7 +2329,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (Index (Summary (1 .. Summary_Length), "Status: Queued") > 0,
          "queued status is visible in the compact card");
       Assert
-        (Tool_Status_Label (T.Stack.all, "tool-status") = "Status: Queued",
+        (Tool_Status_Label (T.Stack.all, "tool-status") = "Queued",
          "queued status is visible in the native status label");
 
       Set_Tool_Status (T.Stack.all, "tool-status", Running);
@@ -2392,7 +2392,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
               "queued card does not start an elapsed timer");
       Refresh_Tool_Times
         (T.Stack.all, Start_Time + Ada.Real_Time.Seconds (90));
-      Assert (Tool_Elapsed_Label (T.Stack.all, "queued") = "Elapsed: -",
+      Assert (Tool_Elapsed_Label (T.Stack.all, "queued") = "-",
               "queued wait is excluded from elapsed time");
       Set_Tool_Status
         (T.Stack.all, "queued", Cancelled,
@@ -2408,17 +2408,17 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          At_Time => Start_Time);
       Refresh_Tool_Times (T.Stack.all, End_Time);
       Assert
-        (Tool_Elapsed_Label (T.Stack.all, "fractional") = "Elapsed: 00:59",
+        (Tool_Elapsed_Label (T.Stack.all, "fractional") = "00:59",
          "fractional elapsed duration floors 59.999 seconds");
       Refresh_Tool_Times (T.Stack.all, Start_Time - Ada.Real_Time.Seconds (1));
       Assert
-        (Tool_Elapsed_Label (T.Stack.all, "fractional") = "Elapsed: 00:00",
+        (Tool_Elapsed_Label (T.Stack.all, "fractional") = "00:00",
          "backwards refresh timestamp clamps to the start time");
       End_Tool
         (C => T.Stack.all, Tool_Id => "fractional", Status => Success,
          Result => "ok", At_Time => End_Time);
       Assert
-        (Tool_Elapsed_Label (T.Stack.all, "fractional") = "Elapsed: 00:59",
+        (Tool_Elapsed_Label (T.Stack.all, "fractional") = "00:59",
          "success freezes a floored elapsed duration");
 
       Begin_Tool
@@ -2428,7 +2428,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (T.Stack.all, "error", Error, Start_Time + Ada.Real_Time.Seconds (15));
       Refresh_Tool_Times
         (T.Stack.all, Start_Time + Ada.Real_Time.Seconds (90));
-      Assert (Tool_Elapsed_Label (T.Stack.all, "error") = "Elapsed: 00:15",
+      Assert (Tool_Elapsed_Label (T.Stack.all, "error") = "00:15",
               "error status freezes elapsed time");
       Begin_Tool
         (C => T.Stack.all, Name => "timeout", Args => "{}",
@@ -2436,7 +2436,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
       Set_Tool_Status
         (T.Stack.all, "timeout", Timed_Out,
          Start_Time + Ada.Real_Time.Seconds (16));
-      Assert (Tool_Elapsed_Label (T.Stack.all, "timeout") = "Elapsed: 00:16",
+      Assert (Tool_Elapsed_Label (T.Stack.all, "timeout") = "00:16",
               "timeout status freezes elapsed time");
       Begin_Tool
         (C => T.Stack.all, Name => "cancel", Args => "{}",
@@ -2444,7 +2444,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
       Set_Tool_Status
         (T.Stack.all, "cancel", Cancelled,
          Start_Time + Ada.Real_Time.Seconds (17));
-      Assert (Tool_Elapsed_Label (T.Stack.all, "cancel") = "Elapsed: 00:17",
+      Assert (Tool_Elapsed_Label (T.Stack.all, "cancel") = "00:17",
               "cancelled running status freezes elapsed time");
 
       Begin_Tool
@@ -2495,7 +2495,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (T.Stack.all, Start_Time + Ada.Real_Time.Seconds (90));
       Assert
         (Tool_Elapsed_Label (T.Stack.all, "status-terminal")
-         = "Elapsed: 00:15",
+         = "00:15",
          "End_Tool retains the first terminal timestamp");
       Info := Coyote_GUI.Conversation_Stack.Testing.Tool_Detail
         (T.Stack.all, "status-terminal");
@@ -2547,10 +2547,10 @@ package body Coyote_GUI_Conversation_Stack_Tests is
       Refresh_Tool_Times (T.Stack.all,
          Start_Time + Ada.Real_Time.Seconds (30));
       Assert (Tool_Elapsed_Label (T.Stack.all,
-         "independent-a") = "Elapsed: 00:20",
+         "independent-a") = "00:20",
               "first concurrent tool freezes independently");
       Assert (Tool_Elapsed_Label (T.Stack.all,
-         "independent-b") = "Elapsed: 00:20",
+         "independent-b") = "00:20",
               "second concurrent tool keeps its independent duration");
       Assert (Timer_Active (T.Stack.all),
               "timer remains while another tool is running");
@@ -2559,18 +2559,18 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          Session_Id => "session", Tool_Id => "long", At_Time => Start_Time);
       Refresh_Tool_Times
         (T.Stack.all, Start_Time + Ada.Real_Time.Seconds (60));
-      Assert (Tool_Elapsed_Label (T.Stack.all, "long") = "Elapsed: 01:00",
+      Assert (Tool_Elapsed_Label (T.Stack.all, "long") = "01:00",
               "elapsed format crosses the minute boundary");
       End_Tool
         (C => T.Stack.all, Tool_Id => "long", Status => Timed_Out,
          Result => "timeout",
          At_Time => Start_Time + Ada.Real_Time.Seconds (3_601));
-      Assert (Tool_Elapsed_Label (T.Stack.all, "long") = "Elapsed: 1:00:01",
+      Assert (Tool_Elapsed_Label (T.Stack.all, "long") = "1:00:01",
               "elapsed format expands at the hour boundary");
       Complete_Request
         (T.Stack.all, Failed, Start_Time + Ada.Real_Time.Seconds (40));
       Assert
-        (Tool_Elapsed_Label (T.Stack.all, "independent-b") = "Elapsed: 00:30",
+        (Tool_Elapsed_Label (T.Stack.all, "independent-b") = "00:30",
          "request failure freezes an unfinished timer at completion time");
       Begin_Tool
         (C => T.Stack.all, Name => "reset", Args => "{}",
@@ -2592,7 +2592,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
             null;
          end;
       end loop;
-      Assert (Tool_Elapsed_Label (T.Stack.all, "callback") /= "Elapsed: 00:00",
+      Assert (Tool_Elapsed_Label (T.Stack.all, "callback") /= "00:00",
               "GTK main iteration invokes timer callback and refreshes label");
 
       Begin_Tool
@@ -2634,7 +2634,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (Info.Result_Status = Cancelled and then Info.Completed,
          "request completion closes an unfinished tool");
       Assert
-        (Tool_Status_Label (T.Stack.all, "unfinished") = "Status: Cancelled",
+        (Tool_Status_Label (T.Stack.all, "unfinished") = "Cancelled",
          "request completion updates the unfinished tool label");
    end Test_Request_Completion_Closes_Active_Tools;
 
@@ -2755,6 +2755,66 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (First_Child.Get_Index = 0 and then Second_Child.Get_Index = 1,
          "tool cards retain insertion order in the flow host");
    end Test_Tool_Cards_Use_Responsive_Flow;
+
+   procedure Test_Tool_Card_Header (T : in out Test) is
+      use Gtk.Widget.Widget_List;
+      Card     : Gtk.Box.Gtk_Box;
+      Header   : Gtk.Grid.Gtk_Grid;
+      Children : Glist;
+
+      function Cell (Column, Row : Glib.Gint) return Gtk.Label.Gtk_Label is
+         Widget : constant Gtk.Widget.Gtk_Widget :=
+           Header.Get_Child_At (Column, Row);
+      begin
+         Assert
+           (Widget /= null
+            and then Widget.all in Gtk.Label.Gtk_Label_Record'Class,
+            "tool header cell is a native label");
+         return Gtk.Label.Gtk_Label (Widget);
+      end Cell;
+
+      procedure Check_Row (Row : Glib.Gint; Key, Value : String) is
+      begin
+         Assert (Cell (0, Row).Get_Label = "<b>" & Key & "</b>",
+                 "tool header key is bold: " & Key);
+         Assert (Cell (1, Row).Get_Text = Value,
+                 "tool header value is in the second column: " & Key);
+      end Check_Row;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Begin_Tool
+        (C => T.Stack.all, Name => "shell", Args => "{}",
+         Session_Id => "session", Tool_Id => "tool-header",
+         Initial_Status => Queued);
+      Card := Gtk.Box.Gtk_Box
+        (Tool_Action_Box (T.Stack.all, "tool-header").Get_Parent);
+      Children := Card.Get_Children;
+      declare
+         First_Widget : constant Gtk.Widget.Gtk_Widget :=
+           Get_Data (First (Children));
+      begin
+         Free (Children);
+         Assert
+           (First_Widget.all in Gtk.Grid.Gtk_Grid_Record'Class,
+            "tool card starts with a native header grid");
+         Header := Gtk.Grid.Gtk_Grid (First_Widget);
+      end;
+      Assert (Header.Get_Name = "tool-card-header", "header is identifiable");
+      Check_Row (0, "Tool", "shell");
+      Check_Row (1, "Status", "Queued");
+      Check_Row (2, "Elapsed", "-");
+      Assert (Cell (1, 1).Get_Line_Wrap, "long status text can wrap");
+      Assert (Cell (0, 2).Get_Visible and then Cell (1, 2).Get_Visible,
+              "queued cards show the elapsed placeholder row");
+      End_Tool (T.Stack.all, "tool-header", Cancelled, "");
+      Card.Show_All;
+      Check_Row (1, "Status", "Cancelled");
+      Assert (not Cell (0, 2).Get_Visible and then not Cell (1, 2).Get_Visible,
+              "cancellation before running hides the whole elapsed row");
+   end Test_Tool_Card_Header;
 
    procedure Test_Tool_Card_Uses_Native_Labels (T : in out Test) is
       Summary        : String (1 .. 4_096);
@@ -4169,6 +4229,10 @@ package body Coyote_GUI_Conversation_Stack_Tests is
             Coyote_GUI_Conversation_Stack_Tests
               .Test_Tool_Cards_Use_Responsive_Flow'
               Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack aligns tool header rows",
+            Test_Tool_Card_Header'Access));
       Result.Add_Test
         (Coyote_GUI_Conversation_Stack_Caller.Create
            ("Coyote.GUI.Conversation_Stack uses native labels and "
