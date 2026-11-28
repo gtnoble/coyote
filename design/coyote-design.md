@@ -437,6 +437,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Prompt_Queue` | Protected GTK→agent queue | `src/coyote_gui/coyote_gui-prompt_queue.ads/.adb` |
 | `Coyote_GUI.Conversation_Stack` | Native GTK exchange and step-frame host, update routing, Markdown response lifecycle, local-image request context, tool cards, and reset handling | `src/coyote_gui/coyote_gui-conversation_stack.ads/.adb` |
 | `Coyote_GUI.Text_Safety` | Conversation layout, NUL-safe UTF-8 streaming, fresh-iterator appends and boundary task ownership | `src/coyote_gui/coyote_gui-text_safety.ads/.adb` |
+| `Coyote_GUI.Transcript_Text_View` | Private GTK text view that follows the viewport width and updates its height after rewrapping | `src/coyote_gui/coyote_gui-transcript_text_view.ads/.adb` |
 | `Coyote_GUI.Rich_Text` | Markdown text/image realization with selectable alt-text companion for inline image anchors | `src/coyote_gui/coyote_gui-rich_text.ads/.adb` |
 | `Coyote_Image_Loader` | Synchronous local-image URI parsing, root containment, secure traversal, input limits, signature validation, and PNG/JPEG dimension/scaling policy | `src/coyote_image_loader.ads/.adb` |
 | `Coyote_Image_Decoder` | Typed private image handles; binds Gdk opaque worker decode results to GTK-main-task adoption | `src/coyote_image_decoder.ads/.adb` |

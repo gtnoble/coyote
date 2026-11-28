@@ -3,6 +3,24 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-149 — Wrapped transcript prevents the conversation from shrinking
+
+- **Date reported and resolved in development:** 2026-11-27
+- **Category:** Code, Test
+- **Priority:** 3-Moderate (widening the window restores the actions).
+- **Cause:** GTK text views reported their previous wrap width as a minimum.
+  After a shrink, the transcript could remain wider than its viewport,
+  clipping right-aligned Fork and Add Response to Canvas actions.
+- **Correction:** Transcript text views take their width from the viewport.
+  On a width change they schedule one deferred height recalculation and
+  cancel pending work on destruction. Other text views are unchanged.
+- **Verification:** The mapped resize regression failed before the fix
+  (636 px requested, 1,168 px allocated). It now checks both action bounds
+  and full text height while shrinking to 636 px and growing back. In the
+  saved-session replay, all actions fit after shrinking from 1,920 to
+  1,510 px. Full Xvfb-backed AUnit: 1,152/1,152; GTK interactions: 9/9;
+  runner containment passed.
+
 ## PCR-148 — Add tool images to Canvas directly from result cards
 
 - **Date reported and resolved in development:** 2026-11-27

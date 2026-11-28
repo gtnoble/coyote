@@ -22,6 +22,7 @@ with Coyote_GUI.Markdown_Links;
 with Coyote_GUI.Rich_Text;
 with Coyote_GUI.Navigation;
 with Coyote_GUI.Text_Safety;
+with Coyote_GUI.Transcript_Text_View;
 with Coyote_Renderer.Math;
 with Coyote_Renderer.Markup;
 with Coyote_Renderer.Tables;
@@ -868,7 +869,7 @@ package body Coyote_GUI.Conversation_Stack is
       Label.Set_Selectable (True);
       Section.Pack_Start (Label, Expand => False, Fill => False, Padding => 2);
       Gtk.Text_Buffer.Gtk_New (Buffer);
-      Gtk.Text_View.Gtk_New (View, Buffer);
+      Coyote_GUI.Transcript_Text_View.Gtk_New (View, Buffer);
       Configure_Text_View (View);
       Coyote_GUI.Markdown_Links.Connect (View);
       if Length (C.Response_Font) > 0 then

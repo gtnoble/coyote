@@ -1,5 +1,19 @@
 # Component Development Log — Frontends
 
+## 2026-11-27 — Reflow the transcript when the window shrinks (PCR-149)
+
+Wrapped transcript text now follows the viewport's width instead of asking
+GTK to preserve its previous wrap width. One deferred resize per text view
+lets its height catch up after a width change. Fork and Add Response to
+Canvas keep their layout and remain inside the viewport. The composer and
+other windows are unchanged.
+
+The mapped GTK regression shrinks from 1,200 to 636 px and grows back,
+checking the viewport, action bounds, and text height. Saved-session replay
+also verified the reported 1,920-to-1,510 px resize. Both development builds,
+Xvfb-backed AUnit (1,152/1,152), GTK interactions (9/9), and runner containment
+passed. No independent visual acceptance was performed.
+
 ## 2026-11-27 — Add tool images to Canvas from result cards (PCR-148)
 
 Successful PNG and JPEG result cards offer Add to Canvas above the preview.

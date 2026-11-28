@@ -681,6 +681,102 @@ package body Coyote_GUI_Conversation_Stack_Tests is
       end;
    end Test_Actions_Fit_Narrow_Transcript;
 
+   procedure Test_Reflows_Transcript_On_Resize (T : in out Test) is
+      WIDE_WIDTH   : constant Glib.Gint := 1_200;
+      NARROW_WIDTH : constant Glib.Gint := 636;
+      View         : Gtk.Text_View.Gtk_Text_View;
+      Viewport     : Gtk.Widget.Gtk_Widget;
+      Response     : Gtk.Widget.Gtk_Widget;
+      Fork         : Gtk.Widget.Gtk_Widget;
+      Wide_Height  : Glib.Gint;
+      Text         : Unbounded_String;
+
+      procedure Check_Button (Button : Gtk.Widget.Gtk_Widget) is
+         X, Y, Minimum, Natural_Width : Glib.Gint;
+         Translated : Boolean;
+      begin
+         Button.Translate_Coordinates (Viewport, 0, 0, X, Y, Translated);
+         Button.Get_Preferred_Width (Minimum, Natural_Width);
+         Assert
+           (Translated and then Button.Get_Mapped and then X >= 0
+            and then Button.Get_Allocated_Width >= Natural_Width
+            and then X + Button.Get_Allocated_Width <=
+              Viewport.Get_Allocated_Width,
+            "clipped transcript action: "
+            & Gtk.Button.Gtk_Button (Button).Get_Label);
+      end Check_Button;
+
+      procedure Check_Layout (Width : Glib.Gint) is
+         Last : Gtk.Text_Iter.Gtk_Text_Iter;
+         Y, Height : Glib.Gint;
+      begin
+         Drain_Gtk_Events;
+         Assert
+           (Viewport.Get_Allocated_Width = Width,
+            "expected viewport width" & Width'Image & "; got"
+            & Viewport.Get_Allocated_Width'Image);
+         Check_Button (Response);
+         Check_Button (Fork);
+         View.Get_Buffer.Get_End_Iter (Last);
+         View.Get_Line_Yrange (Last, Y, Height);
+         Assert
+           (Height > 0 and then Y + Height <= View.Get_Allocated_Height,
+            "end of wrapped text fits at" & Width'Image
+            & "; view height" & View.Get_Allocated_Height'Image
+            & ", text ends at" & Glib.Gint'Image (Y + Height));
+      end Check_Layout;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      T.Parent.Set_Default_Size (WIDE_WIDTH, 600);
+      Set_Render_Markdown (T.Stack.all, False);
+      Set_Response_Capture_Handler
+        (T.Stack.all, Ignore_Response_Capture'Access);
+      Begin_Request (T.Stack.all, "request", Prompt);
+      for I in 1 .. 65 loop
+         Append (Text, "Plain wrapped transcript text. ");
+      end loop;
+      Append (Text, "Last line.");
+      Append_Text (T.Stack.all, To_String (Text));
+      View := Active_Text_View (T.Stack.all);
+      End_Response (T.Stack.all);
+      Append_Turn_Footer (T.Stack.all, "step", Step_Footer);
+      Append_Fork_Action (T.Stack.all, "", "session", 15, 5);
+      Fork := Gtk.Widget.Gtk_Widget (Fork_Button (T.Stack.all));
+      Viewport := Widget (T.Stack.all).Get_Child;
+      Find_Response : declare
+         use Gtk.Widget.Widget_List;
+         Section : constant Gtk.Box.Gtk_Box :=
+           Gtk.Box.Gtk_Box (View.Get_Parent);
+         Children : Glist := Section.Get_Children;
+         Node : Glist := First (Children);
+      begin
+         Search : while Node /= Null_List loop
+            Response := Get_Data (Node);
+            exit Search when Response.Get_Name =
+              "coyote-response-add-to-canvas";
+            Response := null;
+            Node := Next (Node);
+         end loop Search;
+         Free (Children);
+      end Find_Response;
+      Assert (Response /= null and then Fork /= null,
+              "both transcript actions were created");
+
+      T.Parent.Show_All;
+      Check_Layout (WIDE_WIDTH);
+      Wide_Height := View.Get_Allocated_Height;
+      T.Parent.Resize (NARROW_WIDTH, 600);
+      Check_Layout (NARROW_WIDTH);
+      Assert (View.Get_Allocated_Height > Wide_Height,
+              "wrapped text grows when the window shrinks");
+      T.Parent.Resize (WIDE_WIDTH, 600);
+      Check_Layout (WIDE_WIDTH);
+      Assert (View.Get_Allocated_Height = Wide_Height,
+              "the original text height returns when the window grows");
+   end Test_Reflows_Transcript_On_Resize;
+
    procedure Test_Creates_Single_Outer_Host (T : in out Test) is
    begin
       if not T.Display_Available then
@@ -3947,6 +4043,10 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (Coyote_GUI_Conversation_Stack_Caller.Create
            ("Coyote.GUI.Conversation_Stack keeps actions inside the window",
             Test_Actions_Fit_Narrow_Transcript'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack reflows after a window resize",
+            Test_Reflows_Transcript_On_Resize'Access));
       Result.Add_Test
         (Coyote_GUI_Conversation_Stack_Caller.Create
            ("Coyote.GUI.Conversation_Stack clears exchange state",
