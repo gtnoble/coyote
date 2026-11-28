@@ -2486,6 +2486,7 @@ package body Coyote_App_Frontend_GUI_Tests is
    end Test_Canvas_Response_Image;
 
    procedure Test_Canvas_Response_Import (T : in out Test) is
+      use type Gtk.Scrolled_Window.Gtk_Scrolled_Window;
       use type Glib.Error.GError;
       use type Gtk.Button.Gtk_Button;
       use Ada.Real_Time;
@@ -2536,6 +2537,29 @@ package body Coyote_App_Frontend_GUI_Tests is
          end loop;
          return To_String (Text) & "```";
       end Tall_Text;
+
+      function Wide_Table return String is
+         Text : Unbounded_String := To_Unbounded_String (ASCII.LF & ASCII.LF);
+      begin
+         for Row in 1 .. 3 loop
+            Append (Text, "|");
+            for Column in 1 .. 16 loop
+               Append
+                 (Text,
+                  (if Row = 1 then " column " & Column'Image
+                   elsif Row = 2 then " --- "
+                   elsif Column = 16 then " RIGHTEDGE "
+                   else " column-content " & Column'Image) & "|");
+            end loop;
+            Append (Text, ASCII.LF);
+         end loop;
+         return To_String (Text);
+      end Wide_Table;
+
+      Wide_Scroll : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+      Wide_Horizontal : Gtk.Adjustment.Gtk_Adjustment;
+      Wide_Pan : Glib.Gdouble;
+      Wide_Edge_Found : Boolean := False;
 
       procedure Wait_For_Image is
          Deadline : constant Time := Clock + Seconds (5);
@@ -2605,12 +2629,40 @@ package body Coyote_App_Frontend_GUI_Tests is
       F.Create ("Canvas whole response test", Pop_Under => True);
       Win := Main_Window (F);
       Win.Show;
+      Win.Resize (760, 600);
       F.Set_Session_Identity (ID, To_String (Root), To_String (Session_File));
       F.Set_Source_Directory (To_String (Root));
       F.Begin_Request ("Render a multi-block response");
       F.Append_Text (Tall_Text);
       F.End_Text_Block;
+      F.Append_Text (Wide_Table);
+      F.End_Text_Block;
       Drain_Events;
+      Wide_Scroll := Gtk.Scrolled_Window.Gtk_Scrolled_Window
+        (Find_Canvas_Widget
+           (Gtk.Widget.Gtk_Widget (Win), "coyote-response-table-scroll"));
+      Assert (Wide_Scroll /= null, "Wide response table has its local scroller");
+      Wide_Horizontal := Wide_Scroll.Get_Hadjustment;
+      declare
+         Deadline : constant Time := Clock + Seconds (2);
+      begin
+         loop
+            Drain_Events;
+            exit when Win.Get_Allocated_Width = 760
+              and then Wide_Horizontal.Get_Page_Size > 1.0
+              and then Wide_Horizontal.Get_Upper >
+                Wide_Horizontal.Get_Page_Size + 1.0;
+            Assert
+              (Clock < Deadline, "Table overflow at 760 px; window"
+               & Win.Get_Allocated_Width'Image & "; adjustment upper"
+               & Wide_Horizontal.Get_Upper'Image & "; page"
+               & Wide_Horizontal.Get_Page_Size'Image);
+            delay 0.01;
+         end loop;
+      end;
+      Wide_Pan :=
+        (Wide_Horizontal.Get_Upper - Wide_Horizontal.Get_Page_Size) / 2.0;
+      Wide_Horizontal.Set_Value (Wide_Pan);
       Assert (Find_Canvas_Widget
         (Gtk.Widget.Gtk_Widget (Win), "coyote-response-add-to-canvas") = null,
         "An individual text block is not a completed response");
@@ -2638,6 +2690,11 @@ package body Coyote_App_Frontend_GUI_Tests is
       F.End_Response;
 
       Wait_For_Image;
+      Assert
+        (Wide_Horizontal.Get_Upper > Wide_Horizontal.Get_Page_Size + 1.0
+         and then Wide_Pan > 0.0
+         and then Wide_Horizontal.Get_Value = Wide_Pan,
+         "Capture is requested while the table is scrolled horizontally");
       Button.Clicked;
       declare
          Deadline : constant Time := Clock + Seconds (5);
@@ -2661,6 +2718,12 @@ package body Coyote_App_Frontend_GUI_Tests is
               and then Rev.Extent (Saved, 1).Bottom > 8_192
               and then Rev.Original_Label (Saved, 1) = "Assistant Response 1",
               "Saved response is one tiled Original with full extent");
+      Assert
+        (Rev.Extent (Saved, 1).Right >
+           Natural (Wide_Scroll.Get_Allocated_Width),
+         "Captured width includes columns scrolled out of the table viewport");
+      Assert (Wide_Horizontal.Get_Value = Wide_Pan,
+              "Capture does not move the table scrollbar");
       Assert (Tile_Info.References (1) /=
                 Coyote_Canvas.Revisions.Recovery.NO_ASSET
               and then Length (Assets (1)) = 0,
@@ -2703,7 +2766,18 @@ package body Coyote_App_Frontend_GUI_Tests is
                        and then Buffer (Offset + 3) = 16#D3#
                      then
                         Found := True;
-                     elsif Buffer (Offset + 1) = 16#F3#
+                     end if;
+                     if Tile_X * Tiles.Tile_Side
+                       + Interfaces.Unsigned_32
+                           ((Index - 1) mod Natural (Tile_Extent.Width))
+                       + 80 >= Dimensions.Width
+                       and then Buffer (Offset + 1) < 220
+                       and then Buffer (Offset + 2) < 220
+                       and then Buffer (Offset + 3) < 220
+                     then
+                        Wide_Edge_Found := True;
+                     end if;
+                     if Buffer (Offset + 1) = 16#F3#
                        and then Buffer (Offset + 2) = 16#87#
                        and then Buffer (Offset + 3) = 16#2A#
                      then
@@ -2715,6 +2789,9 @@ package body Coyote_App_Frontend_GUI_Tests is
          end loop;
          Coyote_Canvas.Store.Close_Tile (FD);
          Assert (Found, "Saved response contains its inline-image pixels");
+         Assert
+           (Wide_Edge_Found,
+            "Captured rightmost table columns contain rendered glyph pixels");
       end;
       Assert (N_Children (Model) = 1
               and then Tree.Get_Selection.Count_Selected_Rows = 0

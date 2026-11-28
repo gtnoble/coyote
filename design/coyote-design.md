@@ -436,6 +436,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Updates` | Protected agent→GTK queue | `src/coyote_gui/coyote_gui-updates.ads/.adb` |
 | `Coyote_GUI.Prompt_Queue` | Protected GTK→agent queue | `src/coyote_gui/coyote_gui-prompt_queue.ads/.adb` |
 | `Coyote_GUI.Conversation_Stack` | Native GTK exchange and step-frame host, update routing, Markdown response lifecycle, local-image request context, tool cards, and reset handling | `src/coyote_gui/coyote_gui-conversation_stack.ads/.adb` |
+| `Coyote_GUI.Response_Table` | Private adaptive GTK realization of native GFM response tables; local horizontal overflow and complete-grid Canvas capture | `src/coyote_gui/coyote_gui-response_table.ads/.adb` |
 | `Coyote_GUI.Text_Safety` | Conversation layout, NUL-safe UTF-8 streaming, fresh-iterator appends and boundary task ownership | `src/coyote_gui/coyote_gui-text_safety.ads/.adb` |
 | `Coyote_GUI.Transcript_Text_View` | Private GTK text view that follows the viewport width and updates its height after rewrapping | `src/coyote_gui/coyote_gui-transcript_text_view.ads/.adb` |
 | `Coyote_GUI.Rich_Text` | Markdown text/image realization with selectable alt-text companion for inline image anchors | `src/coyote_gui/coyote_gui-rich_text.ads/.adb` |
@@ -1612,6 +1613,18 @@ selection briefly removes ellipsization while setting the range, then restores
 it synchronously, avoiding GTK selection clamping to the shortened layout.
 The single outer scroller avoids nested scrolling regions for ordinary
 conversation content.
+
+**Adaptive GFM response tables (PCR-150, approved 2026-11-28):** The shared
+`Coyote_GUI.Conversation_Stack` response path uses private
+`Coyote_GUI.Response_Table` widgets. Columns request their natural unwrapped
+text width, with a minimum of 8 em or the widest indivisible grapheme,
+whichever is greater, capped at natural width. Available surplus is shared
+equally among columns but never allocated beyond their natural widths. Cells
+wrap at word boundaries, then character/grapheme boundaries where needed.
+Below the combined minimum, the table has a local horizontal scrollbar and no
+vertical scrollbar; it does not widen the transcript. Canvas capture includes
+the full grid, including columns outside the visible scroller viewport.
+Developer verification is recorded under PCR-150 in `plan/problems.md`.
 
 **Conversation text boundary (PCR-128):** `Coyote_GUI.Text_Safety` centralizes
 conversation configuration and plain buffer mutations. First Configure binds

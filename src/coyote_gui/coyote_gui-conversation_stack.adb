@@ -21,6 +21,7 @@ with Coyote_GUI.Math_Element;
 with Coyote_GUI.Markdown_Links;
 with Coyote_GUI.Rich_Text;
 with Coyote_GUI.Navigation;
+with Coyote_GUI.Response_Table;
 with Coyote_GUI.Text_Safety;
 with Coyote_GUI.Transcript_Text_View;
 with Coyote_Renderer.Math;
@@ -489,12 +490,10 @@ package body Coyote_GUI.Conversation_Stack is
       Parent :        not null access Gtk.Box.Gtk_Box_Record'Class;
       Table  :        Coyote_Renderer.Tables.Table_Block)
    is
-      Grid : Gtk.Grid.Gtk_Grid;
+      Grid   : Gtk.Grid.Gtk_Grid;
+      Scroll : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
    begin
-      Gtk.Grid.Gtk_New (Grid);
-      Grid.Set_Column_Spacing (12);
-      Grid.Set_Row_Spacing (3);
-      Grid.Set_Hexpand (True);
+      Response_Table.Gtk_New (Scroll, Grid);
       Apply_Response_Style (Grid);
 
       if not Table.Rows.Is_Empty then
@@ -519,7 +518,7 @@ package body Coyote_GUI.Conversation_Stack is
                              Table.Alignments (Column_Index)
                            else Coyote_Renderer.Tables.Unspecified);
                      begin
-                        Gtk.Label.Gtk_New (Cell);
+                        Response_Table.Gtk_New_Cell (Cell);
                         if Length (C.Response_Font) > 0 then
                            declare
                               Font_Description :
@@ -538,10 +537,6 @@ package body Coyote_GUI.Conversation_Stack is
                         else
                            Cell.Set_Text (Text);
                         end if;
-                        Cell.Set_Line_Wrap (True);
-                        Cell.Set_Max_Width_Chars (35);
-                        Cell.Set_Selectable (True);
-                        Cell.Set_Halign (Gtk.Widget.Align_Fill);
                         case Alignment is
                            when Coyote_Renderer.Tables.Left
                               | Coyote_Renderer.Tables.Unspecified =>
@@ -562,7 +557,7 @@ package body Coyote_GUI.Conversation_Stack is
             end;
          end loop;
       end if;
-      Pack_Response_Block (Parent, Grid);
+      Pack_Response_Block (Parent, Scroll);
       C.Table_Grids.Append (Grid);
    end Add_Response_Table;
 
@@ -1383,6 +1378,60 @@ package body Coyote_GUI.Conversation_Stack is
         (others => False);
       Gap : constant := 4;
       Error : Unbounded_String;
+      Overflowing_Grids : Table_Grid_Vectors.Vector;
+
+      procedure Draw_At
+        (Widget : not null access Gtk.Widget.Gtk_Widget_Record'Class;
+         X, Top : Gint)
+      is
+      begin
+         Cairo.Save (Context);
+         Cairo.Translate (Context, Gdouble (X), Gdouble (Top));
+         Cairo.Rectangle
+           (Context, 0.0, 0.0, Gdouble (Widget.Get_Allocated_Width),
+            Gdouble (Widget.Get_Allocated_Height));
+         Cairo.Clip (Context);
+         Widget.Draw (Context);
+         Cairo.Restore (Context);
+      end Draw_At;
+
+      procedure Draw_Block (Block : Gtk.Widget.Gtk_Widget) is
+         use Gtk.Widget.Widget_List;
+         Children, Node : Glist;
+      begin
+         if not (for some Grid of Overflowing_Grids =>
+                   Grid.Is_Ancestor (Block))
+         then
+            Draw_At (Block, 0, Y);
+            return;
+         end if;
+
+         --  Draw children of the response box individually. Substituting the
+         --  grid for its scroller avoids viewport clipping and scroll offset.
+         Children := Gtk.Container.Gtk_Container (Block).Get_Children;
+         Node := Children;
+         while Node /= Null_List loop
+            declare
+               Child : constant Gtk.Widget.Gtk_Widget := Get_Data (Node);
+               Paint : Gtk.Widget.Gtk_Widget := Child;
+               X, Top : Gint;
+               Located : Boolean;
+            begin
+               for Grid of Overflowing_Grids loop
+                  if Response_Table.Overflowing_Wrapper (Grid) = Child then
+                     Paint := Gtk.Widget.Gtk_Widget (Grid);
+                     exit;
+                  end if;
+               end loop;
+               Child.Translate_Coordinates (Block, 0, 0, X, Top, Located);
+               if Located then
+                  Draw_At (Paint, X, Y + Top);
+               end if;
+            end;
+            Node := Next (Node);
+         end loop;
+         Free (Children);
+      end Draw_Block;
 
       procedure Restore is
       begin
@@ -1456,6 +1505,21 @@ package body Coyote_GUI.Conversation_Stack is
             Height := Height + Block.Get_Allocated_Height + Gap;
          end loop;
          Height := Height - Gap;
+         if Length (Error) = 0 then
+            for Grid of C.Table_Grids loop
+               declare
+                  Wrapper : constant Gtk.Widget.Gtk_Widget :=
+                    Response_Table.Overflowing_Wrapper (Grid);
+               begin
+                  if Wrapper /= null
+                    and then Descendant_Of (Wrapper, C.Capture_Blocks)
+                  then
+                     Overflowing_Grids.Append (Grid);
+                     Width := Gint'Max (Width, Grid.Get_Allocated_Width);
+                  end if;
+               end;
+            end loop;
+         end if;
          if Length (Error) = 0 and then
            (Scale <= 0 or else Width > Coyote_Canvas.Tiles.Max_Side / Scale
             or else Height > Coyote_Canvas.Tiles.Max_Side / Scale
@@ -1526,13 +1590,7 @@ package body Coyote_GUI.Conversation_Stack is
             end;
          end loop;
          for Block of C.Capture_Blocks loop
-            Cairo.Save (Context);
-            Cairo.Translate (Context, 0.0, Gdouble (Y));
-            Cairo.Rectangle (Context, 0.0, 0.0, Gdouble (Block.Get_Allocated_Width),
-                             Gdouble (Block.Get_Allocated_Height));
-            Cairo.Clip (Context);
-            Block.Draw (Context);
-            Cairo.Restore (Context);
+            Draw_Block (Block);
             Y := Y + Block.Get_Allocated_Height + Gap;
          end loop;
          Restore;

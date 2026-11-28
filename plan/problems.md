@@ -3,6 +3,24 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-150 — Adaptive GTK GFM response-table layout
+
+- **Date reported:** 2026-11-28
+- **Category:** Design, Code, Test
+- **Priority:** 3-Moderate (narrow layouts can require local horizontal scrolling).
+- **Authorization:** Product owner approved the adaptive table behavior.
+- **Change:** Private `Coyote_GUI.Response_Table`, used by the shared
+  `Coyote_GUI.Conversation_Stack` path, gives columns natural text widths and
+  minima of 8 em or the widest indivisible grapheme, capped at natural width.
+  Surplus is shared equally up to natural widths; cells wrap by word, then
+  character/grapheme. Below minimum, use a local horizontal scrollbar and no
+  vertical scrollbar. Canvas capture includes the full grid.
+- **Verification:** Both development builds passed; all 1,153 AUnit
+  tests passed under Xvfb. Mapped coverage checks natural widths, equal
+  surplus, wrapping, local overflow and zoom. Canvas coverage checks
+  offscreen glyphs and unchanged scroll position. GTK interactions (9/9)
+  and runner containment passed. No independent desktop acceptance.
+
 ## PCR-149 — Wrapped transcript prevents the conversation from shrinking
 
 - **Date reported and resolved in development:** 2026-11-27

@@ -35,6 +35,7 @@ with Glib.Object;
 with Ada.Unchecked_Deallocation;
 with AUnit.Assertions;
 with Cairo;
+with Gtk.Adjustment;
 with Gtk.Box;
 with Gtk.Button;
 with Gtk.Container;
@@ -72,10 +73,12 @@ with Gtk.Style_Context;
 with Gdk.RGBA;
 with Pango.Context;
 with Pango.Font;
+with Pango.Layout;
 
 package body Coyote_GUI_Conversation_Stack_Tests is
 
    use type Glib.Gfloat;
+   use type Glib.Gdouble;
    use type System.Address;
    use type Ada.Calendar.Time;
    use type Ada.Real_Time.Time;
@@ -1935,6 +1938,152 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (not Response_Stream_Present (T.Stack.all),
          "native table replacement removes the raw stream view");
    end Test_Native_Table_Realizes_Grid;
+
+   procedure Test_Native_Table_Adapts_To_Viewport (T : in out Test) is
+      Wide_Width   : constant Glib.Gint := 1_200;
+      Mid_Width    : constant Glib.Gint := 600;
+      Narrow_Width : constant Glib.Gint := 420;
+      Token        : constant String := (1 .. 48 => 'M');
+      Source       : constant String :=
+        "| Item | Notes | Details | State | Key |" & ASCII.LF
+        & "| --- | --- | --- | --- | --- |" & ASCII.LF
+        & "| Unicode | " & Coyote_App.Utils.UC_HORIZ & Token
+        & " | " & Token & " | a fairly long state | a fairly long key |";
+      Grid         : Gtk.Grid.Gtk_Grid;
+      Scroll       : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+      Cell         : Gtk.Label.Gtk_Label;
+      Other_Cell   : Gtk.Label.Gtk_Label;
+      Second_Prose : Gtk.Label.Gtk_Label;
+      Horizontal   : Gtk.Adjustment.Gtk_Adjustment;
+      Vertical     : Gtk.Adjustment.Gtk_Adjustment;
+      Wide_Cell    : Glib.Gint;
+      Wide_Height  : Glib.Gint;
+      Minimum_A, Minimum_B, Natural_Width, Layout_Height : Glib.Gint;
+      Font : Pango.Font.Pango_Font_Description;
+
+      procedure Find_Scroll
+        (Widget : Gtk.Widget.Gtk_Widget)
+      is
+         Parent : Gtk.Widget.Gtk_Widget;
+      begin
+         Parent := Widget.Get_Parent;
+         while Parent /= null loop
+            if Parent.Get_Name = "coyote-response-table-scroll" then
+               Assert
+                 (Parent.all in
+                    Gtk.Scrolled_Window.Gtk_Scrolled_Window_Record'Class,
+                  "native table wrapper is a scrolled window");
+               Scroll := Gtk.Scrolled_Window.Gtk_Scrolled_Window (Parent);
+               return;
+            end if;
+            Parent := Parent.Get_Parent;
+         end loop;
+      end Find_Scroll;
+
+      procedure Check_Cell_Fits (Label : Gtk.Label.Gtk_Label) is
+         Minimum, Natural_Width : Glib.Gint;
+      begin
+         Label.Get_Preferred_Width (Minimum, Natural_Width);
+         Assert
+           (Label.Get_Mapped and then Label.Get_Allocated_Width > 0
+            and then Label.Get_Allocated_Width <= Natural_Width + 2,
+            "native table cell " & Label.Get_Text & " allocated"
+            & Label.Get_Allocated_Width'Image & "; natural"
+            & Natural_Width'Image);
+      end Check_Cell_Fits;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      T.Parent.Set_Default_Size (Wide_Width, 600);
+      Font := Pango.Font.From_String ("DejaVu Sans Mono 10");
+      Set_Font (T.Stack.all, Font);
+      Pango.Font.Free (Font);
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, Source);
+      End_Text_Block (T.Stack.all);
+      Grid := Table_Grid (T.Stack.all, 1);
+      Cell := Table_Cell (T.Stack.all, 1, 2, 1);
+      Other_Cell := Table_Cell (T.Stack.all, 1, 2, 2);
+      Second_Prose := Table_Cell (T.Stack.all, 1, 2, 3);
+      Assert
+        (Grid /= null and then Cell /= null and then Other_Cell /= null
+         and then Second_Prose /= null,
+         "adaptive table retains its grid and cell hooks");
+      Find_Scroll (Gtk.Widget.Gtk_Widget (Grid));
+      Assert (Scroll /= null, "table grid is inside its local scroll wrapper");
+      Horizontal := Scroll.Get_Hadjustment;
+      Vertical := Scroll.Get_Vadjustment;
+      T.Parent.Show_All;
+      Drain_Gtk_Events;
+      Assert (Grid.Get_Mapped and then Scroll.Get_Mapped,
+              "native table and local scroller are mapped");
+      Check_Cell_Fits (Cell);
+      Check_Cell_Fits (Other_Cell);
+      Wide_Cell := Cell.Get_Allocated_Width;
+      Wide_Height := Grid.Get_Allocated_Height;
+      Assert
+        (Other_Cell.Get_Layout.Get_Line_Count = 1
+         and then Second_Prose.Get_Layout.Get_Line_Count = 1,
+         "long cells do not wrap when their unwrapped widths fit");
+      Assert
+        (Horizontal.Get_Upper <= Horizontal.Get_Page_Size + 1.0,
+         "table does not scroll horizontally when its natural width fits");
+      Assert
+        (Vertical.Get_Upper <= Vertical.Get_Page_Size + 1.0,
+         "table wrapper does not add vertical scrolling");
+      T.Parent.Resize (Mid_Width, 600);
+      Drain_Gtk_Events;
+      Other_Cell.Get_Preferred_Width (Minimum_A, Natural_Width);
+      Second_Prose.Get_Preferred_Width (Minimum_B, Natural_Width);
+      Assert
+        (Other_Cell.Get_Allocated_Width > Minimum_A
+         and then Second_Prose.Get_Allocated_Width > Minimum_B
+         and then abs ((Other_Cell.Get_Allocated_Width - Minimum_A)
+                       - (Second_Prose.Get_Allocated_Width - Minimum_B)) <= 1,
+         "prose columns receive equal shares of surplus width");
+      Assert
+        (Cell.Get_Allocated_Width = Wide_Cell
+         and then Other_Cell.Get_Layout.Get_Line_Count > 1
+         and then Horizontal.Get_Upper <= Horizontal.Get_Page_Size + 1.0,
+         "prose wraps without enlarging short columns or scrolling");
+      T.Parent.Resize (Narrow_Width, 600);
+      Drain_Gtk_Events;
+      Check_Cell_Fits (Cell);
+      Check_Cell_Fits (Other_Cell);
+      Assert
+        (Scroll.Get_Allocated_Width < Wide_Width
+         and then Horizontal.Get_Upper > Horizontal.Get_Page_Size + 1.0,
+         "narrow table scrolls horizontally within its local wrapper");
+      Other_Cell.Get_Layout.Get_Pixel_Size (Natural_Width, Layout_Height);
+      Assert
+        (Grid.Get_Allocated_Height > Wide_Height
+         and then Other_Cell.Get_Allocated_Height >= Layout_Height
+         and then Vertical.Get_Upper <= Vertical.Get_Page_Size + 1.0,
+         "horizontal overflow preserves complete wrapped rows");
+      T.Parent.Resize (Wide_Width, 600);
+      Drain_Gtk_Events;
+      Assert
+        (Horizontal.Get_Upper <= Horizontal.Get_Page_Size + 1.0
+         and then abs (Glib.Gdouble (Cell.Get_Allocated_Width - Wide_Cell))
+           <= 2.0,
+         "restoring width recomputes un-stretched natural cell widths");
+      declare
+         Small_Font : Pango.Font.Pango_Font_Description :=
+           Pango.Font.From_String ("sans 8");
+         Large_Font : Pango.Font.Pango_Font_Description :=
+           Pango.Font.From_String ("sans 18");
+      begin
+         Set_Font (T.Stack.all, Small_Font, Math_Scale => 1.0);
+         Set_Font (T.Stack.all, Large_Font, Math_Scale => 2.0);
+         Drain_Gtk_Events;
+         Assert
+           (Cell.Get_Allocated_Width > Wide_Cell,
+            "table cells recompute natural widths after zoom");
+         Pango.Font.Free (Small_Font);
+         Pango.Font.Free (Large_Font);
+      end;
+   end Test_Native_Table_Adapts_To_Viewport;
 
    procedure Test_Native_Table_Toggle_Disables_Rendering (T : in out Test) is
       Source : constant String :=
@@ -3878,6 +4027,11 @@ package body Coyote_GUI_Conversation_Stack_Tests is
             Coyote_GUI_Conversation_Stack_Tests
               .Test_Native_Table_Realizes_Grid'
               Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack adapts native tables",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Native_Table_Adapts_To_Viewport'Access));
       Result.Add_Test
         (Coyote_GUI_Conversation_Stack_Caller.Create
            ("Coyote.GUI.Conversation_Stack toggles native tables",

@@ -1,5 +1,16 @@
 # Component Development Log — Frontends
 
+## 2026-11-28 — Adaptive GFM response-table layout (PCR-150)
+
+The shared `Coyote_GUI.Conversation_Stack` renderer realizes native GFM tables
+through private `Coyote_GUI.Response_Table`. Columns use natural text widths
+and 8-em/grapheme minima; surplus is shared equally up to natural widths.
+Cells wrap by word, then character/grapheme. Below the combined minimum, a
+local horizontal scrollbar appears with no vertical scrollbar. Canvas capture
+includes the full grid beyond the visible viewport without moving the
+scrollbar. Both development builds, Xvfb-backed AUnit (1,153/1,153), GTK
+interactions (9/9), and runner containment passed.
+
 ## 2026-11-27 — Reflow the transcript when the window shrinks (PCR-149)
 
 Wrapped transcript text now follows the viewport's width instead of asking
