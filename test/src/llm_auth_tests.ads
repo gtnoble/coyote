@@ -8,6 +8,8 @@ package LLM_Auth_Tests is
 
    procedure Test_Load_Credentials (T : in out Test);
    procedure Test_Save_Credentials (T : in out Test);
+   procedure Test_Save_Api_Key_And_Clear (T : in out Test);
+   procedure Test_Save_Api_Key_Permissions (T : in out Test);
    procedure Test_Save_Malformed_Auth_Raises (T : in out Test);
    procedure Test_Save_Permissions_And_Canonical_Provider
      (T : in out Test);

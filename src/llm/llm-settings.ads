@@ -78,12 +78,13 @@ package LLM.Settings is
 
    --  Resolve an API key for Provider.
    --  Resolution order:
-   --    1. providers.<provider>.apiKey in ~/.coyote/models.json when it is
+   --    1. Stored "apiKey" credential in ~/.coyote/auth.json (entered
+   --       through the Providers window).
+   --    2. providers.<provider>.apiKey in ~/.coyote/models.json when it is
    --       a literal non-empty value.
-   --    2. ${ENV_VAR} interpolation in models.json.
-   --    3. Provider-specific environment variable fallback.
+   --    3. ${ENV_VAR} interpolation in models.json.
+   --    4. Provider-specific environment variable fallback.
    --  Returns "" when no key is configured for that provider.
-
    --  Path to ~/.coyote/models.json.  Empty when $HOME is not set.
    function Models_Path return String;
 

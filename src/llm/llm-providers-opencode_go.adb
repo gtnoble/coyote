@@ -31,18 +31,9 @@ package body LLM.Providers.OpenCode_Go is
    end Default_Base_Url;
 
    function Resolve_Api_Key return String is
-      Env_Key : constant String := "OPENCODE_API_KEY";
    begin
-      if Ada.Environment_Variables.Exists (Env_Key) then
-         declare
-            Value : constant String :=
-              Ada.Environment_Variables.Value (Env_Key);
-         begin
-            if Value'Length > 0 then
-               return Value;
-            end if;
-         end;
-      end if;
+      --  Stored, models.json, ${ENV_VAR}, and OPENCODE_API_KEY fallbacks
+      --  resolve centrally so one precedence order governs every path.
       return LLM.Settings.Resolve_Api_Key ("opencode-go");
    end Resolve_Api_Key;
 
@@ -73,8 +64,8 @@ package body LLM.Providers.OpenCode_Go is
    begin
       if Api_Key'Length = 0 then
          raise LLM.HTTP.Curl_Error
-           with "OpenCode Go API key is not configured; "
-           & "set OPENCODE_API_KEY or configure "
+           with "OpenCode Go API key is not configured; enter one in "
+           & "Options > Providers, set OPENCODE_API_KEY, or configure "
            & "providers.opencode-go.apiKey";
       end if;
 

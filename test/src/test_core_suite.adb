@@ -9,6 +9,7 @@ with Coyote_App_History_Tests;
 with Coyote_Utils_Tests;
 with Collapse_Utils_Tests;
 with Model_Row_Match_Tests;
+with Api_Key_Label_Tests;
 with Coyote_Cmark_Tests;
 with Sandbox_Tests;
 with Coyote_Help_Tests;
@@ -39,7 +40,7 @@ package body Test_Core_Suite is
       Result.Add_Test (Coyote_Utils_Tests.Suite);
       Result.Add_Test (Collapse_Utils_Tests.Suite);
       Result.Add_Test (Model_Row_Match_Tests.Suite);
-      Result.Add_Test (Coyote_Cmark_Tests.Suite);
+      Result.Add_Test (Api_Key_Label_Tests.Suite);      Result.Add_Test (Coyote_Cmark_Tests.Suite);
       Result.Add_Test (Sandbox_Tests.Suite);
       Result.Add_Test (Coyote_Help_Tests.Suite);
       Result.Add_Test (Coyote_Math_Tests.Suite);

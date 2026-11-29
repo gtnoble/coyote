@@ -1,0 +1,8 @@
+PASS inline-math: /tmp/gtk-runner-selftest-bb_otb2h/logs/gtk-interactions-6jdj7xen/04-inline-math.log
+PASS multiline: /tmp/gtk-runner-selftest-bb_otb2h/logs/gtk-interactions-6jdj7xen/05-multiline.log
+PASS plain: /tmp/gtk-runner-selftest-bb_otb2h/logs/gtk-interactions-6jdj7xen/06-plain.log
+PASS link-click: /tmp/gtk-runner-selftest-bb_otb2h/logs/gtk-interactions-6jdj7xen/07-link-click.log
+PASS link-hover: /tmp/gtk-runner-selftest-bb_otb2h/logs/gtk-interactions-6jdj7xen/08-link-hover.log
+PASS math-boundary: /tmp/gtk-runner-selftest-bb_otb2h/logs/gtk-interactions-6jdj7xen/09-math-boundary.log
+Summary: 7/9 passed
+PASS: abnormal exit/timeout containment, continuation, private logs, invalid arguments

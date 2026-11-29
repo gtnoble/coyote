@@ -2385,7 +2385,8 @@ No display-backed GUI regression was added for this window yet; the
 underlying OAuth flow is covered by 15 headless AUnit cases in
 `LLM.Auth.Codex` / `LLM.Providers.Codex`.  A display-backed
 menu-registration and lifecycle test is the natural follow-up, mirroring
-the Sandbox Profiles regression.
+the Sandbox Profiles regression.  (Superseded 2026-11-28: display-backed
+window tests now exist under PCR-155.)
 
 Post-merge the browser login path was exercised end-to-end and works:
 xdg-open launches the authorize URL, the callback lands on the local
@@ -2993,3 +2994,36 @@ sorting, and search-filter behaviour are unchanged. The column is
 informational only and never gates model selection or requests. Verification
 summary and evidence are recorded with PCR-153 in `plan/problems.md` and
 `plan/evidence/model-input-modes-2026-11-28/`.
+
+## 2026-11-28 — Options → Providers… manager and API-key entry (PCR-155)
+
+The subscription manager is renamed and generalized: `Options → Providers...`
+(mnemonic `v`) opens the reusable modeless `coyote : Providers` window
+(`Coyote_GUI.Providers_Window`, replacing `Coyote_GUI.Subscription_Window`).
+The Provider/State tree now lists every implemented provider — OpenAI Codex
+(ChatGPT Plus/Pro), GitHub Copilot, OpenAI (Responses API), Anthropic
+Messages, OpenRouter, OpenCode Go, and Ollama Cloud — with state derived live
+from `~/.coyote/auth.json` and `LLM.Settings.Resolve_Api_Key`. Row identity is
+still a positional enum index; `Provider_Index` is now derived from the enum
+range instead of a hand-kept `0 .. 1` bound.
+
+API-key rows gain an `Enter _Key...` / `Set _Key...` action (label from the
+pure `Coyote_App.Utils.Key_Action_Label` policy) opening a modal
+`coyote : Enter API Key` dialog whose `Gtk_Entry` is in invisible-char
+password mode; the key value is never shown again. The detail frame's second
+row is now a `Key:` / `Account:` caption: key rows show a masked preview from
+`Coyote_App.Utils.Stored_Api_Key_Label` (keys shorter than nine characters are
+never echoed), subscription rows keep the ChatGPT account id. Refresh on a key
+row rebuilds state and enqueues `Refresh_Models`; Logout removes only the
+stored `apiKey` field. Copilot remains report-only. The old window's
+never-freed login task handle and never-stopped poll source are fixed: the
+task is reaped before the next login (guarded `Unchecked_Deallocation`, which
+refuses unfinished tasks) and the poll source is stopped on hide.
+
+Verification: full Xvfb AUnit 1167/1167 including the new display-backed
+`coyote_gui_providers_window_tests` (3 cases: idempotent create/title, seven
+provider rows with Provider/State columns, key-action labels), focused
+providers 3/3, GTK interactions 9/9, runner containment PASS. Evidence:
+`plan/evidence/providers-api-keys-2026-11-28/`; entry recorded as PCR-155 in
+`plan/problems.md`. The modal dialog and stored-key request path were not
+exercised interactively or against live providers.

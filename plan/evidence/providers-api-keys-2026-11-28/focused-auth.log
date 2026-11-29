@@ -1,0 +1,49 @@
+OK    LLM.Auth loads GitHub Copilot credentials from auth.json
+OK    LLM.Auth saves credentials atomically and preserves other providers
+OK    LLM.Auth stores and clears API keys without collateral loss
+OK    LLM.Auth stores API keys with owner-only permissions
+OK    LLM.Auth refuses malformed auth overwrite
+OK    LLM.Auth canonical provider and owner-only file modes
+OK    LLM.Auth lock timeout allows subsequent reacquisition
+OK    LLM.Auth canonicalizes Codex save and load
+OK    LLM.Auth.GitHub_Copilot detects expired and valid tokens
+OK    LLM.Auth.GitHub_Copilot parses proxy-ep into the API base URL
+OK    LLM.Auth.GitHub_Copilot falls back to the default base URL
+OK    LLM.Auth.GitHub_Copilot refreshes and persists the API token
+[!] GitHub Copilot token refresh response (HTTP 403): {"error":"forbidden"}
+OK    LLM.Auth.GitHub_Copilot raises on non-200 refresh responses
+OK    LLM.Auth.GitHub_Copilot raises on invalid JSON refresh responses
+OK    LLM.Auth.GitHub_Copilot raises when token is missing
+OK    LLM.Auth.GitHub_Copilot raises when expires_at is missing
+OK    LLM.Auth serializes concurrent cross-process refresh
+OK    LLM.Auth shares rejected-token recovery across processes
+OK    LLM.Auth merges concurrent provider saves
+OK    LLM.Auth Codex save waits behind refresh lock
+OK    LLM.Auth refresh serializes against login and logout
+OK    LLM.Auth releases a killed process lock
+OK    LLM.Auth lock descriptor closes on exec
+OK    LLM.Auth.Codex generates 43-character PKCE pairs
+OK    LLM.Auth.Codex generates 32-character hex states
+OK    LLM.Auth.Codex builds the authorize URL with coyote originator
+OK    LLM.Auth.Codex extracts the account id from the JWT claim
+OK    LLM.Auth.Codex detects expiring tokens
+OK    LLM.Auth.Codex refreshes and persists rotated tokens
+OK    LLM.Auth.Codex keeps refresh token when rotation is omitted
+OK    LLM.Auth.Codex refreshes a locally valid rejected token
+OK    LLM.Auth.Codex reuses an updated stored token after rejection
+[!] OpenAI Codex token refresh response (HTTP 401): {"error":"nope"}
+[!] OpenAI Codex token refresh failed: OpenAI Codex token refresh failed with HTTP 401 (full response logged to stderr)
+OK    LLM.Auth.Codex raises on non-200 refresh responses
+[!] OpenAI Codex token refresh failed: OpenAI Codex refresh response missing fields
+OK    LLM.Auth.Codex raises when refresh response misses fields
+OK    LLM.Auth.Codex cancellation while waiting for refresh lock
+OK    LLM.Auth.Codex cancellation interrupts token HTTP request
+OK    LLM.Auth.Codex rejects stale credentials after logout
+OK    LLM.Auth.Codex persists rotation before late cancellation
+OK    LLM.Auth.Codex accepts direct refresh fallback credentials
+
+Total Tests Run:   39
+Successful Tests:  39
+Failed Assertions: 0
+Unexpected Errors: 0
+Cumulative Time: 9.480974 sec. seconds

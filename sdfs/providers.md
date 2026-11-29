@@ -559,3 +559,32 @@ log. Applied to `LLM.Auth.Codex.Exchange_Code`,
 `LLM.Auth.GitHub_Copilot.Ensure_Valid_Token` (which previously had the
 same latent truncation). New code adding response bodies to exception
 messages should follow this pattern instead.
+
+## 2026-11-28 — Stored API keys and central resolution (PCR-155)
+
+`LLM.Auth` gains `Load_Api_Key` / `Save_Api_Key` for a per-provider `apiKey`
+field in `~/.coyote/auth.json`, independent of the OAuth token fields of
+`Provider_Credentials` (whose aggregate shape is unchanged). Saves use the
+same store-lock / 0600 unique-staging-file / atomic-rename discipline as
+`Save_Credentials`; Codex key writes additionally take `codex-refresh.lock`
+first through a private unlocked variant, matching the public-save lock
+order. `Save_Credentials_Unlocked` preserves an existing `apiKey` across token
+refreshes, and `Save_Api_Key` with an empty key removes only the `apiKey`
+field.
+
+`LLM.Settings.Resolve_Api_Key` becomes the single precedence point:
+(1) stored `auth.json` `apiKey`, (2) literal `models.json`
+`providers.<id>.apiKey`, (3) `${ENV_VAR}` interpolation, (4) the
+provider-standard environment variable (REQ-CORE-073 amended). OpenRouter and
+OpenCode Go previously checked their own env vars before the central helper;
+they now defer to it entirely, so a stored key beats a configured env var for
+every request path alike. Missing-key errors for both now point at
+Options > Providers; the GitHub Copilot missing-credential hint names the
+actually implemented `pi login github-copilot` flow instead of the nonexistent
+`coyote login` subcommand; Codex hints say Options > Providers.
+
+Verification: LLM.Auth 39/39 (2 new cases: round-trip/clear/collateral
+preservation and 0600 modes), LLM.Settings 18/18 (new stored-key precedence
+case incl. removal fallback to models.json), full Xvfb AUnit 1167/1167.
+Evidence: `plan/evidence/providers-api-keys-2026-11-28/`. No live-provider
+requests with stored keys were made.

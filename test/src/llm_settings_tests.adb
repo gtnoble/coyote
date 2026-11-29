@@ -7,6 +7,7 @@ with AUnit.Test_Caller;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with GNATCOLL.JSON;
+with LLM.Auth;
 with LLM.Settings;
 with Coyote_App.Utils;
 with LLM.System_Prompt;
@@ -369,6 +370,52 @@ package body LLM_Settings_Tests is
          Cleanup_Test_Home (Home);
          raise;
    end Test_Resolve_Api_Key_Default_Env;
+
+   procedure Test_Resolve_Api_Key_Stored_Priority (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home         : constant String  := "/tmp/coyote_llm_settings_test_key";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Key_Was_Set  : constant Boolean :=
+        Ada.Environment_Variables.Exists ("OPENROUTER_API_KEY");
+      Old_Key      : constant String :=
+        Ada.Environment_Variables.Value ("OPENROUTER_API_KEY", "");
+   begin
+      Cleanup_Test_Home (Home);
+      Ensure_Test_Home (Home);
+
+      Write_File
+        (Home & "/.coyote/models.json",
+         "{""providers"":{""openrouter"":{""apiKey"":""literal-key""}}}");
+      Write_File
+        (Home & "/.coyote/auth.json",
+         "{""openrouter"":{""apiKey"":""stored-key""}}");
+
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OPENROUTER_API_KEY", "env-key");
+
+      Assert
+        (LLM.Settings.Resolve_Api_Key ("openrouter") = "stored-key",
+         "stored auth.json apiKey should take precedence over models.json");
+
+      LLM.Auth.Save_Api_Key ("openrouter", "");
+      Assert
+        (LLM.Settings.Resolve_Api_Key ("openrouter") = "literal-key",
+         "removing the stored key should fall back to models.json");
+
+      Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Resolve_Api_Key_Stored_Priority;
 
    procedure Test_Prompt_Filter_Loaded (T : in out Test) is
       pragma Unreferenced (T);
@@ -968,6 +1015,10 @@ package body LLM_Settings_Tests is
         (LLM_Settings_Caller.Create
            ("LLM.Settings Resolve_Api_Key falls back to standard env map",
             LLM_Settings_Tests.Test_Resolve_Api_Key_Default_Env'Access));
+      Result.Add_Test
+        (LLM_Settings_Caller.Create
+           ("LLM.Settings Resolve_Api_Key prefers the stored auth.json key",
+            LLM_Settings_Tests.Test_Resolve_Api_Key_Stored_Priority'Access));
       Result.Add_Test
         (LLM_Settings_Caller.Create
            ("LLM.Settings loads promptFilter from settings.json",

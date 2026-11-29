@@ -58,17 +58,8 @@ package body LLM.Providers.OpenRouter is
          return Direct_Key;
       end if;
 
-      if Ada.Environment_Variables.Exists ("OPENROUTER_API_KEY") then
-         declare
-            Env_Key : constant String :=
-              Ada.Environment_Variables.Value ("OPENROUTER_API_KEY");
-         begin
-            if Env_Key'Length > 0 then
-               return Env_Key;
-            end if;
-         end;
-      end if;
-
+      --  Stored, models.json, ${ENV_VAR}, and OPENROUTER_API_KEY fallbacks
+      --  resolve centrally so one precedence order governs every path.
       return LLM.Settings.Resolve_Api_Key ("openrouter");
    end Resolve_Api_Key;
 
@@ -114,8 +105,9 @@ package body LLM.Providers.OpenRouter is
 
       if Api_Key'Length = 0 then
          raise LLM.HTTP.Curl_Error
-           with "OpenRouter API key is not configured; set OPENROUTER_API_KEY or "
-           & "configure providers.openrouter.apiKey";
+           with "OpenRouter API key is not configured; enter one in "
+           & "Options > Providers, set OPENROUTER_API_KEY, or configure "
+           & "providers.openrouter.apiKey";
       end if;
 
       if Get_Base_Url (P)'Length = 0 then

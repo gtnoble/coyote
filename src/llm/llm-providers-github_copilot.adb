@@ -214,8 +214,8 @@ package body LLM.Providers.GitHub_Copilot is
         and then Length (Creds.Access_Token) = 0
       then
          raise LLM.Auth.GitHub_Copilot.Auth_Error
-           with "GitHub Copilot credentials are not configured; run `coyote login "
-           & "github-copilot`";
+           with "GitHub Copilot credentials are not configured; run "
+           & "`pi login github-copilot`";
       end if;
 
       LLM.Auth.GitHub_Copilot.Ensure_Valid (Creds);

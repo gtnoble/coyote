@@ -391,4 +391,18 @@ package Coyote_App.Utils is
    function Format_Model_Picker_Count
      (Visible : Natural; Filtered : Boolean) return String;
 
+   --  Return Key with at most its first and last four characters shown.
+   --  Short keys are masked entirely so no secret material is echoed.
+   function Mask_Api_Key (Key : String) return String;
+
+   --  Detail-field text for a stored API key: a masked preview in quotes,
+   --  or "(not echoed)" when the key is too short to mask safely.  Returns
+   --  the empty string for an absent key.
+   function Stored_Api_Key_Label (Key : String) return String;
+
+   --  Label for the shared API-key action button.  Configured selects the
+   --  replace wording ("Set _Key..."); otherwise the entry wording
+   --  ("Enter _Key...").
+   function Key_Action_Label (Configured : Boolean) return String;
+
 end Coyote_App.Utils;

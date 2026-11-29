@@ -11,7 +11,7 @@ with Ada.Text_IO;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with GNAT.OS_Lib;
 with Coyote_Utils;
-
+with LLM.Auth;
 package body LLM.Settings is
 
    use type GNATCOLL.JSON.JSON_Value_Type;
@@ -350,11 +350,18 @@ package body LLM.Settings is
       Configured  : constant String := Get_String_Field (Provider_J, "apiKey");
       Env_Name    : constant String := Interpolated_Env_Name (Configured);
       Default_Env : constant String := Standard_Env_Name (Provider);
+      Stored      : constant String := LLM.Auth.Load_Api_Key (Provider);
    begin
+      --  A stored key entered through the Providers window takes
+      --  precedence; manual models.json and environment configuration
+      --  remain supported below.
+      if Stored'Length > 0 then
+         return Stored;
+      end if;
+
       if Configured'Length > 0 and then Env_Name'Length = 0 then
          return Configured;
       end if;
-
       if Env_Name'Length > 0
         and then Ada.Environment_Variables.Exists (Env_Name)
       then

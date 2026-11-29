@@ -1,0 +1,24 @@
+OK    LLM.Settings loads defaults and subagent defaults from settings.json
+OK    LLM.Settings loads appendSystemPrompt from settings.json
+OK    LLM.Settings Append_System_Prompt defaults to empty
+OK    LLM.Settings Agent parameter appears in built prompt
+OK    LLM.Settings Resolve_Api_Key prefers models.json literal value
+OK    LLM.Settings Resolve_Api_Key supports ${ENV_VAR} interpolation
+OK    LLM.Settings Resolve_Api_Key falls back to standard env map
+OK    LLM.Settings Resolve_Api_Key prefers the stored auth.json key
+OK    LLM.Settings loads promptFilter from settings.json
+OK    LLM.Settings Prompt_Filter defaults to empty when absent
+OK    LLM.Settings loads default sandbox profile
+OK    LLM.Settings loads skillPaths array
+OK    LLM.Settings loads and clamps termination grace
+OK    LLM.Settings loads and clamps HTTP low-speed timeout
+OK    LLM.Settings loads and validates max recursion depth
+OK    LLM.Settings Save_Preferences preserves and clears fields
+OK    LLM.Settings completion notifications default and load
+OK    LLM.Settings price display load, default, and save
+
+Total Tests Run:   18
+Successful Tests:  18
+Failed Assertions: 0
+Unexpected Errors: 0
+Cumulative Time: 0.003278 sec. seconds

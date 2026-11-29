@@ -634,7 +634,7 @@ package body LLM.Auth.Codex is
          then
             raise Auth_Error
               with "OpenAI Codex subscription is not configured; "
-              & "log in via Options > Subscriptions";
+              & "log in via Options > Providers";
          end if;
          Creds := Latest;
       end;
@@ -662,7 +662,7 @@ package body LLM.Auth.Codex is
          then
             raise Auth_Error
               with "OpenAI Codex subscription is not configured; "
-              & "log in via Options > Subscriptions";
+              & "log in via Options > Providers";
          end if;
          if Length (Latest.Access_Token) > 0
            and then To_String (Latest.Access_Token) /= Rejected_Token

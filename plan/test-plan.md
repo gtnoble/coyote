@@ -202,12 +202,14 @@ SRS-CORE requirement groups.
 | `coyote_app_tests.adb` | REQ-CORE-085–089 (frontend/agent synchronization) | ~10 |
 
 | `llm_skills_tests.adb` | REQ-CORE-090, 090a, 091–094 | ~22; configured roots, malformed entries, and shadowing |
-| `llm_settings_tests.adb` | REQ-CORE-025, 090a, 230–234, 070–073; skillPaths loading and Save_Preferences persistence | ~29 |
+| `llm_settings_tests.adb` | REQ-CORE-025, 090a, 230–234, 070–073, 273; skillPaths loading, Save_Preferences persistence, and stored-key precedence | ~30 |
+| `api_key_label_tests.adb` | REQ-CORE-272–273 (key masking and action labels) | 5 |
+| `coyote_gui_providers_window_tests.adb` | REQ-CORE-272 (provider rows, columns, key-action labels) | 3 |
 | `subagent_integration_tests.adb` | REQ-CORE-025, 019–020; subprocess startup, one-shot, and steering behavior | 4 |
 | Coordinator/RPC implementation tests | REQ-CORE-020a–020c, 115, 115a; registry hierarchy/selection, runtime identity transport, versioned codec, Unix transport, service command/disconnect routing | Focused tests pass; DEM-050..053 remain for GUI/display and real-provider end-to-end qualification |
 | `coyote_gui_prompt_queue_tests.adb` | REQ-CORE-116–119; typed preference, compaction, and skill-path payload, acceptance, and overflow transport | 3 |
 | `coyote_gui_navigation_tests.adb` | REQ-CORE-114; clamped keyboard viewport navigation | 3 |
-| `llm_auth_tests.adb` | REQ-CORE-232 | ~15 |
+| `llm_auth_tests.adb` | REQ-CORE-232, 273 (stored API key round-trip, collateral preservation, 0600 modes) | ~17 |
 | `llm_compaction_tests.adb` | REQ-CORE-060–064 | ~30; percentage threshold boundaries and validation |
 | `llm_tools_tests.adb` | REQ-CORE-050–053, 057 | ~27; timeout TERM/grace/KILL escalation |
 | `llm_system_prompt_tests.adb` | REQ-CORE-090–092, REQ-CORE-173 (display and inline math guidance) | 22 direct registrations (focused prompt family: 32/32) |
@@ -498,6 +500,8 @@ provider-payload tests. Run live provider checks only as separately authorized.
 | REQ-CORE-060–064 | T/D | `llm_compaction_tests.adb`, `llm_context_tests.adb`, DEM-008–009; percentage threshold boundaries and step-wise trigger timing |
 | REQ-CORE-065–068 | T/D | `llm_compaction_tests.adb`, `llm_context_tests.adb`, DEM-020..022, code inspection |
 | REQ-CORE-070–073 | T/D | `llm_settings_tests.adb`, `llm_model_registry_tests.adb`, DEM-010 |
+| REQ-CORE-272 | D/T | `coyote_gui_providers_window_tests.adb`, `api_key_label_tests.adb` |
+| REQ-CORE-273 | T/D | `llm_auth_tests.adb`, `llm_settings_tests.adb` |
 | REQ-CORE-070a | T | `llm_agent_tests.adb` |
 | REQ-CORE-074 | D | DEM-011 |
 | REQ-CORE-075–076 | Historical | Retired Acme/plumber controls; see PCR-090 |

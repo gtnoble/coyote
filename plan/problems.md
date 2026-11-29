@@ -3,6 +3,59 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-155 — Provider credential state and API-key entry in the GUI
+
+- **Date reported:** 2026-11-28
+- **Category:** Requirements, Design, Code, Test
+- **Priority:** 3 — Moderate (API-key providers were usable only by
+  hand-editing `~/.coyote/models.json`; no credential-entry UI existed).
+- **Description:** The product-owner review of the `coyote : Subscriptions`
+  window directed that the provider list cover API-key-authenticated model
+  providers (OpenRouter named explicitly), that the window allow entering API
+  keys, and that all implemented providers get rows. Investigation found the
+  list hard-coded to the two OAuth subscription providers, no key-entry UI
+  anywhere, no code write path for keys, and no requirement covering the
+  window.
+- **Affected work products:** `LLM.Auth`, `LLM.Settings`,
+  `LLM.Providers.OpenRouter`, `LLM.Providers.OpenCode_Go`,
+  `LLM.Providers.GitHub_Copilot` (error text), `LLM.Providers.Codex` and
+  `LLM.Auth.Codex` (hint text), `Coyote_GUI.Subscription_Window` (replaced by
+  `Coyote_GUI.Providers_Window`), `Coyote_App.Frontend.GUI`,
+  `Coyote_App.Utils`, SRS-CORE, the SDD unit inventory and §5.20/§5.21/§5.34,
+  the test plan, and the frontends/providers SDFs.
+- **Change:** The window is now `Options → Providers...` (`coyote : Providers`)
+  and lists all implemented providers — OpenAI Codex (ChatGPT Plus/Pro),
+  GitHub Copilot, OpenAI (Responses API), Anthropic Messages, OpenRouter,
+  OpenCode Go, and Ollama Cloud — with state read live from
+  `~/.coyote/auth.json` and central key resolution. API-key rows gain an
+  Enter/Set Key... action (modal non-visible `Gtk_Entry`), a masked key
+  preview that never echoes keys shorter than nine characters, Refresh via a
+  queued model-catalogue refresh, and Logout that removes only the stored
+  `apiKey` field. Stored keys live in `~/.coyote/auth.json` under the provider
+  entry (`LLM.Auth.Load_Api_Key`/`Save_Api_Key`, same 0600 atomic-write and
+  locking discipline as OAuth saves, Codex writes sharing the refresh lock)
+  and take resolution precedence over `models.json` and the environment
+  (REQ-CORE-073 amended to four tiers). Token saves preserve an existing
+  `apiKey`; OpenRouter and OpenCode Go now defer to the single central
+  resolution path. Provider error/hint text now points at
+  `Options > Providers`; the Copilot hint names the working
+  `pi login github-copilot` CLI instead of the nonexistent `coyote login`.
+  The old `LLM.Auth.Provider_Credentials` aggregate shape is unchanged.
+  New requirements REQ-CORE-272/273; design §5.20/§5.21/§5.34 and the unit
+  inventory updated; display-backed window tests replace the previously
+  recorded "no regression for this window yet" gap.
+- **Verification:** Both development builds pass (profile `development`).
+  Full Xvfb-backed AUnit 1167/1167, zero failed assertions and zero
+  unexpected errors, 198.644444 s cumulative. Focused families: providers
+  window 3/3, LLM.Auth 39/39 (2 new stored-key cases), LLM.Settings 18/18
+  (new stored-key precedence case), Coyote.App.Utils 5/5 (new masking/label
+  cases). GTK interactions 9/9; runner containment PASS; HTTP-timeout
+  lifecycle check PASS. Evidence under
+  `plan/evidence/providers-api-keys-2026-11-28/`. This is developer
+  verification only: the modal key-entry dialog and stored-key request path
+  were not exercised against live providers, no interactive human acceptance
+  was performed, and no release or independent acceptance is implied.
+
 ## PCR-154 — Remove the fixed tool cancellation capacity
 
 - **Date reported:** 2026-11-28

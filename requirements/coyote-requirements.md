@@ -562,9 +562,9 @@ and OpenAI Codex (ChatGPT subscription backend).
 
 **REQ-CORE-073** (D)
 API keys for each provider shall be resolved in the following order: (1) a
-literal `apiKey` in `~/.coyote/models.json`, (2) a `${ENV_VAR}` interpolation
-in `models.json`, (3) the provider-standard environment variable name.
-
+stored `apiKey` credential in `~/.coyote/auth.json`, (2) a literal `apiKey`
+in `~/.coyote/models.json`, (3) a `${ENV_VAR}` interpolation in `models.json`,
+(4) the provider-standard environment variable name.
 **REQ-CORE-074** (D)
 GitHub Copilot tokens that are expired or near expiry shall be automatically
 refreshed using the stored refresh token before the request is sent.
@@ -1811,6 +1811,32 @@ invalid or foreign ID shall be rejected without changes. Filename matching
 shall not infer ancestry, and the addition shall not replace a user draft or
 stage an attachment.
 
+**REQ-CORE-272** (D) — Provider credential state in the GUI (PCR-155)
+
+The GUI shall provide an `Options → Providers...` menu item opening one
+reusable modeless `coyote : Providers` support window, transient for the main
+window and closable with Ctrl+W. The window shall list every implemented
+provider — OpenAI Codex (ChatGPT Plus/Pro), GitHub Copilot, OpenAI (Responses
+API), Anthropic Messages, OpenRouter, OpenCode Go, and Ollama Cloud — with its
+credential state read live from `~/.coyote/auth.json` and key resolution per
+REQ-CORE-073. Subscription rows shall report Login state and the ChatGPT
+account identifier; API-key rows shall report a masked key preview that never
+echoes stored key material of fewer than nine characters.
+
+**REQ-CORE-273** (D/T) — API key entry and removal (PCR-155)
+
+For API-key providers the window shall offer an `Enter Key...` action opening
+a modal dialog with a non-visible key entry field. Storing shall persist the
+key as the provider's `apiKey` field in `~/.coyote/auth.json` through the
+shared credential store: mode-0600 unique staging file, atomic rename,
+refusal to overwrite malformed existing JSON, and preservation of unrelated
+provider entries and of the provider's other credential fields. `Logout`
+shall remove only the stored `apiKey` field and shall not touch keys resolved
+from `models.json` or the environment. Storing or removing a key shall
+request a model-catalogue refresh. Secrets shall not be written to
+`settings.json` or `models.json`, and stored keys shall take precedence over
+manual `models.json` and environment configuration per REQ-CORE-073.
+
 ---
 
 ### 3.2 External Interface Requirements
@@ -2314,6 +2340,8 @@ STP §4.6.
 | REQ-CORE-130..131 | Session history replay | D | TC-130..131 |
 | REQ-CORE-140..142 | Error handling | D | TC-140..142 |
 | REQ-CORE-150..156 | Ollama Cloud provider | D/I | TC-150..156 |
+| REQ-CORE-272 | Provider credential state window | D/T | `coyote_gui_providers_window_tests.adb` |
+| REQ-CORE-273 | API key entry, storage, and removal | D/T | `llm_auth_tests.adb`, `llm_settings_tests.adb`, `api_key_label_tests.adb` |
 | REQ-CORE-160 | Man page for coyote executable | I | TC-160 |
 | REQ-CORE-170 | Personality and interaction rules in prompt | D | TC-170 |
 | REQ-CORE-171 | Conditional tool-use instructions by capability | D | TC-171 |
@@ -2366,6 +2394,7 @@ Requirements in this specification derive from the Project Plan (PLAN §1 and
 | Session persistence and resume | REQ-CORE-080–089, REQ-CORE-701 |
 | Context compaction | REQ-CORE-060–064 |
 | Multi-provider LLM support | REQ-CORE-070–078, REQ-CORE-150–156, REQ-CORE-200–208, REQ-CORE-215–219 |
+| Provider credential state and API key entry in the GUI | REQ-CORE-073, REQ-CORE-272–273 |
 | Man pages for coyote and coyote_sqc | REQ-CORE-160 |
 | Skill discovery, configurable roots, and system prompt construction | REQ-CORE-090, 090a–094 |
 | Subagent spawning with session lineage and virtual-window organization | REQ-CORE-019–020c, REQ-CORE-030–032, REQ-CORE-115, 115a, 115c |

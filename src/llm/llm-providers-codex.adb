@@ -130,7 +130,7 @@ package body LLM.Providers.Codex is
       then
          raise LLM.Auth.Codex.Auth_Error
            with "OpenAI Codex subscription is not configured; "
-           & "log in via Options > Subscriptions";
+           & "log in via Options > Providers";
       end if;
 
       LLM.Auth.Codex.Ensure_Valid (Creds, Abort_Check);
@@ -139,7 +139,7 @@ package body LLM.Providers.Codex is
          raise LLM.Auth.Codex.Auth_Error
            with "OpenAI Codex access token does not carry a "
            & "chatgpt_account_id claim; log in again via "
-           & "Options > Subscriptions";
+           & "Options > Providers";
       end if;
 
       Configure_Delegate;

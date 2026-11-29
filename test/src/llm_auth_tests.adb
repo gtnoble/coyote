@@ -377,6 +377,7 @@ package body LLM_Auth_Tests is
          raise;
    end Test_Save_Credentials;
 
+
    procedure File_Mode_Is_0600 (Path : String) is
       use GNATCOLL.OS.Process;
 
@@ -517,6 +518,99 @@ package body LLM_Auth_Tests is
          Cleanup_Test_Home (Home);
          raise;
    end Test_Save_Permissions_And_Canonical_Provider;
+
+   procedure Test_Save_Api_Key_And_Clear (T : in out Test) is
+      pragma Unreferenced (T);
+      Home         : constant String := "/tmp/coyote_llm_auth_test_apikey";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Saved        : constant LLM.Auth.Provider_Credentials :=
+        (Credential_Type => To_Unbounded_String ("oauth"),
+         Refresh_Token   => To_Unbounded_String ("key-refresh"),
+         Access_Token    => To_Unbounded_String ("key-access"),
+         Expires_Ms      => 456,
+         Account_Id      => Null_Unbounded_String);
+   begin
+      Cleanup_Test_Home (Home);
+      Ensure_Test_Home (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+
+      LLM.Auth.Save_Api_Key ("openrouter", "sk-stored-value");
+      Assert
+        (LLM.Auth.Load_Api_Key ("openrouter") = "sk-stored-value",
+         "a stored API key should round-trip through auth.json");
+
+      --  A token refresh must not discard the separately stored key.
+      LLM.Auth.Save_Credentials ("openrouter", Saved);
+      Assert
+        (LLM.Auth.Load_Api_Key ("openrouter") = "sk-stored-value",
+         "credential saves must preserve an unrelated stored key");
+
+      --  Unrelated provider entries must survive a key removal.
+      LLM.Auth.Save_Api_Key ("anthropic", "sk-other-value");
+      LLM.Auth.Save_Api_Key ("openrouter", "");
+      Assert
+        (LLM.Auth.Load_Api_Key ("openrouter") = "",
+         "an empty key must clear the stored API key");
+      Assert
+        (LLM.Auth.Load_Api_Key ("anthropic") = "sk-other-value",
+         "key removal must preserve other providers");
+
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Save_Api_Key_And_Clear;
+
+   procedure Test_Save_Api_Key_Permissions (T : in out Test) is
+      pragma Unreferenced (T);
+      Home         : constant String := "/tmp/coyote_llm_auth_test_apikey_modes";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Old_Umask    : Interfaces.C.unsigned;
+   begin
+      Cleanup_Test_Home (Home);
+      Ensure_Test_Home (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+
+      Old_Umask := Set_Umask (0);
+      begin
+         LLM.Auth.Save_Api_Key ("openai", "sk-mode-check");
+      exception
+         when others =>
+            declare
+               Ignored : constant Interfaces.C.unsigned :=
+                 Set_Umask (Old_Umask);
+               pragma Unreferenced (Ignored);
+            begin
+               null;
+            end;
+            raise;
+      end;
+      declare
+         Ignored : constant Interfaces.C.unsigned := Set_Umask (Old_Umask);
+         pragma Unreferenced (Ignored);
+      begin
+         null;
+      end;
+
+      File_Mode_Is_0600 (Home & "/.coyote/auth.json");
+
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Save_Api_Key_Permissions;
 
    procedure Test_Codex_Save_Load_Canonical_Provider (T : in out Test) is
       pragma Unreferenced (T);
@@ -806,6 +900,14 @@ package body LLM_Auth_Tests is
            ("LLM.Auth saves credentials atomically and preserves "
             & "other providers",
             LLM_Auth_Tests.Test_Save_Credentials'Access));
+      Result.Add_Test
+        (LLM_Auth_Caller.Create
+           ("LLM.Auth stores and clears API keys without collateral loss",
+            LLM_Auth_Tests.Test_Save_Api_Key_And_Clear'Access));
+      Result.Add_Test
+        (LLM_Auth_Caller.Create
+           ("LLM.Auth stores API keys with owner-only permissions",
+            LLM_Auth_Tests.Test_Save_Api_Key_Permissions'Access));
       Result.Add_Test
         (LLM_Auth_Caller.Create
            ("LLM.Auth refuses malformed auth overwrite",

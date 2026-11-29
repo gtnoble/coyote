@@ -1077,4 +1077,34 @@ package body Coyote_App.Utils is
       end if;
    end Format_Model_Picker_Count;
 
+   function Mask_Api_Key (Key : String) return String is
+   begin
+      if Key'Length < 9 then
+         return "";
+      end if;
+      return
+        Key (Key'First .. Key'First + 3) & "..."
+        & Key (Key'Last - 3 .. Key'Last);
+   end Mask_Api_Key;
+
+   function Stored_Api_Key_Label (Key : String) return String is
+      Masked : constant String := Mask_Api_Key (Key);
+   begin
+      if Key'Length = 0 then
+         return "";
+      end if;
+      if Masked'Length = 0 then
+         return "(not echoed)";
+      end if;
+      return '"' & Masked & '"';
+   end Stored_Api_Key_Label;
+
+   function Key_Action_Label (Configured : Boolean) return String is
+   begin
+      if Configured then
+         return "Set _Key...";
+      end if;
+      return "Enter _Key...";
+   end Key_Action_Label;
+
 end Coyote_App.Utils;

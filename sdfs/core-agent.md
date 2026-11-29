@@ -1873,3 +1873,24 @@ wall). GTK interactions 9/9; runner containment and the HTTP-timeout
 lifecycle check pass. Evidence under
 `plan/evidence/model-input-modes-2026-11-28/`. This is developer
 verification, not live-provider qualification or independent acceptance.
+
+## 2026-11-28 — Provider credential state and API-key entry (PCR-155)
+
+Requirements REQ-CORE-272 (provider credential state in the GUI) and
+REQ-CORE-273 (API key entry, removal, storage, and precedence) were added to
+SRS-CORE, and REQ-CORE-073 was amended to the four-tier resolution order with
+the stored `auth.json` key first. The Providers window lists all seven
+implemented providers; catalogue refresh after key changes travels the
+existing `Prompt_Queue.Refresh_Models` path on the agent task, and provider
+availability continues to gate on `Available_Models` credential filtering.
+Pure display helpers (`Mask_Api_Key`, `Stored_Api_Key_Label`,
+`Key_Action_Label`) live in `Coyote_App.Utils` alongside the model-picker row
+helpers and are covered headlessly (5/5).
+
+Verification: both development builds pass (profile `development`); full
+Xvfb AUnit 1167/1167, zero failed assertions and unexpected errors,
+198.644444 s cumulative; focused families providers 3/3, LLM.Auth 39/39,
+LLM.Settings 18/18, Coyote.App.Utils 5/5; GTK interactions 9/9; runner
+containment and HTTP-timeout lifecycle PASS. Evidence under
+`plan/evidence/providers-api-keys-2026-11-28/`. Developer verification only —
+no live-provider qualification, interactive acceptance, or release.

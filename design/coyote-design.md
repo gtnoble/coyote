@@ -485,7 +485,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Session_Stats_Window` | Reusable live session-statistics support window | `src/coyote_gui/coyote_gui-session_stats_window.ads/.adb` |
 | `Coyote_GUI.Sandbox_Profile_Window` | Reusable modeless GTK sandbox profile manager with multi-profile drafts, Save-All/Cancel-All, and profile-rule editing | `src/coyote_gui/coyote_gui-sandbox_profile_window.ads/.adb` |
 | `Coyote_GUI.Model_Picker` | Reusable modal searchable and sortable model selector returning a typed selection | `src/coyote_gui/coyote_gui-model_picker.ads/.adb` |
-| `Coyote_GUI.Subscription_Window` | Reusable modeless provider subscription manager with Login/Refresh/Logout actions | `src/coyote_gui/coyote_gui-subscription_window.ads/.adb` |
+| `Coyote_GUI.Providers_Window` | Reusable modeless provider credential manager with Login, Enter/Set Key, Refresh, and Logout actions | `src/coyote_gui/coyote_gui-providers_window.ads/.adb`, test accessors in `src/coyote_gui/coyote_gui-providers_window-testing.ads/.adb`
 | `Coyote_GUI.Zoom` | Zoom-level ↔ font-size arithmetic (pure logic) | `src/coyote_gui/coyote_gui-zoom.ads/.adb` |
 | `Coyote_GUI.Navigation` | Clamped keyboard viewport navigation policy | `src/coyote_gui/coyote_gui-navigation.ads/.adb` |
 | `Coyote_GUI.Mnemonics` | Context-local GTK mnemonic extraction and duplicate-key validation | `src/coyote_gui/coyote_gui-mnemonics.ads/.adb` |
@@ -1964,8 +1964,11 @@ historical session headers, and updates the persistent
 headers are never rewritten.
 
 **`Resolve_Api_Key (Provider : String) → String`:** Checks in order:
-(1) literal `apiKey` in models.json entry, (2) `${ENV_VAR}` interpolation,
-(3) `Standard_Env_Name` environment variable lookup.
+(1) the stored `apiKey` credential in `~/.coyote/auth.json` (entered through
+the Providers window), (2) literal `apiKey` in models.json entry,
+(3) `${ENV_VAR}` interpolation, (4) `Standard_Env_Name` environment variable
+lookup. The OpenRouter and OpenCode Go adapters defer to this single
+resolution path so the precedence order governs every request.
 
 ---
 
@@ -1986,6 +1989,14 @@ Codex refresh code already holding that lock uses private
 malformed existing JSON and use unique owner-only temporary files followed
 by atomic rename. Persistence after successful token rotation deliberately
 ignores cancellation until the new credential is saved.
+
+**`Load_Api_Key` / `Save_Api_Key`:** Reads and updates the provider's
+`apiKey` field independently of the OAuth token fields. `Save_Api_Key`
+takes the same locks (including `codex-refresh.lock` for Codex), removes
+only the `apiKey` field when given an empty key, preserves unrelated
+provider entries and the provider's other credential fields (a token save
+likewise preserves an existing `apiKey`), and writes owner-only atomic
+files like every other credential save.
 
 ---
 
@@ -2272,7 +2283,7 @@ provider record.  `LLM.Agent` passes the stable `Session.Session_UUID`.
    `chatgpt-account-id` headers
    sent on the request.
 2. Reject the request when no credential exists ("log in via
-   Options > Subscriptions") or when the access token does not carry the
+   Options > Providers") or when the access token does not carry the
    `chatgpt_account_id` claim.
 3. Delegate to `LLM.Providers.OpenAI_Responses.Send_Request` with base
    URL `https://chatgpt.com/backend-api/codex` (overridable via
@@ -2648,20 +2659,27 @@ startup and is the sole GTK conversation presentation (see §5.15).
   reports failed profiles. Use Profile enqueues typed `Set_Sandbox` for the
   selected agent. The existing Agent → Sandbox Profile... and Ctrl+Shift+S
   quick chooser remains distinct.
-- **Subscriptions manager:** `Options → Subscriptions...` opens one reusable,
-  modeless support window titled `coyote : Subscriptions`, transient for the
+- **Providers manager:** `Options → Providers...` opens one reusable,
+  modeless support window titled `coyote : Providers`, transient for the
   main window and constructed on the GTK main task.  A single-selection
-  `GtkTreeView` (Provider and State columns) lists managed provider
-  subscriptions — OpenAI Codex (ChatGPT Plus/Pro) and GitHub Copilot — with
-  credential state read live from `~/.coyote/auth.json`.  A detail frame
-  shows the selected provider's login status and ChatGPT account id.
-  Buttons enable per state: Codex offers Login (browser OAuth via
-  `LLM.Auth.Codex.Login`, run in a background task polled by a 250 ms
-  GLib timeout so widgets stay on the main loop), Refresh (force token
-  refresh via `Ensure_Valid`), and Logout (clears the credential entry).
-  Copilot rows report state but keep credential management in the CLI.
-  Ctrl+W and the window close button hide the window without destroying
-  the instance, matching the Sandbox Profiles manager.
+  `GtkTreeView` (Provider and State columns) lists every implemented
+  provider — OpenAI Codex (ChatGPT Plus/Pro), GitHub Copilot, OpenAI
+  (Responses API), Anthropic Messages, OpenRouter, OpenCode Go, and Ollama
+  Cloud — with credential state read live from `~/.coyote/auth.json` and
+  `LLM.Settings.Resolve_Api_Key`.  A detail frame shows the selected
+  provider's status plus either the ChatGPT account id (subscription rows)
+  or a masked key preview (API-key rows; material shorter than nine
+  characters is never echoed).  Buttons enable per state: Codex offers
+  Login (browser OAuth via `LLM.Auth.Codex.Login`, run in a background task
+  polled by a 250 ms GLib timeout so widgets stay on the main loop),
+  Refresh (force token refresh via `Ensure_Valid`), and Logout (clears the
+  credential entry).  API-key providers offer Enter/Set Key... (a modal
+  dialog with a non-visible entry writing through `LLM.Auth.Save_Api_Key`),
+  Refresh (a queued model-catalogue refresh), and Logout (removes only the
+  stored `apiKey` field).  Copilot rows report state but keep credential
+  management in the CLI.  Ctrl+W and the window close button hide the
+  window without destroying the instance, matching the Sandbox Profiles
+  manager.
 - **Desktop identity and session roles:** The GUI sets the themed `coyote`
   icon name and a stable main-window role. After session creation, resume, or
   switch, the agent queues the session identifier through `Coyote_GUI.Updates`;

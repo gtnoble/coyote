@@ -283,6 +283,7 @@ package body LLM.Auth is
            (Get_String_Field (Provider_Val, "accountId")));
    end Load_Credentials;
 
+
    procedure Save_Credentials
      (Provider : String; Creds : Provider_Credentials)
    is
@@ -346,8 +347,98 @@ package body LLM.Auth is
       if Length (Creds.Account_Id) > 0 then
          Provider_Obj.Set_Field ("accountId", To_String (Creds.Account_Id));
       end if;
+      if Root.Has_Field (Canonical)
+        and then Root.Get (Canonical).Kind = GNATCOLL.JSON.JSON_Object_Type
+        and then Root.Get (Canonical).Has_Field ("apiKey")
+      then
+         --  A token refresh must not discard a separately stored key.
+         declare
+            Saved : constant GNATCOLL.JSON.JSON_Value :=
+              Root.Get (Canonical).Get ("apiKey");
+         begin
+            Provider_Obj.Set_Field ("apiKey", Saved);
+         end;
+      end if;
       Root.Set_Field (Canonical, Provider_Obj);
+
       Write_Atomically (Path, GNATCOLL.JSON.Write (Root));
    end Save_Credentials_Unlocked;
+
+   function Load_Api_Key (Provider : String) return String is
+      Root : constant GNATCOLL.JSON.JSON_Value := Load_Json_File (Auth_Path);
+      Provider_Val : constant GNATCOLL.JSON.JSON_Value :=
+        Get_Object_Field (Root, Canonical_Provider (Provider));
+   begin
+      return Get_String_Field (Provider_Val, "apiKey");
+   end Load_Api_Key;
+
+   procedure Save_Api_Key (Provider : String; Key : String) is
+      Canonical : constant String := Canonical_Provider (Provider);
+   begin
+      if Canonical = "codex" then
+         declare
+            Provider_Guard : LLM.Credential_Locks.Lock;
+         begin
+            LLM.Credential_Locks.Acquire
+              (Provider_Guard, LLM.Settings.Agent_Dir & "/codex-refresh.lock");
+            Save_Api_Key_Unlocked (Canonical, Key);
+         end;
+      else
+         Save_Api_Key_Unlocked (Canonical, Key);
+      end if;
+   end Save_Api_Key;
+
+   procedure Save_Api_Key_Unlocked (Provider : String; Key : String) is
+      Path        : constant String := Auth_Path;
+      Canonical   : constant String := Canonical_Provider (Provider);
+      Store_Guard : LLM.Credential_Locks.Lock;
+      Root        : GNATCOLL.JSON.JSON_Value;
+   begin
+      if Path'Length = 0 then
+         raise Ada.IO_Exceptions.Use_Error
+           with "HOME is not set; cannot write auth.json";
+      end if;
+      LLM.Credential_Locks.Acquire
+        (Store_Guard, LLM.Settings.Agent_Dir & "/auth-store.lock");
+
+      if Ada.Directories.Exists (Path) then
+         declare
+            Content : constant String := Read_File (Path);
+            Parsed  : constant GNATCOLL.JSON.Read_Result :=
+              GNATCOLL.JSON.Read (Content);
+         begin
+            if not Parsed.Success
+              or else Parsed.Value.Kind /= GNATCOLL.JSON.JSON_Object_Type
+            then
+               raise Ada.IO_Exceptions.Use_Error
+                 with "existing auth.json is malformed; refusing overwrite";
+            end if;
+            Root := Parsed.Value;
+         end;
+      else
+         Root := GNATCOLL.JSON.Create_Object;
+      end if;
+
+      declare
+         Provider_Obj : GNATCOLL.JSON.JSON_Value;
+      begin
+         if Root.Has_Field (Canonical)
+           and then Root.Get (Canonical).Kind
+             = GNATCOLL.JSON.JSON_Object_Type
+         then
+            Provider_Obj := Root.Get (Canonical);
+         else
+            Provider_Obj := GNATCOLL.JSON.Create_Object;
+         end if;
+
+         if Key'Length = 0 then
+            Provider_Obj.Unset_Field ("apiKey");
+         else
+            Provider_Obj.Set_Field ("apiKey", Key);
+         end if;
+         Root.Set_Field (Canonical, Provider_Obj);
+      end;
+      Write_Atomically (Path, GNATCOLL.JSON.Write (Root));
+   end Save_Api_Key_Unlocked;
 
 end LLM.Auth;
