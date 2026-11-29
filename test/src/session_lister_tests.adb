@@ -449,6 +449,58 @@ package body Session_Lister_Tests is
          raise;
    end Test_Find_Session_File_Any_Dir;
 
+   procedure Test_Find_Session_File_Uses_Cache (T : in out Test) is
+      pragma Unreferenced (T);
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String  :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Home         : constant String  := Test_Home_Root & "/find-cache";
+      UUID         : constant String  := "test-piacme-find-cache";
+   begin
+      Prepare_Test_Home (Home);
+      Flush_Cache;
+      declare
+         Path       : constant String :=
+           Write_Session_File (Sessions_Test_Dir_A, UUID);
+         Scans_Before : constant Natural := Cache_Scans;
+      begin
+         Assert
+           (Find_Session_File (UUID) = Path,
+            "first lookup should find the session file");
+         Assert
+           (Cache_Scans = Scans_Before + 1,
+            "first lookup should perform exactly one directory scan");
+         Assert
+           (Find_Session_File (UUID) = Path,
+            "cached lookup should find the session file");
+         Assert
+           (Cache_Scans = Scans_Before + 1,
+            "cached lookup must not rescan the session directories");
+         Assert
+           (Cache_Hits > 0,
+            "cached lookups must be visible to the cache counters");
+
+         --  An externally deleted file must fall back to a rescan.
+         Delete_Session_File (Sessions_Test_Dir_A, UUID);
+         Flush_Cache;
+         Assert
+           (Find_Session_File (UUID) = "",
+            "lookup after deletion should not return a stale path");
+      exception
+         when others =>
+            Delete_Session_File (Sessions_Test_Dir_A, UUID);
+            raise;
+      end;
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Find_Session_File_Uses_Cache;
+
    --  ── Fork_Session ──────────────────────────────────────────────────────
    --
    --  Test directory used for fork source files.
@@ -1016,6 +1068,10 @@ package body Session_Lister_Tests is
         (Session_Lister_Caller.Create
            ("Find_Session_File searches all session subdirectories",
             Session_Lister_Tests.Test_Find_Session_File_Any_Dir'Access));
+      Result.Add_Test
+        (Session_Lister_Caller.Create
+           ("Find_Session_File memoises positive lookups",
+            Session_Lister_Tests.Test_Find_Session_File_Uses_Cache'Access));
       Result.Add_Test
         (Session_Lister_Caller.Create
            ("Fork_Session forks after first turn",

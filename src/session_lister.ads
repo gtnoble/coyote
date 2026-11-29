@@ -59,6 +59,19 @@ package Session_Lister is
    --  locate sessions created in other directories.
    function Find_Session_File (UUID : String) return String;
 
+   --  Invalidate the session-file lookup cache.  Call after session
+   --  storage is mutated outside the Session_Lister / LLM.Session_Store
+   --  write paths (creation, append and fork register their own paths).
+   procedure Flush_Cache;
+
+   --  Record a session file that was created or renamed outside
+   --  Find_Session_File, so later lookups skip the directory scan.
+   procedure Register_Session_File (UUID : String; Path : String);
+
+   --  Test and observability hooks for the lookup cache.
+   function Cache_Hits return Natural;
+   function Cache_Scans return Natural;
+
    --  Create a new session JSONL file containing the conversation history
    --  from Source_UUID up to the specified cut point.
    --

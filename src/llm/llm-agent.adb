@@ -2833,6 +2833,11 @@ package body LLM.Agent is
       return S.Last_Context_Tokens;
    end Context_Tokens;
 
+   function History (S : Session) return LLM.Types.Message_Vectors.Vector is
+   begin
+      return S.History;
+   end History;
+
    function Is_Streaming (S : Session) return Boolean is
    begin
       return S.Streaming;

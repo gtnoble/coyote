@@ -699,7 +699,10 @@ package body Coyote_App is
                     (Coyote_App.Frontend.Info,
                      "Loading session " & Short_Id & UC_ELLIP);
                   Render_Session_History
-                    (UUID => UUID, Frontend => My_Frontend, State => State);
+                    (UUID     => UUID,
+                     Frontend => My_Frontend,
+                     State    => State,
+                     Messages => LLM.Agent.History (Agent_Session));
                end Render_Loaded_Session;
 
                procedure Synchronize_Sandbox is

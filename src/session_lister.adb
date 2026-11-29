@@ -7,10 +7,12 @@ with Ada.Calendar;
 with Ada.Calendar.Formatting;
 with Ada.Characters.Handling;
 with Ada.Containers.Generic_Array_Sort;
+with Ada.Containers.Hashed_Maps;
 with Ada.Directories;
 with Ada.Environment_Variables;
 with Ada.Exceptions;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Strings.Unbounded.Hash;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Fixed;
 with Ada.Text_IO;
@@ -452,6 +454,93 @@ package body Session_Lister is
       end loop;
    end Print_TSV;
 
+   --  ── Session-file lookup cache ─────────────────────────────────────────
+   --
+   --  Find_Session_File is invoked O(1 + tool calls) times per session load
+   --  and a full directory scan per call dominated the load cost.  Positive
+   --  results are memoised per process and revalidated with a single file
+   --  existence check so external deletions still fall back to a rescan.
+   --  Session creation and fork register their new paths directly.
+
+   package Path_Maps is new Ada.Containers.Hashed_Maps
+     (Key_Type        => Unbounded_String,
+      Element_Type    => Unbounded_String,
+      Hash            => Ada.Strings.Unbounded.Hash,
+      Equivalent_Keys => "=");
+
+   protected Lookup_Cache is
+      procedure Flush;
+      procedure Forget (UUID : String);
+      procedure Remember (UUID : String; Path : String);
+      procedure Lookup
+        (UUID : String;
+         Path  : out Unbounded_String;
+         Found : out Boolean);
+      procedure Count_Scan;
+      function Hits return Natural;
+      function Scans return Natural;
+   private
+      Map        : Path_Maps.Map;
+      Hit_Count  : Natural := 0;
+      Scan_Count : Natural := 0;
+   end Lookup_Cache;
+
+   protected body Lookup_Cache is
+
+      procedure Flush is
+      begin
+         Map.Clear;
+      end Flush;
+
+      procedure Forget (UUID : String) is
+      begin
+         Map.Delete (To_Unbounded_String (UUID));
+      end Forget;
+
+      procedure Remember (UUID : String; Path : String) is
+      begin
+         Map.Include
+           (To_Unbounded_String (UUID), To_Unbounded_String (Path));
+      end Remember;
+
+      procedure Lookup
+        (UUID : String;
+         Path  : out Unbounded_String;
+         Found : out Boolean)
+      is
+         Position : constant Path_Maps.Cursor :=
+           Map.Find (To_Unbounded_String (UUID));
+      begin
+         if Path_Maps.Has_Element (Position) then
+            Path  := Path_Maps.Element (Position);
+            Found := True;
+            Hit_Count := Hit_Count + 1;
+         else
+            Path  := Null_Unbounded_String;
+            Found := False;
+         end if;
+      end Lookup;
+
+      procedure Count_Scan is
+      begin
+         Scan_Count := Scan_Count + 1;
+      end Count_Scan;
+
+      function Hits return Natural is (Hit_Count);
+
+      function Scans return Natural is (Scan_Count);
+
+   end Lookup_Cache;
+
+   procedure Flush_Cache is
+   begin
+      Lookup_Cache.Flush;
+   end Flush_Cache;
+
+   function Cache_Hits return Natural is (Lookup_Cache.Hits);
+
+   function Cache_Scans return Natural is (Lookup_Cache.Scans);
+
    --  ── Find_Session_File ─────────────────────────────────────────────────
 
    function Find_Session_File (UUID : String) return String is
@@ -466,15 +555,15 @@ package body Session_Lister is
       Root    : constant String := Home & "/.coyote/sessions";
       Pattern : constant String := "*" & UUID & "*.jsonl";
       Result  : Unbounded_String;
-   begin
-      if not Ada.Directories.Exists (Root) then
-         return "";
-      end if;
 
-      declare
+      --  One full directory scan.  Per-entry guards keep a single oversized
+      --  or unreadable project directory from aborting the whole search.
+      function Scan_All return String is
          Dir_Search : Search_Type;
          Dir_Entry  : Directory_Entry_Type;
+         Found      : Unbounded_String;
       begin
+         Lookup_Cache.Count_Scan;
          Start_Search
            (Dir_Search,
             Root,
@@ -492,31 +581,81 @@ package body Session_Lister is
                      Sub_Dir    : constant String := Full_Name (Dir_Entry);
                      Sub_Search : Search_Type;
                      Sub_Entry  : Directory_Entry_Type;
+                     Started    : Boolean := False;
                   begin
-                     Start_Search
-                       (Sub_Search,
-                        Sub_Dir,
-                        Pattern,
-                        (Ordinary_File => True,
-                         others        => False));
-                     if More_Entries (Sub_Search) then
-                        Get_Next_Entry (Sub_Search, Sub_Entry);
-                        Result := To_Unbounded_String (Full_Name (Sub_Entry));
+                     begin
+                        Start_Search
+                          (Sub_Search,
+                           Sub_Dir,
+                           Pattern,
+                           (Ordinary_File => True,
+                            others        => False));
+                        Started := True;
+                        if More_Entries (Sub_Search) then
+                           Get_Next_Entry (Sub_Search, Sub_Entry);
+                           Found := To_Unbounded_String (Full_Name (Sub_Entry));
+                        end if;
+                     exception
+                        --  One unreadable or oversized project directory
+                        --  must not abort the search of the remaining ones.
+                        when others => null;
+                     end;
+                     if Started then
+                        begin
+                           End_Search (Sub_Search);
+                        exception
+                           when others => null;
+                        end;
                      end if;
-                     End_Search (Sub_Search);
                   end;
                end if;
             end;
-            exit Outer_Loop when Length (Result) > 0;
+            exit Outer_Loop when Length (Found) > 0;
          end loop Outer_Loop;
          End_Search (Dir_Search);
+         return To_String (Found);
+      exception
+         when others =>
+            return "";
+      end Scan_All;
+
+   begin
+      if UUID'Length = 0 or else not Ada.Directories.Exists (Root) then
+         return "";
+      end if;
+
+      --  Memoised positive result, revalidated with one stat call.
+      declare
+         Cached : Unbounded_String;
+         Found  : Boolean;
+      begin
+         Lookup_Cache.Lookup (UUID, Cached, Found);
+         if Found then
+            if Length (Cached) > 0
+              and then Ada.Directories.Exists (To_String (Cached))
+            then
+               return To_String (Cached);
+            end if;
+            Lookup_Cache.Forget (UUID);
+         end if;
       end;
 
+      Result := To_Unbounded_String (Scan_All);
+      if Length (Result) > 0 then
+         Lookup_Cache.Remember (UUID, To_String (Result));
+      end if;
       return To_String (Result);
    exception
       when others =>
          return "";
    end Find_Session_File;
+
+   procedure Register_Session_File (UUID : String; Path : String) is
+   begin
+      if UUID'Length > 0 and then Path'Length > 0 then
+         Lookup_Cache.Remember (UUID, Path);
+      end if;
+   end Register_Session_File;
 
    --  ── Fork_Session ──────────────────────────────────────────────────────
 
@@ -1025,6 +1164,7 @@ package body Session_Lister is
                if Publication = Tx.Not_Published then
                   raise Ada.Text_IO.Use_Error with "Cannot publish fork";
                end if;
+               Lookup_Cache.Remember (New_UUID, To_String (Target));
                --  Rename consumed the stage. Do not roll back Canvas.
                Reserved := False;
                Stage := Null_Unbounded_String;

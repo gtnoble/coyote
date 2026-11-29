@@ -987,6 +987,7 @@ package body LLM.Session_Store is
                   Line  => GNATCOLL.JSON.Write (Header),
                   Mode  => Ada.Streams.Stream_IO.Out_File,
                   Fresh => True);
+               Session_Lister.Register_Session_File (Session_Id, Path);
 
                return Session_Id;
             end if;

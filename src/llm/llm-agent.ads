@@ -172,6 +172,10 @@ package LLM.Agent is
    --  Return the current estimated context occupancy.
    function Context_Tokens (S : Session) return Natural;
 
+   --  Return the in-memory conversation history.  Session reloads can
+   --  reuse this vector instead of re-reading and re-parsing the log.
+   function History (S : Session) return LLM.Types.Message_Vectors.Vector;
+
    --  True while Run_Prompt is actively processing a turn.
    function Is_Streaming (S : Session) return Boolean;
 

@@ -3135,3 +3135,16 @@ and recovery at `Request_End`/Mode/Status. Testing accessors added in
 suite 1175/1175, zero failures/errors, 200.578313 s cumulative; GTK
 interaction checks 9/9 with runner containment PASS. Evidence:
 `plan/evidence/stop-thinking-2026-11-29/`. Not an acceptance.
+
+## 2026-11-29 — Batched idle drain for replay and stream floods (PCR-161)
+
+`Coyote_App.Frontend.GUI`'s GLib idle drain applied one queued update per
+callback, so session-history replay and streaming floods paid a main-loop
+round trip (and an auto-scroll viewport jump) per update. `Drain_Idle` now
+dequeues up to 256 updates per callback before yielding, keeping the queue's
+`Idle_Done` registration contract unchanged. Replay still constructs widgets
+on the GTK main task (PCR-128 `Text_Safety` binding preserved); deferred or
+lazy conversation realization is not implemented.
+
+Verification: full Xvfb suite 1176/1176 (199.14 s wall), GTK interaction
+checks 9/9 with runner containment PASS. See PCR-161. Not an acceptance.

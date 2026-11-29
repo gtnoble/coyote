@@ -444,7 +444,8 @@ package body Coyote_App.Headless is
          Render_Session_History
            (UUID     => To_String (Opts.Session_Id),
             Frontend => Frontend,
-            State    => State);
+            State    => State,
+            Messages => LLM.Agent.History (Agent_Session));
       end if;
       if Length (Opts.Work_Dir_Warning) > 0 then
          Frontend.Append_Notice

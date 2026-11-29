@@ -3,10 +3,12 @@
 --  Project: coyote
 --  For revision history, see the project version-control log.
 
+with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Exceptions;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Strings.Unbounded.Hash;
 with Ada.Text_IO;
 with GNATCOLL.JSON;         use GNATCOLL.JSON;
 with Coyote_App.Utils;      use Coyote_App.Utils;
@@ -33,8 +35,13 @@ package body Coyote_App.History is
       Is_Err     : Boolean                      := False;
       Status     : LLM.Types.Tool_Result_Status := LLM.Types.Result_Success;
    end record;
-   package TR_Vectors is new Ada.Containers.Vectors
-     (Index_Type => Natural, Element_Type => Tool_Result_Entry);
+   --  Keyed by tool-call id so toolCall replay is O(1) per call instead of
+   --  a linear scan over every recorded tool result.
+   package TR_Maps is new Ada.Containers.Hashed_Maps
+     (Key_Type        => Unbounded_String,
+      Element_Type    => Tool_Result_Entry,
+      Hash            => Ada.Strings.Unbounded.Hash,
+      Equivalent_Keys => "=");
 
    --  ── Read_Line ─────────────────────────────────────────────────────────
    --
@@ -73,10 +80,12 @@ package body Coyote_App.History is
    procedure Render_Session_History
      (UUID     :        String;
       Frontend : in out Coyote_App.Frontend.Instance'Class;
-      State    : in out App_State)
+      State    : in out App_State;
+      Messages :        LLM.Types.Message_Vectors.Vector :=
+        LLM.Types.Message_Vectors.Empty_Vector)
    is
       Path           : constant String  := Find_Session_File (UUID);
-      Tool_Results   : TR_Vectors.Vector;
+      Tool_Results   : TR_Maps.Map;
       Last_Input     : Natural          := 0;
       Last_Context    : Natural          := 0;
       Last_Output     : Natural          := 0;
@@ -93,12 +102,12 @@ package body Coyote_App.History is
 
       --  Return the Tool_Result_Entry whose Id matches, or a blank entry.
       function Find_TR (Id : String) return Tool_Result_Entry is
+         Position : constant TR_Maps.Cursor :=
+           Tool_Results.Find (To_Unbounded_String (Id));
       begin
-         for TR of Tool_Results loop
-            if To_String (TR.Id) = Id then
-               return TR;
-            end if;
-         end loop;
+         if TR_Maps.Has_Element (Position) then
+            return TR_Maps.Element (Position);
+         end if;
          return
            (Id         => Null_Unbounded_String,
             Text       => Null_Unbounded_String,
@@ -125,10 +134,20 @@ package body Coyote_App.History is
          return JSON_Null;
       end Message_Object;
 
+      --  Header-derived values are constant per session: read them once
+      --  instead of once per tool call.
+      Work_Dir       : constant String :=
+        (if Path'Length > 0
+         then LLM.Session_Store.Session_Work_Dir (UUID)
+         else "");
+      Session_Start  : constant String :=
+        (if Path'Length > 0
+         then LLM.Session_Store.Session_Created_At (UUID)
+         else "");
+
    begin
       --  Clear any preceding agent context before replaying this session.
-      Frontend.Set_Source_Directory
-        (LLM.Session_Store.Session_Work_Dir (UUID));
+      Frontend.Set_Source_Directory (Work_Dir);
 
       if Path'Length = 0 then
          Frontend.Append_Notice
@@ -224,8 +243,9 @@ package body Coyote_App.History is
                               end;
                            end if;
                            if Tid'Length > 0 then
-                              Tool_Results.Append
-                                ((Id         => To_Unbounded_String (Tid),
+                              Tool_Results.Include
+                                (To_Unbounded_String (Tid),
+                                 (Id         => To_Unbounded_String (Tid),
                                   Text       => Parts,
                                   Media_Type => Media_Type,
                                   Is_Err     => Is_Err,
@@ -573,14 +593,9 @@ package body Coyote_App.History is
                                                 Session_Id       => UUID,
                                                 Tool_Id          => Tool_Id,
                                                 Model => To_String (Cur_Model),
-                                                Source_Directory =>
-                                                  LLM.Session_Store
-                                                    .Session_Work_Dir
-                                                    (UUID),
-                                                Session_Start    =>
-                                                  LLM.Session_Store
-                                                    .Session_Created_At
-                                                    (UUID),
+                                                Source_Directory => Work_Dir,
+                                                Session_Start =>
+                                                  Session_Start,
                                                 Turn_Index       =>
                                                   Turns_Rendered + 1,
                                                 Call_In_Turn => Call_In_Turn,
@@ -679,7 +694,9 @@ package body Coyote_App.History is
       end if;
       State.Set_Context_Tokens
         (LLM.Compaction.Estimate_Context_Tokens
-           (LLM.Session_Store.Load_Messages (UUID)));
+           (if Messages.Is_Empty
+            then LLM.Session_Store.Load_Messages (UUID)
+            else Messages));
       Frontend.Set_Context_Progress
         (Context_Tokens => State.Context_Tokens,
          Context_Window => State.Context_Window);

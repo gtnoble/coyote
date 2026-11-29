@@ -5324,3 +5324,40 @@ are historical, not current-source qualification.
   resource/GUI/font/lifecycle/callable/human gates remain open. Valgrind not rerun.
 - **Status:** scoped skew/span defects corrected; PCR-125 OPEN, NOT COMPLETE.
   Developer/agent self-review is not independent acceptance; no release/commit.
+
+
+### PCR-161 — 2026-11-29 session load performance (lookup scans, repeated parses, per-update idle drain)
+
+- **Category:** Code, Test.
+- **Priority:** 3-Moderate.
+- **Problem:** loading a session repeatedly scanned the whole session store
+  (`Find_Session_File` per `Session_Work_Dir`/`Session_Created_At`/
+  `Session_Sandbox_Profile` call — two per rendered tool call ≈ 3,552 scans
+  for a 1,776-tool-call session), parsed the JSONL up to four times per load
+  (`Switch_Session` Load_Messages, replay pass 1, pass 2, and a final
+  Load_Messages for the context estimate), searched tool results linearly
+  (O(n²)), and applied GUI updates one per GLib idle callback with a viewport
+  scroll per update. A directory scan could also abort the whole lookup when
+  one project directory raised.
+- **Action:** positive `Find_Session_File` results memoised in a protected
+  cache with one-stat revalidation and per-directory scan guards;
+  create/fork/register paths register their files and `Flush_Cache` is
+  available for external mutations; session header lookups hoisted out of the
+  replay loop; `Render_Session_History` accepts the agent's already-parsed
+  message vector (`LLM.Agent.History`) for the context estimate; tool results
+  moved to a hashed map keyed by tool-call id; GUI idle drain batches up to
+  256 updates per callback.
+- **Verification:** full Xvfb suite 1176/1176, zero failures/errors,
+  199.14 s wall (3min 19.05s cumulative); new `Find_Session_File memoises
+  positive lookups` case; focused `Find_Session_File` 4/4,
+  `Coyote_App.History` 2/2, `LLM.Session_Store` 29/29; GTK interaction checks
+  9/9 with runner containment PASS. Manual timing: 110 MB / 1,937-line /
+  1,776-tool-call session loads in 7.02 s wall; small session 0.19 s.
+- **Open limits:** the remaining load cost is the two intentional JSONL read
+  passes (tool-result collection + ordered render) plus widget construction;
+  lazy/deferred conversation realization is not implemented. Negative lookups
+  still rescan (bounded, and hardened against per-directory errors). Live GUI
+  interaction timing not independently measured; developer self-evaluation is
+  not user acceptance.
+- **Status:** load-path defects corrected 2026-11-29; incremental improvement
+  only. No qualification or acceptance implied; no release/commit.

@@ -1953,3 +1953,24 @@ existing prompt-plus-partial-reply persistence. Verification: full Xvfb suite
 groups (`LLM.Agent cancels` 5/5, `LLM.Agent rolls back` 4/4) pass. Evidence:
 `plan/evidence/stop-thinking-2026-11-29/`. Abort remains cooperative at the
 HTTP layer; see PCR-160 limits. Not an acceptance.
+
+## 2026-11-29 — Session-load fast path (PCR-161)
+
+Session loading repeatedly scanned the whole session store and re-parsed the
+JSONL up to four times per load. `Session_Lister.Find_Session_File` now
+memoises positive lookups in a protected map with one-stat revalidation;
+`LLM.Session_Store.Create_Session` and `Session_Lister.Fork_Session` register
+their published files (`Register_Session_File`), and `Flush_Cache` covers
+external mutations. The per-directory scan is guarded so one unreadable or
+oversized project directory no longer aborts the search of the rest.
+
+`LLM.Agent.History` exposes the already-parsed conversation;
+`Coyote_App.History.Render_Session_History` takes an optional `Messages`
+vector and uses it for `Estimate_Context_Tokens` instead of re-reading the
+log, and hoists `Session_Work_Dir` / `Session_Created_At` out of the render
+loop. Tool-result lookup is a hashed map keyed by tool-call id.
+
+Verification: full Xvfb suite 1176/1176 (199.14 s wall); new cache case in
+`test/src/session_lister_tests.adb`; focused `Find_Session_File` 4/4,
+`Coyote_App.History` 2/2, `LLM.Session_Store` 29/29. See PCR-161 limits;
+not an acceptance.

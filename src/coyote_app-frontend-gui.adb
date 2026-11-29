@@ -2565,18 +2565,30 @@ package body Coyote_App.Frontend.GUI is
 
    --  ── GLib idle drain callback ──────────────────────────────────────────
 
+   --  Updates applied per idle callback.  Session-history replay and
+   --  streaming floods enqueue thousands of updates; draining one per
+   --  callback paid a full main-loop round trip (and scrolled the
+   --  viewport) per update.  A bounded batch keeps the cost at a few
+   --  dozen callbacks while still yielding to input and redraw between
+   --  batches.
+   Max_Batch : constant := 256;
+
    function Drain_Idle return Boolean is
       U           : Coyote_GUI.Update;
       Got         : Boolean;
       Keep_Active : Boolean;
+      Budget      : Natural := Max_Batch;
    begin
       if Current_Frontend = null then
          return False;
       end if;
-      Current_Frontend.Updates.Dequeue (U, Got);
-      if Got then
+      loop
+         Current_Frontend.Updates.Dequeue (U, Got);
+         exit when not Got;
          Apply_Update (Current_Frontend.all, U);
-      end if;
+         Budget := Budget - 1;
+         exit when Budget = 0;
+      end loop;
       Current_Frontend.Updates.Idle_Done (Keep_Active);
       return Keep_Active;
    end Drain_Idle;
