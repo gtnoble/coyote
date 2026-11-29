@@ -199,7 +199,7 @@ SRS-CORE requirement groups.
 | `llm_sse_tests.adb` | REQ-CORE-200 (SSE parsing) | ~30 |
 | `llm_session_store_tests.adb` | REQ-CORE-080–089, 217, 240–241; session-store header/accessor coverage, local session creation timestamp, and legacy-field-tolerant loading | 26 direct registrations |
 | `llm_agent_tests.adb` | REQ-CORE-040–046, 060–064, 075, 085–089, 217, 219 | ~88 |
-| `coyote_app_tests.adb` | REQ-CORE-085–089 (frontend/agent synchronization) | ~10 |
+| `coyote_app_tests.adb` | REQ-CORE-085–089 (frontend/agent synchronization), plus saturating `Context_Percentage` for oversized histories (PCR-157) | ~11 |
 
 | `llm_skills_tests.adb` | REQ-CORE-090, 090a, 091–094 | ~22; configured roots, malformed entries, and shadowing |
 | `llm_settings_tests.adb` | REQ-CORE-025, 090a, 230–234, 070–073, 273; skillPaths loading, Save_Preferences persistence, and stored-key precedence | ~30 |
@@ -210,7 +210,7 @@ SRS-CORE requirement groups.
 | `coyote_gui_prompt_queue_tests.adb` | REQ-CORE-116–119; typed preference, compaction, and skill-path payload, acceptance, and overflow transport | 3 |
 | `coyote_gui_navigation_tests.adb` | REQ-CORE-114; clamped keyboard viewport navigation | 3 |
 | `llm_auth_tests.adb` | REQ-CORE-232, 273 (stored API key round-trip, collateral preservation, 0600 modes) | ~17 |
-| `llm_compaction_tests.adb` | REQ-CORE-060–064 | ~30; percentage threshold boundaries and validation |
+| `llm_compaction_tests.adb` | REQ-CORE-060–064 | ~31; percentage threshold boundaries, validation, and geometry-based image-token accounting (PCR-157) |
 | `llm_tools_tests.adb` | REQ-CORE-050–053, 057 | ~27; timeout TERM/grace/KILL escalation |
 | `llm_system_prompt_tests.adb` | REQ-CORE-090–092, REQ-CORE-173 (display and inline math guidance) | 22 direct registrations (focused prompt family: 32/32) |
 | `llm_types_tests.adb` | REQ-CORE-400–402 | ~20 |

@@ -1252,6 +1252,26 @@ package body Coyote_App_Tests is
          "Token/context window -> ""1.5k/200k (0%)"" in status");
    end Test_Format_Status_With_Context;
 
+   --  A history reloaded from disk can estimate a context three orders of
+   --  magnitude above the window.  The display must saturate instead of
+   --  raising Constraint_Error on Context_Tokens * 100.
+   procedure Test_Context_Percentage_Saturates (T : in out Test) is
+      pragma Unreferenced (T);
+      S : App_State;
+   begin
+      S.Set_Context_Tokens (26_818_732);
+      S.Set_Context_Window (1_048_576);
+      Assert
+        (Context_Percentage (26_818_732, 1_048_576) = 2_557,
+         "2557% context should divide without intermediate overflow");
+      Assert
+        (Context_Percentage (Natural'Last, 1) = Natural'Last,
+         "extreme ratios should saturate at Natural'Last");
+      Assert
+        (Status_Contains (Format_Status (S), "(2557%)"),
+         "oversized context should still render a percentage in the status");
+   end Test_Context_Percentage_Saturates;
+
    --  When a thinking level is set, "~level" appears in the status.
    procedure Test_Format_Status_With_Thinking (T : in out Test) is
       pragma Unreferenced (T);
@@ -1986,6 +2006,10 @@ package body Coyote_App_Tests is
         (App_State_Caller.Create
            ("Format_Status: token/context window shown as ""Nk/Mk""",
             Coyote_App_Tests.Test_Format_Status_With_Context'Access));
+      Result.Add_Test
+        (App_State_Caller.Create
+           ("Context_Percentage: oversized context saturates without overflow",
+            Coyote_App_Tests.Test_Context_Percentage_Saturates'Access));
       Result.Add_Test
         (App_State_Caller.Create
            ("Format_Status: thinking level shown as "" ~level""",

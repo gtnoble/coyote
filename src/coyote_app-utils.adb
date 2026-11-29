@@ -558,11 +558,19 @@ package body Coyote_App.Utils is
       Context_Window : Natural)
       return Natural
    is
-   begin
-      return
+      Percent : constant Long_Long_Integer :=
         (if Context_Tokens > 0 and then Context_Window > 0
-         then Context_Tokens * 100 / Context_Window
+         then
+           Long_Long_Integer (Context_Tokens) * 100
+           / Long_Long_Integer (Context_Window)
          else 0);
+   begin
+      --  A loaded history can legitimately estimate far past the context
+      --  window, so the scale-down must not be bounded by Natural'Last/100.
+      if Percent > Long_Long_Integer (Natural'Last) then
+         return Natural'Last;
+      end if;
+      return Natural (Percent);
    end Context_Percentage;
 
    function Format_Turn_Summary
