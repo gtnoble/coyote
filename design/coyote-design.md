@@ -1502,7 +1502,28 @@ computation, summarisation-prompt construction, and auto-compaction
 circuit-breaker control.
 
 **`Estimate_Tokens(text)`:** Returns `text'Length / 4` (conservative
-approximation; 4 bytes per token for code and prose).
+approximation; 4 bytes per token for code and prose). Image content is
+charged separately by geometry instead: 85 + 170 per 512-pixel tile, the
+published GPT-4o / GPT-4.1 image schedule. User images use their recorded
+width and height; tool-result images have their PNG, GIF, or JPEG header read
+from a 64-byte base64 prefix, with a fixed 3x3 tile charge for containers
+whose geometry cannot be decoded. The constants are an approximation for
+other providers (newer OpenAI families document 70 + 140; Claude, Gemini and
+Ollama differ again). Charging a screenshot's base64 payload instead charged
+33,820 tokens for a 1024x768 result and once drove the textual context
+percentage past `Natural'Last / 100` (PCR-159).
+
+`Estimate_Context_Tokens` prefers provider-reported usage: it scans back for
+the newest assistant message carrying a prompt-side count, adds estimates for
+messages after it, and only sums the whole history when no message has usage.
+That scan continues past unmeasured replies rather than stopping at the newest
+assistant message, so an aborted or locally created reply does not discard a
+usable anchor.
+
+**`Context_Percentage(context, window)`:** Truncated percentage for status
+and footer text. The product is evaluated in 64-bit arithmetic because a
+reloaded history may estimate far above the window; the result saturates at
+`Natural'Last`.
 
 **`Find_Cut_Point(History, Keep_Recent_Tokens)`:**
 Walks the history in reverse; accumulates estimated tokens until the

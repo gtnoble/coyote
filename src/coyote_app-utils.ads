@@ -255,7 +255,10 @@ package Coyote_App.Utils is
 
    --  ── Turn footer builders ─────────────────────────────────────────────
 
-   --  Truncated percentage used by textual context displays.
+   --  Truncated percentage used by textual context displays.  The product is
+   --  evaluated in 64-bit arithmetic and saturates at Natural'Last so that a
+   --  history whose estimate exceeds the window by three orders of magnitude
+   --  cannot raise Constraint_Error in status or footer formatting.
    function Context_Percentage
      (Context_Tokens : Natural;
       Context_Window : Natural)

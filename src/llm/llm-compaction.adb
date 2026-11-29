@@ -39,6 +39,154 @@ package body LLM.Compaction is
       end if;
    end Ceil_Quarter;
 
+   --  ── Image-token accounting for tool results ──────────────────────────
+   --
+   --  Tool-result images are stored as base64 text.  Charging that payload at
+   --  four characters per token billed a 1024x768 screenshot as 33,820
+   --  tokens, which for one long screenshot-browsing history produced an
+   --  estimate 88x the provider's reported count.  That inflated figure is
+   --  what drove the textual context percentage past Natural'Last / 100 and
+   --  aborted prompt handling with a Constraint_Error.  Images are now
+   --  charged by geometry using the same tile schedule as user images.
+
+   --  Conservative charge for a container whose geometry cannot be read from
+   --  its header: three 512-pixel tiles per axis.
+   Unknown_Image_Tokens : constant Natural := 85 + 170 * 3 * 3;
+
+   function Tile_Tokens (Width, Height : Natural) return Natural is
+     (85 + 170 * ((Width + 511) / 512) * ((Height + 511) / 512));
+
+   function Base64_Value (C : Character) return Integer is
+   begin
+      case C is
+         when 'A' .. 'Z' =>
+            return Character'Pos (C) - Character'Pos ('A');
+         when 'a' .. 'z' =>
+            return Character'Pos (C) - Character'Pos ('a') + 26;
+         when '0' .. '9' =>
+            return Character'Pos (C) - Character'Pos ('0') + 52;
+         when '+' =>
+            return 62;
+         when '/' =>
+            return 63;
+         when others =>
+            return -1;
+      end case;
+   end Base64_Value;
+
+   --  Decode at most Max_Bytes of a base64 payload.  Stops at padding or at
+   --  the first non-alphabet character and returns the bytes decoded so far.
+   function Base64_Prefix
+     (Data : String; Max_Bytes : Positive) return String
+   is
+      Result : String (1 .. Max_Bytes);
+      Last   : Natural := 0;
+      Acc    : Natural := 0;
+      Bits   : Natural := 0;
+   begin
+      for C of Data loop
+         declare
+            Value : constant Integer := Base64_Value (C);
+         begin
+            exit when Value < 0;
+            Acc  := Acc * 64 + Natural (Value);
+            Bits := Bits + 6;
+            if Bits >= 8 then
+               Bits   := Bits - 8;
+               Last   := Last + 1;
+               Result (Last) := Character'Val ((Acc / (2 ** Bits)) mod 256);
+               Acc    := Acc mod (2 ** Bits);
+               exit when Last = Max_Bytes;
+            end if;
+         end;
+      end loop;
+      return Result (1 .. Last);
+   end Base64_Prefix;
+
+   --  Read image geometry from the container header.  Only PNG, GIF, and JPEG
+   --  are recognised; everything else falls back to the conservative charge.
+   function Image_Size
+     (Media_Type : String; Header : String; Width, Height : out Natural)
+      return Boolean
+   is
+      --  PNG IHDR dimensions are four-byte big-endian values.
+      function Big_Endian (Index : Positive) return Natural is
+        (Natural (Character'Pos (Header (Index))) * 16_777_216
+         + Natural (Character'Pos (Header (Index + 1))) * 65_536
+         + Natural (Character'Pos (Header (Index + 2))) * 256
+         + Natural (Character'Pos (Header (Index + 3))));
+
+      function Little_Endian (Index : Positive) return Natural is
+        (Natural (Character'Pos (Header (Index)))
+         + Natural (Character'Pos (Header (Index + 1))) * 256);
+   begin
+      Width  := 0;
+      Height := 0;
+
+      if Media_Type = "image/png"
+        and then Header'Length >= 24
+        and then Header (Header'First + 1 .. Header'First + 3) = "PNG"
+        and then Header (Header'First + 12 .. Header'First + 15) = "IHDR"
+      then
+         Width  := Big_Endian (Header'First + 16);
+         Height := Big_Endian (Header'First + 20);
+         return Width > 0 and then Height > 0;
+
+      elsif Media_Type = "image/gif"
+        and then Header'Length >= 10
+        and then
+        (Header (Header'First .. Header'First + 5) = "GIF87a"
+         or else Header (Header'First .. Header'First + 5) = "GIF89a")
+      then
+         Width  := Little_Endian (Header'First + 6);
+         Height := Little_Endian (Header'First + 8);
+         return Width > 0 and then Height > 0;
+
+      elsif Media_Type = "image/jpeg"
+        and then Header'Length >= 3
+        and then Character'Pos (Header (Header'First)) = 16#FF#
+        and then Character'Pos (Header (Header'First + 1)) = 16#D8#
+      then
+         --  Walk the segment chain to the first start-of-frame marker, which
+         --  carries the frame dimensions.
+         declare
+            I : Positive := Header'First + 2;
+         begin
+            while I + 8 <= Header'Last loop
+               exit when Character'Pos (Header (I)) /= 16#FF#;
+               declare
+                  Marker : constant Natural :=
+                    Character'Pos (Header (I + 1));
+               begin
+                  if Marker in 16#C0# .. 16#CF#
+                    and then Marker not in 16#C4# | 16#C8# | 16#CC#
+                  then
+                     Height := Little_Endian (I + 4);
+                     Width  := Little_Endian (I + 6);
+                     return Width > 0 and then Height > 0;
+                  end if;
+                  I := I + 2 + Little_Endian (I + 2);
+               end;
+            end loop;
+         end;
+      end if;
+
+      return False;
+   end Image_Size;
+
+   function Tool_Result_Image_Tokens
+     (Media_Type : String; Data : String) return Natural
+   is
+      Header : constant String := Base64_Prefix (Data, 64);
+      Width  : Natural;
+      Height : Natural;
+   begin
+      if Image_Size (Media_Type, Header, Width, Height) then
+         return Tile_Tokens (Width, Height);
+      end if;
+      return Unknown_Image_Tokens;
+   end Tool_Result_Image_Tokens;
+
    procedure Append_With_Separator
      (Target : in out Unbounded_String; Fragment : String; Separator : String)
    is
@@ -244,25 +392,34 @@ package body LLM.Compaction is
 
    function Estimate_Tokens (Msg : LLM.Types.Message) return Natural is
       Characters : Natural := 0;
+      Image_Tokens : Natural := 0;
    begin
       for Block of Msg.Content loop
          case Block.Kind is
             when LLM.Types.Text_Block =>
                Characters := Characters + Length (Block.Text);
             when LLM.Types.User_Image_Block =>
-               Characters := Characters + 4 *
-                 (85 + 170 * ((Block.Image.Width + 511) / 512) *
-                              ((Block.Image.Height + 511) / 512));
+               Image_Tokens :=
+                 Image_Tokens
+                 + Tile_Tokens (Block.Image.Width, Block.Image.Height);
             when LLM.Types.Thinking_Block =>
                Characters := Characters + Length (Block.Thinking);
             when LLM.Types.Tool_Call_Block =>
                Characters := Characters + Length (Block.Arguments_Json);
             when LLM.Types.Tool_Result_Block =>
-               Characters := Characters + Length (Block.Result_Text);
+               if Length (Block.Media_Type) > 0 then
+                  Image_Tokens :=
+                    Image_Tokens
+                    + Tool_Result_Image_Tokens
+                        (To_String (Block.Media_Type),
+                         To_String (Block.Result_Text));
+               else
+                  Characters := Characters + Length (Block.Result_Text);
+               end if;
          end case;
       end loop;
 
-      return Ceil_Quarter (Characters);
+      return Image_Tokens + Ceil_Quarter (Characters);
    end Estimate_Tokens;
 
    function Estimate_Context_Tokens
@@ -287,7 +444,9 @@ package body LLM.Compaction is
                      return Sum;
                   end if;
                end;
-               exit;
+               --  Keep scanning: an aborted or empty assistant reply can omit
+               --  usage, and an older measured request is still a far better
+               --  anchor than summing the entire history from scratch.
             end if;
          end loop;
       end if;

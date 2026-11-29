@@ -132,6 +132,36 @@ package body LLM_Compaction_Tests is
          Timestamp => Null_Unbounded_String);
    end Make_Tool_Result_Message;
 
+   --  Base64 of a 24-byte PNG signature and IHDR declaring the given size.
+   --  Only the header matters to token estimation, so no pixel data follows.
+   Png_Header_Prefix : constant String :=
+     "iVBORw0KGgoAAAANSUhEUgAABAAAAAMA";
+
+   function Make_Tool_Result_Image_Message
+     (Data       : String;
+      Media_Type : String := "image/png";
+      Tool_Call_Id : String := "call-1")
+      return LLM.Types.Message
+   is
+      Content : LLM.Types.Content_Block_Vectors.Vector;
+   begin
+      Content.Append
+        ((Kind        => LLM.Types.Tool_Result_Block,
+          Result_Id   => To_Unbounded_String (Tool_Call_Id),
+          Result_Text => To_Unbounded_String (Data),
+          Media_Type  => To_Unbounded_String (Media_Type),
+          Is_Error    => False,
+          Status      => LLM.Types.Result_Success));
+
+      return
+        (Role      => LLM.Types.Tool_Result,
+         Content   => Content,
+         Tok_Usage =>
+           (others => 0),
+         Stop      => LLM.Types.Unknown_Stop,
+         Timestamp => Null_Unbounded_String);
+   end Make_Tool_Result_Image_Message;
+
    procedure Test_Estimate_Tokens (T : in out Test) is
       pragma Unreferenced (T);
 
@@ -156,6 +186,32 @@ package body LLM_Compaction_Tests is
         (LLM.Compaction.Estimate_Tokens (Result_Msg) = 501,
          "tool-result estimation should count the full content length");
    end Test_Estimate_Tokens;
+
+   --  A 1024x768 screenshot is four 512-pixel tiles: 85 + 170 * 2 * 2 = 765
+   --  tokens.  Charging its base64 payload instead would report tens of
+   --  thousands of tokens and eventually overflow the context percentage.
+   procedure Test_Estimate_Tool_Result_Image (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Header_Only : constant LLM.Types.Message :=
+        Make_Tool_Result_Image_Message (Png_Header_Prefix);
+      Payload : constant String :=
+        Png_Header_Prefix & (1 .. 100_000 => 'A');
+      Full_Payload : constant LLM.Types.Message :=
+        Make_Tool_Result_Image_Message (Payload);
+      Opaque   : constant LLM.Types.Message :=
+        Make_Tool_Result_Image_Message ("!!!!", "image/unknown");
+   begin
+      Assert
+        (LLM.Compaction.Estimate_Tokens (Header_Only) = 765,
+         "1024x768 PNG header should charge 85 + 170 * 4 tiles");
+      Assert
+        (LLM.Compaction.Estimate_Tokens (Full_Payload) = 765,
+         "tool-result image size must not depend on base64 payload length");
+      Assert
+        (LLM.Compaction.Estimate_Tokens (Opaque) = 1_615,
+         "unrecognised image headers should charge the 3x3 tile fallback");
+   end Test_Estimate_Tool_Result_Image;
 
    procedure Test_Estimate_Context_Tokens (T : in out Test) is
       pragma Unreferenced (T);
@@ -192,6 +248,35 @@ package body LLM_Compaction_Tests is
         (LLM.Compaction.Estimate_Context_Tokens (Sum_History) = 3,
          "histories without usage should sum message estimates");
    end Test_Estimate_Context_Tokens;
+
+   --  An assistant reply without usage (aborted, empty, or a locally created
+   --  summary message) must not force a whole-history recount; the previous
+   --  provider-reported request is still the best anchor.
+   procedure Test_Estimate_Context_Skips_Unmeasured_Tail (T : in out Test) is
+      pragma Unreferenced (T);
+
+      History : LLM.Types.Message_Vectors.Vector;
+   begin
+      History.Append (Make_User_Message ("first"));
+      History.Append
+        (Make_Assistant_Text_Message
+           (Text  => "measured",
+            Usage =>
+              (Input          => 900,
+               Output         => 10,
+               Cache_Read     => 100,
+               Cache_Write    => 0,
+               Thinking       => 0,
+               Context_Tokens => 1_000)));
+      History.Append (Make_User_Message ("second"));
+      History.Append (Make_Assistant_Text_Message ("unmeasured tail"));
+
+      --  1_000 measured + 2 ("second" user text) + 4 (trailing reply).
+      Assert
+        (LLM.Compaction.Estimate_Context_Tokens (History) = 1_006,
+         "an unmeasured trailing reply should extend the previous measured"
+         & " request, not trigger a whole-history recount");
+   end Test_Estimate_Context_Skips_Unmeasured_Tail;
 
    procedure Test_Should_Compact (T : in out Test) is
       pragma Unreferenced (T);
@@ -409,8 +494,17 @@ package body LLM_Compaction_Tests is
             LLM_Compaction_Tests.Test_Estimate_Tokens'Access));
       Result.Add_Test
         (LLM_Compaction_Caller.Create
+           ("LLM.Compaction charges tool-result images by pixel geometry",
+            LLM_Compaction_Tests.Test_Estimate_Tool_Result_Image'Access));
+      Result.Add_Test
+        (LLM_Compaction_Caller.Create
            ("LLM.Compaction estimates context tokens from usage or heuristics",
             LLM_Compaction_Tests.Test_Estimate_Context_Tokens'Access));
+      Result.Add_Test
+        (LLM_Compaction_Caller.Create
+           ("LLM.Compaction keeps the last measured request as the anchor",
+            LLM_Compaction_Tests.Test_Estimate_Context_Skips_Unmeasured_Tail
+              'Access));
       Result.Add_Test
         (LLM_Compaction_Caller.Create
            ("LLM.Compaction decides when to compact",

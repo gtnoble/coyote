@@ -3,6 +3,56 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-159 — Context percentage overflow after an image-heavy tool batch (2026-11-29)
+
+- **Numbering note:** First recorded on `master` as PCR-157; that number
+  was already assigned on the `tablet-drawings` branch to the tablet pad
+  Undo enhancement, so this later-detected overflow problem is renumbered
+  PCR-159 and its cross-references updated.
+
+- **Date reported:** 2026-11-29
+- **Category:** Code, Test.
+- **Priority:** 1 — High (resuming the affected session aborts every prompt
+  with `coyote_app-utils.adb:564 overflow check failed`).
+- **Description:** Product-owner screenshot of a resumed JANES Fighters
+  Anthology session (`65b39c77-...`, `ollama/mimo-v2.6-pro`, 1,048,576-token
+  window) showing `Agent stopped with an error` and `prompt failed` both
+  reporting an overflow check at `coyote_app-utils.adb:564`.
+- **Cause:** Two compounding defects.
+  1. `Coyote_App.Utils.Context_Percentage` (added by `8aa0ce3`) evaluated
+     `Context_Tokens * 100` in `Natural`, which overflows above
+     `Natural'Last / 100 = 21_474_836`. The status line and turn footer call
+     it whenever a token count and window are present.
+  2. `LLM.Compaction.Estimate_Tokens` charged tool-result image blocks by
+     their base64 text length (four characters per token) instead of by image
+     geometry. One 1,570-call `shell` batch that stopped on `length` left 784
+     base64 screenshots in history; the estimate for the tail was 26,818,732
+     tokens against a provider-reported 303,694. Each 1024x768 screenshot
+     charged 33,820 tokens by payload against 765 by geometry, and the
+     inflating estimate is what pushed the count past the overflow boundary in
+     the first place. Provider-reported step deltas do not confirm the tile
+     constants (see the evidence README); they are a published OpenAI figure,
+     not a coyote measurement.
+- **Related defect:** `Estimate_Context_Tokens` stopped scanning at the newest
+  assistant message even when that message had no usage, discarding a usable
+  older anchor. The scan now continues to the newest measured reply.
+- **Correction:** Evaluate the percentage in `Long_Long_Integer` and saturate
+  at `Natural'Last`. Charge tool-result images by geometry through a shared
+  tile formula (`85 + 170` per 512-pixel tile), reading PNG, GIF, and JPEG
+  headers from a 64-byte base64 prefix and falling back to a fixed 3x3 tile
+  charge for unreadable containers. User-image blocks use the same formula
+  without the `4 *` character multiplier they previously carried.
+- **Verification:** Both development builds pass. Focused `LLM.Compaction`
+  9/9 and the new `Context_Percentage` case pass; full Xvfb AUnit 1,171/1,171
+  (220.8 s wall), GTK interactions 9/9, runner self-test PASS. Replaying the
+  affected session with the rebuilt binary renders the status line and
+  reports no overflow, while the pre-fix installed binary still fails.
+  Evidence under `plan/evidence/context-overflow-2026-11-29/`. With the
+  corrected estimate that history occupies an estimated 88 % of its window,
+  below the configured 95 % threshold, so reloading it does not itself
+  trigger compaction. The underlying 1,570-call batch and the `length` stop
+  remain separate, unaddressed issues.
+
 ## PCR-158 — Shared round brush guide for the ink tools (2026-11-29)
 
 - **Date reported:** 2026-11-29

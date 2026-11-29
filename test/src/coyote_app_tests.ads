@@ -185,6 +185,10 @@ package Coyote_App_Tests is
    procedure Test_Format_Status_With_Model (T : in out Test);
    procedure Test_Format_Status_With_Session (T : in out Test);
    procedure Test_Format_Status_With_Context (T : in out Test);
+
+   --  Percentage scale-down must not overflow when the estimated context
+   --  exceeds the window by orders of magnitude.
+   procedure Test_Context_Percentage_Saturates (T : in out Test);
    procedure Test_Format_Status_With_Thinking (T : in out Test);
    procedure Test_Format_Status_With_Sandbox (T : in out Test);
    procedure Test_Format_Status_With_Working_Directory (T : in out Test);

@@ -1894,3 +1894,33 @@ LLM.Settings 18/18, Coyote.App.Utils 5/5; GTK interactions 9/9; runner
 containment and HTTP-timeout lifecycle PASS. Evidence under
 `plan/evidence/providers-api-keys-2026-11-28/`. Developer verification only —
 no live-provider qualification, interactive acceptance, or release.
+
+## 2026-11-29 — Context-percentage overflow on image-heavy histories (PCR-159)
+
+A resumed JANES Fighters Anthology session aborted every prompt with
+`coyote_app-utils.adb:564 overflow check failed`. `Context_Percentage`
+multiplied a `Natural` token count by 100, overflowing above
+`Natural'Last / 100`; the count itself was inflated because
+`LLM.Compaction.Estimate_Tokens` charged tool-result images by base64 length
+instead of by geometry. After a 1,570-call `shell` batch stopped on `length`,
+784 screenshots remained in history and the tail estimate reached 26,818,732
+tokens against a provider-reported 303,694.
+
+Both sites were corrected: the percentage is computed in
+`Long_Long_Integer` and saturates at `Natural'Last`, and images are charged by
+geometry, with tool-result headers parsed from a 64-byte base64 prefix (PNG,
+GIF, JPEG) and a 3x3 tile fallback. The formula arrived in PCR-130 with no
+recorded derivation; it is OpenAI's published GPT-4o/GPT-4.1 image schedule,
+not a coyote measurement, and provider step deltas in the affected session do
+not confirm it. Shared tile accounting also replaced the previous `4 *`
+character multiplier on user images. `Estimate_Context_Tokens` now scans past
+unmeasured assistant replies instead of discarding an older usable anchor. The
+same history estimates 924,900 tokens (88 % of its window).
+
+Verification: both development builds pass; focused `LLM.Compaction` 9/9 and
+the new `Context_Percentage` case pass; full Xvfb AUnit 1,171/1,171
+(220.8 s wall); GTK interactions 9/9; runner self-test PASS. Evidence under
+`plan/evidence/context-overflow-2026-11-29/`. The installed
+`/home/gtnoble/.alire/bin/coyote` was not reinstalled. The oversized tool
+batch and the `length` stop are separate open issues; this is developer
+verification, not qualification or acceptance.

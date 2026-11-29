@@ -191,7 +191,15 @@ package LLM.Compaction is
    --  ceiling(character_count / 4).
    --
    --  Counts user and assistant text, assistant thinking blocks,
-   --  tool-call argument JSON, and tool-result text.
+   --  tool-call argument JSON, and tool-result text.  Images are charged by
+   --  pixel geometry (85 + 170 per 512-pixel tile, the published GPT-4o /
+   --  GPT-4.1 image-input schedule) rather than by their base64 length: user
+   --  images use their recorded width and height, and tool-result images have
+   --  their geometry read from the PNG, GIF, or JPEG header.  Unreadable
+   --  headers fall back to a fixed three-by-three tile charge.  The charge is
+   --  a per-provider approximation: newer OpenAI families document 70 + 140
+   --  per tile, and Claude, Gemini, and Ollama vision models use their own
+   --  schedules.
    function Estimate_Tokens (Msg : LLM.Types.Message) return Natural;
 
    --  Return the prompt-side token count represented by provider usage.
@@ -201,9 +209,12 @@ package LLM.Compaction is
 
    --  Estimate the total context-token usage for a conversation history.
    --
-   --  When the most recent assistant message carries non-zero provider
-   --  usage, that exact prompt-side count is returned. Otherwise the
-   --  estimate is the sum of Estimate_Tokens over the whole history.
+   --  The newest assistant message carrying a non-zero provider prompt count
+   --  is the anchor: its count plus estimates for every later message is
+   --  returned. The scan continues past assistant messages without usage, so
+   --  an aborted or locally created reply does not discard the anchor. Only
+   --  a history with no measured assistant message falls back to summing
+   --  Estimate_Tokens over the whole history.
    function Estimate_Context_Tokens
      (History : LLM.Types.Message_Vectors.Vector) return Natural;
 
