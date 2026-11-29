@@ -142,6 +142,12 @@ package Coyote_App.Frontend.GUI.Testing is
    function History_Update_Count
      (F : Coyote_App.Frontend.GUI.Instance) return Natural;
 
+   function History_Update_Text
+     (F          : Coyote_App.Frontend.GUI.Instance;
+      Runtime_Id : String;
+      Index      : Positive) return String;
+   --  Text of the Index-th retained update for Runtime_Id; "" when absent.
+
    function Selected_Agent
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 
@@ -155,6 +161,9 @@ package Coyote_App.Frontend.GUI.Testing is
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
 
    function Conversation_Active_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Conversation_Thinking_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 
    function Conversation_Tool_Count

@@ -95,6 +95,20 @@ package body Coyote_GUI.Conversation_Stack.Testing is
       return C.Active_Text.Get_Text (Start_Iter, End_Iter);
    end Active_Text;
 
+   function Thinking_Text
+     (C : Coyote_GUI.Conversation_Stack.Instance) return String
+   is
+      Start_Iter : Gtk.Text_Iter.Gtk_Text_Iter;
+      End_Iter   : Gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      if C.Thinking = null then
+         return "";
+      end if;
+      C.Thinking.Get_Start_Iter (Start_Iter);
+      C.Thinking.Get_End_Iter (End_Iter);
+      return C.Thinking.Get_Text (Start_Iter, End_Iter);
+   end Thinking_Text;
+
    function Response_Box
      (C : Coyote_GUI.Conversation_Stack.Instance) return Gtk.Box.Gtk_Box
    is

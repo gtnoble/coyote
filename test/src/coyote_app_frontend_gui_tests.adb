@@ -896,6 +896,65 @@ package body Coyote_App_Frontend_GUI_Tests is
       Main_Window (Frontend).Destroy;
    end Test_Clear_Conversation_Preserves_Agents;
 
+   procedure Test_History_Merges_Streaming_Fragments (T : in out Test) is
+      use Coyote_App.Frontend.GUI.Testing;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote history streaming merge test", Pop_Under => True);
+      Apply_Event
+        (Frontend, "root", 1, Coyote_App.Agent_RPC.Request_Start,
+         "{""text"":""prompt"",""kind"":""prompt""}");
+      Apply_Event (Frontend, "root", 2, Coyote_App.Agent_RPC.Thinking_Start,
+                   "{}");
+      Apply_Event (Frontend, "root", 3, Coyote_App.Agent_RPC.Thinking_Delta,
+                   "{""text"":""think""}");
+      Apply_Event (Frontend, "root", 4, Coyote_App.Agent_RPC.Thinking_Delta,
+                   "{""text"":""ing""}");
+      Apply_Event (Frontend, "root", 5, Coyote_App.Agent_RPC.Text_Delta,
+                   "{""text"":""hel""}");
+      Apply_Event (Frontend, "root", 6, Coyote_App.Agent_RPC.Text_Delta,
+                   "{""text"":""lo""}");
+      Assert (History_Update_Count (Frontend) = 4,
+              "consecutive text and thinking fragments merge into runs");
+      Assert (History_Update_Text (Frontend, "root", 3) = "thinking",
+              "merged thinking run keeps fragment order");
+      Assert (History_Update_Text (Frontend, "root", 4) = "hello",
+              "text run starts a new record after the thinking run");
+      Assert (Conversation_Active_Text (Frontend) = "hello",
+              "visible streamed text is unchanged by history merging");
+      Assert
+        (Ada.Strings.Fixed.Index
+           (Conversation_Thinking_Text (Frontend), "thinking") > 0,
+         "visible thinking text is unchanged by history merging");
+
+      Select_Agent (Frontend, "root");
+      Assert
+        (Conversation_Active_Text (Frontend) = "hello"
+         and then Ada.Strings.Fixed.Index
+           (Conversation_Thinking_Text (Frontend), "thinking") > 0,
+         "replay of merged runs reproduces streamed text");
+      Assert (History_Update_Count (Frontend) = 4,
+              "replay does not modify retained history");
+
+      Apply_Event (Frontend, "root", 7, Coyote_App.Agent_RPC.Thinking_Start,
+                   "{}");
+      Apply_Event (Frontend, "root", 8, Coyote_App.Agent_RPC.Thinking_Delta,
+                   "{""text"":""more""}");
+      Assert (History_Update_Count (Frontend) = 6,
+              "a new thinking run after text is retained separately");
+      Assert (History_Update_Text (Frontend, "root", 3) = "thinking"
+              and then History_Update_Text (Frontend, "root", 6) = "more",
+              "earlier merged runs stay intact across later runs");
+
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   end Test_History_Merges_Streaming_Fragments;
+
    procedure Test_Product_Information_Icon (T : in out Test) is
       use Coyote_App.Frontend.GUI.Testing;
       Frontend : Coyote_App.Frontend.GUI.Instance;
@@ -5284,6 +5343,11 @@ package body Coyote_App_Frontend_GUI_Tests is
            ("Coyote.GUI reset rotation failure recovers",
             Coyote_App_Frontend_GUI_Tests
               .Test_Reset_Agents_Rotation_Failure_Recovers'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI history merges streaming fragments",
+            Coyote_App_Frontend_GUI_Tests
+              .Test_History_Merges_Streaming_Fragments'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI clear conversation preserves agents",

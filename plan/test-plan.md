@@ -222,6 +222,7 @@ SRS-CORE requirement groups.
 | `coyote_app_history_tests.adb` | Markdown replay and legacy `format`/`formatVersion` fields ignored | 1 |
 | `coyote_app_agent_rpc_tests.adb` | Agent RPC lifecycle and event handling | 16 direct registrations (27 in the combined Agent RPC focused family) |
 | `coyote_utils_tests.adb` | REQ-CORE-023 | ~10 |
+| `coyote_app_frontend_gui_tests.adb` | REQ-CORE-110–115 display-backed GUI frontend: layout/shutdown lifecycle, agent tree, RPC tool lifecycle and replay, selected-agent status, reset generation, retained per-agent history incl. PCR-156 streaming-run merge and replay, clear-preserves-agents, Canvas and product-info surfaces | ~25 registrations; `Test_History_Merges_Streaming_Fragments` added by PCR-156 (evidence `plan/evidence/history-merge-2026-11-29/`) |
 | `coyote_utils_tests.adb` | PCR-119 Ada detached-spawn status/validation | Empty argv, embedded NULs, invalid cwd, success independent of eventual exit, and missing executable; included in full suite. |
 | `test/tools/check-detach-spawn.sh` + `test/native/detach_spawn_test.c` | PCR-119 native detached-launch protocol | Matrix covers successful `/bin/true` exec, later nonzero exit, missing executable, invalid cwd/file, cwd with spaces, redirection, early return, closed descriptors, and intermediate-child reaping. Final normal and ASan/UBSan logs each report 28 dynamically counted checks passed; the intermediate unused-counter build failure was corrected before those runs. |
 | `collapse_utils_tests.adb` | REQ-CORE-023 (thinking collapse) | 5 |

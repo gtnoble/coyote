@@ -383,9 +383,52 @@ package body Coyote_App.Frontend.GUI is
       return History_Vectors.No_Index;
    end History_Index;
 
+   Max_Merged_Text : constant := 4_096;
+   --  Streaming runs merge up to this many characters into one retained
+   --  update. Provider fragments arrive a few characters at a time, and one
+   --  retained record per fragment forced whole-history vector copies.
+
+   function Can_Merge_Runs
+     (Left : Coyote_GUI.Update; Right : Coyote_GUI.Update) return Boolean
+   is
+   begin
+      return
+        (Right.Kind = Coyote_GUI.Append_Text
+         or else Right.Kind = Coyote_GUI.Append_Thinking)
+      and then Right.Kind = Left.Kind
+      and then Length (Left.Text) + Length (Right.Text) <= Max_Merged_Text;
+   end Can_Merge_Runs;
+
    procedure Retain_Update (F : in out Instance; U : Coyote_GUI.Update) is
       Runtime_Id : constant String := To_String (U.Runtime_Agent_Id);
       Position   : History_Vectors.Extended_Index;
+
+      procedure Merge_Or_Append (Position_History : in out History_Entry) is
+         Count : constant Natural := Natural (Position_History.Updates.Length);
+
+         procedure Merge_Text (Chunk : in out Coyote_GUI.Update) is
+         begin
+            Append (Chunk.Text, U.Text);
+         end Merge_Text;
+
+      begin
+         if Count = 0 then
+            Position_History.Updates.Append (U);
+         else
+            declare
+               Last_Update : constant Coyote_GUI.Update :=
+                 Position_History.Updates.Element (Count);
+            begin
+               if Can_Merge_Runs (Last_Update, U) then
+                  Position_History.Updates.Update_Element
+                    (Count, Merge_Text'Access);
+               else
+                  Position_History.Updates.Append (U);
+               end if;
+            end;
+         end if;
+      end Merge_Or_Append;
+
    begin
       if Runtime_Id'Length = 0 or else U.Kind = Coyote_GUI.Rpc_Frame then
          return;
@@ -397,12 +440,7 @@ package body Coyote_App.Frontend.GUI is
              Updates    => Update_Vectors.Empty_Vector));
          Position := F.Histories.Last_Index;
       end if;
-      declare
-         Saved_History : History_Entry := F.Histories.Element (Position);
-      begin
-         Saved_History.Updates.Append (U);
-         F.Histories.Replace_Element (Position, Saved_History);
-      end;
+      F.Histories.Update_Element (Position, Merge_Or_Append'Access);
    end Retain_Update;
 
    procedure Replay_Selected_History (F : in out Instance) is

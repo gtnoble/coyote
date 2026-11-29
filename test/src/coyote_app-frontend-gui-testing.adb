@@ -409,6 +409,22 @@ package body Coyote_App.Frontend.GUI.Testing is
       return Count;
    end History_Update_Count;
 
+   function History_Update_Text
+     (F          : Coyote_App.Frontend.GUI.Instance;
+      Runtime_Id : String;
+      Index      : Positive) return String is
+   begin
+      for History_Item of F.Histories loop
+         if To_String (History_Item.Runtime_Id) = Runtime_Id then
+            if Index <= History_Item.Updates.Last_Index then
+               return To_String (History_Item.Updates.Element (Index).Text);
+            end if;
+            return "";
+         end if;
+      end loop;
+      return "";
+   end History_Update_Text;
+
    function Selected_Agent
      (F : Coyote_App.Frontend.GUI.Instance) return String is
    begin
@@ -444,6 +460,12 @@ package body Coyote_App.Frontend.GUI.Testing is
    begin
       return Coyote_GUI.Conversation_Stack.Testing.Active_Text (F.Stack);
    end Conversation_Active_Text;
+
+   function Conversation_Thinking_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Coyote_GUI.Conversation_Stack.Testing.Thinking_Text (F.Stack);
+   end Conversation_Thinking_Text;
 
    function Conversation_Tool_Count
      (F : Coyote_App.Frontend.GUI.Instance) return Natural is

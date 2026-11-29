@@ -42,6 +42,9 @@ package Coyote_GUI.Conversation_Stack.Testing is
    function Active_Text
      (C : Coyote_GUI.Conversation_Stack.Instance) return String;
 
+   function Thinking_Text
+     (C : Coyote_GUI.Conversation_Stack.Instance) return String;
+
    function Response_Stream_Present
      (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean;
 

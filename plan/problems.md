@@ -3,6 +3,55 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-156 — Quadratic retained-history growth while streaming (2026-11-29)
+
+- **Date reported:** 2026-11-29
+- **Category:** Code, Test.
+- **Priority:** 3 — Moderate (thinking/reasoning streams burned CPU at
+  O(n²) in the GUI path during long streams).
+- **Description:** Product-owner report that processing thinking/reasoning
+  streams is CPU intensive. Analysis of the stream path (SSE parse → agent →
+  dispatch → frontend queue → GTK) found several compounding costs. The
+  dominant algorithmic one: `Retain_Update` deep-copied the whole
+  `History_Entry` — including the complete per-agent
+  `Update_Vectors.Vector` — on every streamed fragment and copied it back
+  with `Replace_Element` (GNAT vectors deep-copy on `Adjust`), with one
+  retained record per 1–4-character fragment. Cost per delta grew linearly
+  with history length; total quadratic.
+- **Affected work products:** `src/coyote_app-frontend-gui.adb`
+  (`Retain_Update`), `test/src/coyote_app-frontend-gui-testing.ads/.adb`,
+  `test/src/coyote_gui-conversation_stack-testing.ads/.adb`,
+  `test/src/coyote_app_frontend_gui_tests.ads/.adb`, the test plan, this log,
+  and `sdfs/frontends.md`.
+- **Change:** `Retain_Update` now mutates the per-agent history vector in
+  place through `Update_Element` (no entry/vector copy) and merges adjacent
+  `Append_Text`/`Append_Thinking` fragments into one retained run of at most
+  `Max_Merged_Text` (4096) characters. Replay is unchanged in visible
+  content: a merged run replays as one append whose text equals the
+  concatenation of its fragments. New test accessors `History_Update_Text`
+  and `Conversation_Thinking_Text` were added; the new display-backed test
+  `Test_History_Merges_Streaming_Fragments` covers run merging, replay of
+  merged runs, and non-merge boundaries (run kind changes and later runs
+  leave earlier merged runs intact).
+- **Verification:** development builds pass (root and test, `development`
+  profile); focused new case 1/1; full Xvfb suite 1168/1168, zero failed
+  assertions or unexpected errors, 203.317743 s cumulative (wall 203.40 s);
+  five neighboring display-geometry cases rerun isolated and passing. GTK
+  interaction checks 9/9 and runner containment PASS. Evidence and commands:
+  `plan/evidence/history-merge-2026-11-29/`.
+- **Open defects:** the other per-fragment costs identified in the analysis
+  are unchanged: full JSON parse per SSE event, repeated per-delta string
+  copies and UTF-8 validation (`UTF8_Stream.Feed`, `Text_Safety`
+  `Sanitize_UTF8`/`Without_NUL`), per-delta `Gtk.Text_Buffer.Insert` plus
+  `Scroll_To_End`, per-delta full-conversation `Refresh_Search` while search
+  is active, and one-update-per-idle drain with no coalescing. A baseline
+  full run on the real display (`:0`) fails 5 display-dependent
+  window-geometry assertions that pass under Xvfb and are unaffected by this
+  change; the Xvfb protocol is authoritative per project practice.
+- **Status:** retained-history quadratic copy resolved 2026-11-29; thinking
+  stream CPU optimization remains OPEN otherwise. Developer self-review is
+  not acceptance; no release.
+
 ## PCR-155 — Provider credential state and API-key entry in the GUI
 
 - **Date reported:** 2026-11-28

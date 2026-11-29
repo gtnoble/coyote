@@ -3027,3 +3027,27 @@ providers 3/3, GTK interactions 9/9, runner containment PASS. Evidence:
 `plan/evidence/providers-api-keys-2026-11-28/`; entry recorded as PCR-155 in
 `plan/problems.md`. The modal dialog and stored-key request path were not
 exercised interactively or against live providers.
+
+## 2026-11-29 — Retained-history streaming merge (PCR-156)
+
+`Coyote_App.Frontend.GUI.Retain_Update` no longer copies the whole per-agent
+history entry (GNAT vector `Adjust` deep-copy) on every streamed fragment.
+The history vector is mutated in place via `Update_Element`, and adjacent
+`Append_Text`/`Append_Thinking` fragments merge into one retained run of at
+most `Max_Merged_Text` (4096) characters. Retained-run granularity for
+streams is now run-based rather than fragment-based; replayed visible text
+is unchanged because a merged run's text equals its fragment concatenation.
+New test accessors `History_Update_Text` (GUI testing child package) and
+`Conversation_Thinking_Text`/`Thinking_Text` (conversation-stack testing
+child package) support the new display-backed regression
+`Test_History_Merges_Streaming_Fragments` in
+`coyote_app_frontend_gui_tests`.
+
+Verification: root and test development builds pass; focused case 1/1; full
+Xvfb suite 1168/1168 (203.317743 s cumulative); five neighboring
+display-geometry cases pass isolated; GTK interactions 9/9 and runner
+containment PASS. Evidence: `plan/evidence/history-merge-2026-11-29/`;
+entry recorded as PCR-156 in `plan/problems.md`. This fixes one identified
+thinking-stream cost (quadratic retained-history copying); the other
+per-fragment costs in that analysis remain open. Not a performance
+qualification; no live-provider or interactive acceptance.
