@@ -228,6 +228,9 @@ private
       Pan_Seat : Gdk.Seat.Gdk_Seat := null;
       Pan_Device_Removed : Gtk.Handlers.Handler_Id;
       Drawing                                      : Boolean := False;
+      Hover_X, Hover_Y   : Long_Float := 0.0;
+      Hover_Valid        : Boolean := False;
+      Hover_Width        : Long_Float := 3.0;
       Crop_Drag                                    : Boolean := False;
       Crop_X1                                      : Long_Float := 0.0;
       Crop_Y1                                      : Long_Float := 0.0;

@@ -1,5 +1,29 @@
 # Component Development Log — Frontends
 
+## 2026-11-29 — Shared round brush guide for the ink tools (PCR-158)
+
+One round brush guide now serves both ink tools. It marks the pointer on
+hover and the contact point during mouse or pen strokes, sized from the
+effective tool's captured brush size and independent of zoom and pressure.
+A recognized tablet eraser tip hovers with the Eraser size even when the
+Pencil is selected. The guide is display-only: painted over the cached
+composite, the in-progress stroke, and the live erase preview, with the
+tip hole leaving the mark visible beneath it, and never part of canonical
+pixels. Finger contacts, pan, zoom, crop, Click for Help, and hidden
+markup show no guide. Hover state is tracked from motion events, cleared
+on leave-notify, release, cancellation, suspend, and reset.
+
+The mapped GUI regression covers hover and drag for both tools, captured
+size stability mid-gesture, eraser-tip hover routing, leave clearing, and
+suppression in Crop mode and with hidden markup. SRS-CORE REQ-CORE-261,
+SDD-CORE §5.51, STP CAN-GUI-01, and Canvas editing Help are updated.
+
+Both development builds passed; the full Xvfb suite passed 1,170/1,170 in
+about 3 minutes 33 seconds cumulative, Canvas GUI cases passed 13/13,
+GTK interactions passed 9/9 with runner containment, the offline HTTP
+lifecycle check passed, and Help/Mallard/CLI checks passed. Physical
+device, Wayland, and end-to-end desktop acceptance remain open.
+
 ## 2026-11-28 — Unify inline tool-call fields (PCR-152)
 
 Metadata and argument previews now share one two-column grid with bold field

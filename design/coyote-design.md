@@ -3228,7 +3228,13 @@ Pen pressure affects only alpha deposited by Pencil marks, not size. Mouse,
 eligible finger, and pen without usable pressure deposit opaque Pencil marks.
 Erasing removes ink only and ignores pressure. Pencil marks are
 distance-spaced; retracing during one gesture deposits ink again, and
-each completed gesture is one ordered undoable edit. For mouse, pen and
+each completed gesture is one ordered undoable edit. One shared round
+brush guide marks the pointer on hover and the contact point during mouse
+or pen strokes for both ink tools at the effective tool's captured size; a
+recognized eraser tip hovers with the Eraser size. It is painted over the
+cached composite, the in-progress stroke, and the live erase preview,
+and is absent for finger
+contacts, pan, zoom, crop, Click for Help, and hidden markup. For mouse, pen and
 eligible finger erasing, show immediate ink-only preview using the captured
 round Eraser brush and matching guide. Preview, commit, and replay share
 stroke rasterization, with premultiplied ARGB32 ink separate from the

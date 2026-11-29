@@ -3,6 +3,37 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-158 — Shared round brush guide for the ink tools (2026-11-29)
+
+- **Date reported:** 2026-11-29
+- **Category:** Enhancement, Requirements, Design, Code, Test, Help.
+- **Priority:** 4-Minor (the Eraser guide already worked; the Pencil had
+  none, and no committed pixels were affected).
+- **Authorization:** User requested a pencil brush mouse pointer like the
+  eraser's, then approved unifying both tools on one canonical guide.
+- **Affected work products:** SRS-CORE §3.1.20 (REQ-CORE-261); SDD-CORE
+  §5.51 Canvas input and ink; STP §4.6 CAN-GUI-01; Canvas editing Help.
+- **Change:** One shared round brush guide marks the pointer on hover and
+  the contact point during mouse or pen ink gestures for both Pencil and
+  Eraser, sized from the effective tool's captured brush size and
+  independent of zoom and pressure. A recognized tablet eraser tip hovers
+  with the Eraser size. The guide is display-only: it rides over the live
+  erase preview,  so a thin mark stays
+  visible, and never alters canonical pixels. Finger contacts, pan, zoom,
+  crop, Click for Help, and hidden markup show no guide.
+- **Corrective action:** Implement the unified guide, extend the recorded
+  regression evidence, and keep preview, commit and replay sharing one
+  stroke rasterizer.
+- **Actions taken:** Implemented hover tracking, leave clearing, unified
+  guide painting in `Coyote_GUI.Canvas`, and a mapped GUI regression.
+  Updated requirements, design, test plan, and Canvas Help.
+- **Status:** Implemented and developer-tested. Both development builds
+  passed; the full Xvfb suite passed 1,170/1,170 including the new mapped
+  regression, Canvas GUI cases passed 13/13, GTK interactions passed 9/9,
+  runner containment and the offline HTTP-lifecycle check passed, and
+  Help/Mallard/CLI checks passed. Physical device, Wayland,
+  and end-to-end desktop acceptance remain open.
+
 ## PCR-157 — Undo from the second-right tablet ExpressKey (2026-11-29)
 
 - **Date reported:** 2026-11-29

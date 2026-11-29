@@ -77,6 +77,7 @@ package body Coyote_GUI.Canvas is
    use type Cairo.Cairo_Status;
    use type Gdk.Pixbuf.Gdk_Pixbuf;
    use type Gdk.Gdk_Cursor;
+   use type Gdk.Event.Gdk_Crossing_Mode;
    use type Gdk.Gdk_Window;
    use type Gdk.Types.Gdk_Atom;
    use type Gtk.Dialog.Gtk_Response_Type;
@@ -234,6 +235,9 @@ package body Coyote_GUI.Canvas is
      (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
       Event  : Gdk.Event.Gdk_Event; S : Instance_Access) return Boolean;
    function On_Motion
+     (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
+      Event  : Gdk.Event.Gdk_Event; S : Instance_Access) return Boolean;
+   function On_Leave
      (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
       Event  : Gdk.Event.Gdk_Event; S : Instance_Access) return Boolean;
    function On_Delete
@@ -585,6 +589,7 @@ package body Coyote_GUI.Canvas is
       Coyote_Canvas.Composite.Clear (S.Live_Erase);
       S.Erase_Preview_Failed := False;
       S.Crop_Drag := False;
+      S.Hover_Valid := False;
       if Cropping (S) then
          S.Canvas_Window.Set_Default (null);
          S.Tool := S.Previous_Ink_Tool;
@@ -1828,7 +1833,7 @@ package body Coyote_GUI.Canvas is
       S.Drawing_Area.Add_Events
         (Gdk.Event.Button_Press_Mask or Gdk.Event.Button_Release_Mask or
          Gdk.Event.Pointer_Motion_Mask or Gdk.Event.Button_Motion_Mask or
-         Gdk.Event.Touch_Mask);
+         Gdk.Event.Touch_Mask or Gdk.Event.Leave_Notify_Mask);
       Event_Callback.Connect
         (S.Drawing_Area, "touch-event",
          Event_Marshaller.To_Marshaller (On_Touch'Access), State);
@@ -1848,6 +1853,10 @@ package body Coyote_GUI.Canvas is
       Event_Callback.Connect
         (S.Drawing_Area, "motion-notify-event",
          Event_Marshaller.To_Marshaller (On_Motion'Access),
+         S'Unchecked_Access);
+      Event_Callback.Connect
+        (S.Drawing_Area, "leave-notify-event",
+         Event_Marshaller.To_Marshaller (On_Leave'Access),
          S'Unchecked_Access);
       Event_Callback.Connect
         (S.Drawing_Area, "grab-broken-event",
@@ -2231,6 +2240,7 @@ package body Coyote_GUI.Canvas is
    procedure Suspend (S : in out Instance; Value : Boolean) is
    begin
       S.Suspended := Value;
+      S.Hover_Valid := False;
       if Value then
          Clear_Pending_Import (S);
          for R of Requests loop
@@ -2519,6 +2529,7 @@ package body Coyote_GUI.Canvas is
       S.Image_Bytes := 0;
       S.Drawing := False;
       S.Finger_Sequence := null;
+      S.Hover_Valid := False;
       S.Stroke_Points.Clear;
       S.Crop_Drag   := False;
       if S.Pencil_Color /= null then
@@ -2993,6 +3004,22 @@ package body Coyote_GUI.Canvas is
         (Context, Glib.Gdouble (R.Left), Glib.Gdouble (R.Top),
          Glib.Gdouble (R.Right - R.Left), Glib.Gdouble (R.Bottom - R.Top));
    end Outline;
+
+   procedure Draw_Brush_Guide
+     (Context : Cairo.Cairo_Context; X, Y, Width : Long_Float;
+      Zoom : Long_Float)
+   is
+      --  A cursor guide, not part of the canonical pixels.
+   begin
+      Cairo.Arc (Context, Glib.Gdouble (X), Glib.Gdouble (Y),
+                 Glib.Gdouble (Width / 2.0), 0.0, 6.283_185_307_179_586);
+      Cairo.Set_Line_Width (Context, Glib.Gdouble (2.0 / Zoom));
+      Cairo.Set_Source_Rgb (Context, 1.0, 1.0, 1.0);
+      Cairo.Stroke_Preserve (Context);
+      Cairo.Set_Line_Width (Context, Glib.Gdouble (1.0 / Zoom));
+      Cairo.Set_Source_Rgb (Context, 0.15, 0.32, 0.70);
+      Cairo.Stroke (Context);
+   end Draw_Brush_Guide;
 
    procedure With_Background
      (S : Instance; Id : Rev.Revision_Id;
@@ -3514,30 +3541,33 @@ package body Coyote_GUI.Canvas is
                       else Live), 0.0, 0.0);
          Cairo.Paint (Context);
       end if;
-      if S.Show_Ink and then S.Drawing then
+      if S.Show_Ink and then S.Drawing
+        and then S.Gesture_Operation = Rev.Paint
+      then
          declare
             package Ink renames Coyote_Canvas.Ink;
          begin
-            if S.Gesture_Operation = Rev.Paint then
-               Ink.Set_Color (Context, S.Gesture_Color);
-               Ink.Draw (S.Stroke_Points, Context, Rev.Deposited);
-            else
-               --  A cursor guide, not part of the canonical pixels.
-               declare
-                  Point : constant Rev.Sample := S.Stroke_Points.Last_Element;
-               begin
-                  Cairo.Arc (Context, Glib.Gdouble (Point.X),
-                             Glib.Gdouble (Point.Y),
-                             Glib.Gdouble (Point.Width / 2.0),
-                             0.0, 6.283_185_307_179_586);
-                  Cairo.Set_Line_Width (Context, Glib.Gdouble (2.0 / S.Zoom));
-                  Cairo.Set_Source_Rgb (Context, 1.0, 1.0, 1.0);
-                  Cairo.Stroke_Preserve (Context);
-                  Cairo.Set_Line_Width (Context, Glib.Gdouble (1.0 / S.Zoom));
-                  Cairo.Set_Source_Rgb (Context, 0.15, 0.32, 0.70);
-                  Cairo.Stroke (Context);
-               end;
-            end if;
+            Ink.Set_Color (Context, S.Gesture_Color);
+            Ink.Draw (S.Stroke_Points, Context, Rev.Deposited);
+         end;
+      end if;
+      --  The same brush guide marks the contact point of either ink tool,
+      --  painted over the live ink and erase preview. Finger contacts
+      --  have no pointer to track; pan, zoom, and crop use their own
+      --  feedback.
+      if S.Show_Ink and then not S.Help_Mode
+        and then S.Pan_Drag = No_Pan_Drag and then S.Zoom_Tool = No_Zoom
+        and then not Cropping (S.all)
+        and then (S.Drawing or else S.Hover_Valid)
+        and then (not S.Drawing or else S.Finger_Sequence = null)
+      then
+         declare
+            Point : constant Rev.Sample :=
+              (if S.Drawing then S.Stroke_Points.Last_Element
+               else (X => S.Hover_X, Y => S.Hover_Y,
+                     Width => S.Hover_Width, Alpha => 1.0));
+         begin
+            Draw_Brush_Guide (Context, Point.X, Point.Y, Point.Width, S.Zoom);
          end;
       end if;
       if Doc.Is_Nonempty (Region) then
@@ -3719,6 +3749,7 @@ package body Coyote_GUI.Canvas is
       S.Gesture_Color := S.Ink_Color;
       S.Gesture_Operation := (if Tool = Eraser then Rev.Erase else Rev.Paint);
       S.Gesture_Width := Long_Float (Control.Get_Value_As_Int);
+      S.Hover_Width := S.Gesture_Width;
    end Begin_Ink;
 
    procedure Add_Point
@@ -3763,6 +3794,42 @@ package body Coyote_GUI.Canvas is
          Clear_Display (S);
       end if;
    end Commit_Stroke;
+
+   procedure Update_Hover
+     (S : in out Instance; X, Y : Glib.Gdouble;
+      Event : Gdk.Event.Gdk_Event)
+   is
+      E : constant Doc.Rectangle := Display_Extent (S);
+      Tool : constant Gdk.Device_Tool.Gdk_Device_Tool :=
+        Gdk.Event.Get_Device_Tool (Event);
+      Erasing : constant Boolean :=
+        S.Tool = Eraser
+        or else Has_Input_Source (Event, Gdk.Types.Source_Eraser)
+        or else (Tool /= null and then Tool.Get_Tool_Type =
+                   Gdk.Device_Tool.Gdk_Device_Tool_Type_Eraser);
+   begin
+      if not Can_Draw (S) or else Cropping (S) or else S.Help_Mode
+        or else not Doc.Is_Nonempty (E)
+      then
+         if S.Hover_Valid then
+            S.Hover_Valid := False;
+            Refresh (S);
+         end if;
+         return;
+      end if;
+      --  Clamp like Add_Point: the guide marks where a stamp would land.
+      S.Hover_X := Long_Float'Max
+        (0.0, Long_Float'Min (Long_Float (X) / S.Zoom,
+                              Long_Float (E.Right - E.Left)));
+      S.Hover_Y := Long_Float'Max
+        (0.0, Long_Float'Min (Long_Float (Y) / S.Zoom,
+                              Long_Float (E.Bottom - E.Top)));
+      S.Hover_Width := Long_Float
+        (S.Brush_Size (if Erasing then Eraser else Pencil)
+           .Get_Value_As_Int);
+      S.Hover_Valid := True;
+      Refresh (S);
+   end Update_Hover;
 
    function On_Touch
      (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
@@ -3984,8 +4051,16 @@ package body Coyote_GUI.Canvas is
          end if;
          return True;
       end if;
-      if not (S.Crop_Drag or else S.Drawing)
-        or else S.Finger_Sequence /= null
+      if not (S.Crop_Drag or else S.Drawing) then
+         if Gdk.Event.Get_Pointer_Emulated (Event)
+           or else Read_Coords (Event, X, Y) = 0
+         then
+            return False;
+         end if;
+         Update_Hover (S.all, X, Y, Event);
+         return False;
+      end if;
+      if S.Finger_Sequence /= null
         or else Gdk.Event.Get_Pointer_Emulated (Event)
         or else Read_Coords (Event, X, Y) = 0
       then
@@ -4005,6 +4080,23 @@ package body Coyote_GUI.Canvas is
          Refresh (S.all);
          return True;
    end On_Motion;
+
+   function On_Leave
+     (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
+      Event  : Gdk.Event.Gdk_Event; S : Instance_Access) return Boolean
+   is
+      pragma Unreferenced (Widget);
+      Crossing : Gdk.Event.Gdk_Event_Crossing
+        with Import, Address => Gdk.Event.To_Address (Event);
+   begin
+      if S.Finger_Sequence = null and then S.Hover_Valid
+        and then Crossing.Mode = Gdk.Event.Crossing_Normal
+      then
+         S.Hover_Valid := False;
+         Refresh (S.all);
+      end if;
+      return False;
+   end On_Leave;
 
    function On_Release
      (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
@@ -4061,6 +4153,7 @@ package body Coyote_GUI.Canvas is
       Coyote_Canvas.Composite.Clear (S.Live_Erase);
       S.Erase_Preview_Failed := False;
       S.Crop_Drag := False;
+      S.Hover_Valid := False;
       Refresh (S.all);
       return True;
    exception

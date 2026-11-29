@@ -1606,7 +1606,15 @@ remove ink only, never background, and shall be independent of pressure.
 Pencil marks shall be placed using distance-based spacing, independent of
 input report frequency. Retracing a path within one gesture deposits ink
 again, so repeated Pencil coverage can darken according to its alpha. Each
-completed gesture that deposits or erases ink is one ordered, undoable edit. Eraser interaction shall show ink removal immediately while
+completed gesture that deposits or erases ink is one ordered, undoable edit.
+
+A round brush cursor guide shall mark the pointer while it is over the
+drawing and the contact point during a mouse or pen ink gesture, for both
+Pencil and Eraser. The guide shall match the effective tool's captured
+brush size, remain independent of zoom and pressure, and never alter
+canonical pixels. A recognized tablet eraser tip shall hover with the
+Eraser size. Finger gestures, pan, zoom, crop, Click for Help, and hidden
+markup shall show no brush guide. Eraser interaction shall show ink removal immediately while
 the pointer or eligible finger is dragged, including when a recognized tablet
 eraser overrides the selected tool. Its transient preview shall use the
 captured Eraser size and same round brush and cursor guide as committed

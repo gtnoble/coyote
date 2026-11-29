@@ -1353,8 +1353,10 @@ package body Coyote_App_Frontend_GUI_Tests is
                    Tolerance and then
                  abs (Integer (Actual.Blue) - Integer (Expected.Blue)) <=
                    Tolerance,
-                 "Canvas pixel at" & X'Image & Y'Image & ": expected red"
-                 & Expected.Red'Image & ", got" & Actual.Red'Image);
+                 "Canvas pixel at" & X'Image & Y'Image & ": expected RGB"
+                 & Expected.Red'Image & Expected.Green'Image
+                 & Expected.Blue'Image & ", got RGB" & Actual.Red'Image
+                 & Actual.Green'Image & Actual.Blue'Image);
       end Check_Pixel;
 
       procedure Pointer
@@ -1875,16 +1877,16 @@ package body Coyote_App_Frontend_GUI_Tests is
          Check_Pixel ((255, 255, 255), 48, 48);
          Send_Button (Gdk.Event.Button_Release, 1, 48.0, 48.0, Pen);
          Send_Button (Gdk.Event.Button_Press, 1, 48.0, 48.0, Pen, 0.5);
-         Check_Pixel ((134, 134, 134), 51, 48, Tolerance => 1);
+         Check_Pixel ((134, 134, 134), 50, 48, Tolerance => 1);
          Send_Button (Gdk.Event.Button_Release, 1, 48.0, 48.0, Pen);
          Check_Pixel ((134, 134, 134), 51, 48, Tolerance => 1);
          Activate ("undo");
          Check_Pixel ((255, 255, 255), 51, 48);
          Send_Button (Gdk.Event.Button_Press, 1, 48.0, 48.0, Pen, 1.0);
-         Check_Pixel ((13, 13, 13), 51, 48);
+         Check_Pixel ((13, 13, 13), 50, 48);
          Press_Escape;
          Send_Button (Gdk.Event.Button_Press, 1, 48.0, 48.0, Pen);
-         Check_Pixel ((13, 13, 13), 51, 48);
+         Check_Pixel ((13, 13, 13), 50, 48);
          Press_Escape;
          Pencil_Size.Set_Value (3.0);
 
@@ -1999,6 +2001,7 @@ package body Coyote_App_Frontend_GUI_Tests is
       Assert (Get_Iter_From_String (Model, "0") /= Null_Iter,
               "New creates an Original");
       Check_Pixel ((255, 255, 255));
+      Pencil_Size.Set_Value (9.0);
       Pointer (Gdk.Event.Button_Press, 30.0, 30.0);
       Assert (not Control ("canvas-fit").Get_Sensitive and then
                 not Tool_Button ("zoom-in").Get_Sensitive and then
@@ -2009,7 +2012,7 @@ package body Coyote_App_Frontend_GUI_Tests is
       Check_Brush_Controls (Enabled => False);
       Activate ("fit");
       Size (800, 600);
-      Check_Pixel ((255, 0, 0));
+      Check_Pixel ((255, 0, 0), 32, 30);
       Choose_Pencil_Color (Swatch, (0.0, 0.0, 1.0, 1.0));
       Pointer (Gdk.Event.Button_Release, 30.0, 30.0);
       Check_Pixel ((255, 0, 0));
@@ -2027,7 +2030,7 @@ package body Coyote_App_Frontend_GUI_Tests is
       Assert (not Pencil_Size.Get_Sensitive and then
                 Pencil_Size.Get_Value_As_Int = 9,
               "Active stroke retains its snapshotted Pencil width");
-      Check_Pixel ((13, 13, 13), 33, 30);
+      Check_Pixel ((13, 13, 13), 32, 30);
       Pointer (Gdk.Event.Button_Release, 30.0, 30.0);
       Check_Pixel ((13, 13, 13), 33, 30);
       Activate ("undo");
@@ -5580,6 +5583,269 @@ package body Coyote_App_Frontend_GUI_Tests is
       end;
    end Test_Canvas_Pad_Undo;
 
+   procedure Test_Canvas_Brush_Guide (T : in out Test) is
+      use Coyote_App.Frontend.GUI.Testing;
+      use Gtk.Tree_Model;
+      use Interfaces.C.Strings;
+      use type System.Address;
+      use type Gdk.Pixbuf.Rgb_Record;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+      Canvas : Gtk.Window.Gtk_Window;
+      Area : Gtk.Widget.Gtk_Widget;
+      Tree : Gtk.Tree_View.Gtk_Tree_View;
+      Have_Window : Boolean := False;
+      White : constant Gdk.Pixbuf.Rgb_Record := (255, 255, 255);
+
+      function Control (Name : String) return Gtk.Widget.Gtk_Widget is
+      begin
+         return Find_Canvas_Widget (Gtk.Widget.Gtk_Widget (Canvas), Name);
+      end Control;
+
+      procedure Activate (Name : String) is
+      begin
+         Gtk.Menu_Item.Gtk_Menu_Item (Control ("canvas-" & Name)).Activate;
+      end Activate;
+
+      procedure Set_Size (Name : String; Value : Glib.Gdouble) is
+      begin
+         Gtk.Spin_Button.Gtk_Spin_Button
+           (Control ("canvas-" & Name & "-size")).Set_Value (Value);
+      end Set_Size;
+
+      function Pixel_At (X, Y : Glib.Gint) return Gdk.Pixbuf.Rgb_Record is
+         Surface : constant Cairo.Cairo_Surface := Cairo.Image_Surface.Create
+           (Cairo.Image_Surface.Cairo_Format_RGB24, 64, 64);
+         Context : constant Cairo.Cairo_Context := Cairo.Create (Surface);
+         Sample : Gdk.Pixbuf.Gdk_Pixbuf;
+         Result : Gdk.Pixbuf.Rgb_Record;
+      begin
+         Canvas.Check_Resize;
+         Drain_Events;
+         Area.Draw (Context);
+         Cairo.Destroy (Context);
+         Sample := Gdk.Pixbuf.Get_From_Surface (Surface, X, Y, 1, 1);
+         Result := Gdk.Pixbuf.Get_Pixels (Sample) (0);
+         Sample.Unref;
+         Cairo.Surface_Destroy (Surface);
+         return Result;
+      end Pixel_At;
+
+      function Is_Guide (Pixel : Gdk.Pixbuf.Rgb_Record) return Boolean is
+        (Integer (Pixel.Blue) >= Integer (Pixel.Red) + 24
+         and then Integer (Pixel.Blue) >= Integer (Pixel.Green) + 24);
+
+      procedure Pointer
+        (Kind : Gdk.Event.Gdk_Event_Type; X, Y : Glib.Gdouble) is
+         Raw : aliased Gdk.Event.Gdk_Event_Button :=
+           (The_Type => Kind, Window => Area.Get_Window,
+            Send_Event => 1, Time => 0, X => X, Y => Y, Axes => null,
+            State => 0, Button => 1, Device => System.Null_Address,
+            X_Root => X, Y_Root => Y);
+      begin
+         Assert (Area.Event (Gdk.Event.To_Event (Raw'Access)),
+                 "Canvas did not handle pointer event");
+      end Pointer;
+
+      procedure Hover (X, Y : Glib.Gdouble; Leaving : Boolean := False) is
+         Raw : aliased Gdk.Event.Gdk_Event_Motion :=
+           (The_Type => Gdk.Event.Motion_Notify, Window => Area.Get_Window,
+            Send_Event => 1, Time => 0, X => X, Y => Y, Axes => null,
+            State => 0, Is_Hint => 0,
+            Device => System.Null_Address, X_Root => X, Y_Root => Y);
+         Gone : aliased Gdk.Event.Gdk_Event_Crossing :=
+           (The_Type => Gdk.Event.Leave_Notify, Window => Area.Get_Window,
+            Send_Event => 1, Subwindow => null, Time => 0,
+            X => X, Y => Y, X_Root => X, Y_Root => Y,
+            Mode => Gdk.Event.Crossing_Normal,
+            Detail => Gdk.Event.Notify_Virtual,
+            Focus => False, State => 0);
+      begin
+         Assert (not Area.Event (Gdk.Event.From_Address (Raw'Address)),
+                 "Hover motion still propagates to GTK");
+         if Leaving then
+            Assert (not Area.Event (Gdk.Event.From_Address (Gone'Address)),
+                    "Pointer leave still propagates to GTK");
+         end if;
+      end Hover;
+
+      procedure Check_Eraser_Tip_Hover is
+         Seat : constant Gdk.Seat.Gdk_Seat := Gdk.Seat.Gdk_Seat
+           (Area.Get_Display.Get_Default_Seat);
+         Mouse : constant Gdk.Device.Gdk_Device :=
+           Gdk.Device.Gdk_Device (Seat.Get_Pointer);
+         function New_Device
+           (Typ : Glib.GType; Count : Glib.Guint;
+            Names, Values : System.Address) return System.Address
+           with Import, Convention => C,
+             External_Name => "g_object_new_with_properties";
+         function Source_Type return Glib.GType
+           with Import, Convention => C,
+             External_Name => "gdk_input_source_get_type";
+         function Device_Role_Type return Glib.GType
+           with Import, Convention => C,
+             External_Name => "gdk_device_type_get_type";
+         procedure Unref_Device (Device : System.Address)
+           with Import, Convention => C,
+             External_Name => "g_object_unref";
+         procedure Set_Source
+           (Event : Gdk.Event.Gdk_Event; Device : System.Address)
+           with Import, Convention => C,
+             External_Name => "gdk_event_set_source_device";
+         function New_Event (Event_Kind : Gdk.Event.Gdk_Event_Type)
+           return Gdk.Event.Gdk_Event
+           with Import, Convention => C, External_Name => "gdk_event_new";
+         type Property_Names is array (1 .. 4) of chars_ptr;
+         Names : Property_Names :=
+           (New_String ("display"), New_String ("name"),
+            New_String ("input-source"), New_String ("type"));
+         Values : Glib.Values.GValue_Array (1 .. 4);
+         Tip : System.Address;
+      begin
+         Glib.Values.Init (Values (1), Gdk.Display.Get_Type);
+         Glib.Values.Set_Object (Values (1), Area.Get_Display);
+         Glib.Values.Init_Set_String (Values (2), "Canvas test eraser");
+         Glib.Values.Init (Values (3), Source_Type);
+         Glib.Values.Set_Enum
+           (Values (3), Gdk.Types.Gdk_Input_Source'Pos
+              (Gdk.Types.Source_Eraser));
+         Glib.Values.Init (Values (4), Device_Role_Type);
+         Glib.Values.Set_Enum
+           (Values (4), Gdk.Device.Gdk_Device_Type'Pos
+              (Gdk.Device.Gdk_Device_Type_Slave));
+         Tip := New_Device
+           (Glib.Object.Get_Type (Glib.Object.GObject (Mouse)),
+            4, Names'Address, Values'Address);
+         for Value of Values loop
+            Glib.Values.Unset (Value);
+         end loop;
+         for Name of Names loop
+            Free (Name);
+         end loop;
+         Assert (Tip /= System.Null_Address, "Created a test eraser tip");
+         declare
+            Event : constant Gdk.Event.Gdk_Event :=
+              New_Event (Gdk.Event.Motion_Notify);
+            Raw : Gdk.Event.Gdk_Event_Motion
+              with Import, Address => Gdk.Event.To_Address (Event);
+            Handled : Boolean;
+         begin
+            Gdk.Window.Ref (Area.Get_Window);
+            Raw := (The_Type => Gdk.Event.Motion_Notify,
+                    Window => Area.Get_Window, Send_Event => 1, Time => 0,
+                    X => 50.0, Y => 50.0, Axes => null,
+                    State => 0, Is_Hint => 0,
+                    Device => Mouse.Get_Object, X_Root => 50.0,
+                    Y_Root => 50.0);
+            Gdk.Device.Set_Device (Event, Mouse);
+            Set_Source (Event, Tip);
+            Handled := Area.Event (Event);
+            Gdk.Event.Free (Event);
+            Assert (not Handled, "Eraser-tip hover still propagates");
+         end;
+         Unref_Device (Tip);
+      end Check_Eraser_Tip_Hover;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Frontend.Create ("Canvas brush guide", Pop_Under => True);
+      Canvas_Item (Frontend).Activate;
+      Canvas := Canvas_Window (Frontend);
+      Have_Window := True;
+      Area := Control ("coyote-canvas-drawing-area");
+      Tree := Gtk.Tree_View.Gtk_Tree_View (Control ("coyote-canvas-drawings"));
+      Activate ("new");
+      Tree.Get_Selection.Select_Iter (Get_Iter_First (Tree.Get_Model));
+      Drain_Events;
+
+      --  The Pencil guide follows the pointer on hover and covers
+      --  exactly the captured brush.
+      Set_Size ("pencil", 4.0);
+      Hover (30.0, 30.0);
+      Assert (Is_Guide (Pixel_At (32, 30)),
+              "Pencil hover shows the brush guide");
+      Assert (not Is_Guide (Pixel_At (33, 30)) and then
+              not Is_Guide (Pixel_At (30, 30)),
+              "The pencil guide matches its captured size");
+
+      --  The same guide marks the tip during a pencil stroke, over the
+      --  live ink, and clears on lift.
+      Pointer (Gdk.Event.Button_Press, 30.0, 40.0);
+      Assert (Is_Guide (Pixel_At (32, 40)),
+              "Pencil drag shows the guide over the live ink");
+      Pointer (Gdk.Event.Button_Release, 30.0, 40.0);
+      Assert (not Is_Guide (Pixel_At (32, 40)), "Lift clears the pencil guide");
+
+      --  Hover tracks the size control; a stroke captures its size at
+      --  start and keeps it through the gesture.
+      Set_Size ("pencil", 16.0);
+      Hover (40.0, 40.0);
+      Assert (Is_Guide (Pixel_At (48, 40)),
+              "The hover guide tracks the Pencil size control");
+      Pointer (Gdk.Event.Button_Press, 40.0, 40.0);
+      Set_Size ("pencil", 4.0);
+      Assert (Is_Guide (Pixel_At (48, 40)),
+              "A captured size stays fixed through the stroke");
+      Pointer (Gdk.Event.Button_Release, 40.0, 40.0);
+      Assert (not Is_Guide (Pixel_At (48, 40)), "Lift clears the captured guide");
+
+      --  Leaving the drawing clears the guide.
+      Hover (30.0, 30.0);
+      Assert (Is_Guide (Pixel_At (32, 30)), "Hover returns after a stroke");
+      Hover (30.0, 30.0, Leaving => True);
+      Assert (not Is_Guide (Pixel_At (32, 30)),
+              "Leaving the drawing clears the guide");
+
+      --  The Eraser uses the same guide at its own captured size, both
+      --  hovering and at the drag tip.
+      Set_Size ("eraser", 16.0);
+      Activate ("eraser");
+      Hover (50.0, 50.0);
+      Assert (Is_Guide (Pixel_At (58, 50)),
+              "Eraser hover shows the shared guide at the Eraser size");
+      Assert (not Is_Guide (Pixel_At (59, 50)) and then
+              not Is_Guide (Pixel_At (52, 50)),
+              "The eraser guide matches its captured size");
+      Pointer (Gdk.Event.Button_Press, 30.0, 40.0);
+      Assert (Is_Guide (Pixel_At (38, 40)),
+              "Eraser drag shows the guide at the drag tip");
+      Pointer (Gdk.Event.Button_Release, 30.0, 40.0);
+      Assert (Pixel_At (30, 40) = White, "The committed erase removed the ink");
+      Assert (not Is_Guide (Pixel_At (38, 40)), "Lift clears the eraser guide");
+
+      --  A recognized eraser tip hovers with the Eraser guide size even
+      --  while the Pencil is the selected tool.
+      Activate ("pencil");
+      Check_Eraser_Tip_Hover;
+      Assert (Is_Guide (Pixel_At (58, 50)),
+              "An eraser tip hovers with the Eraser guide size");
+      Assert (not Is_Guide (Pixel_At (52, 50)),
+              "An eraser tip does not use the Pencil guide size");
+
+      --  Crop mode and hidden markup suppress the guide.
+      Activate ("crop");
+      Hover (50.0, 50.0);
+      Assert (not Is_Guide (Pixel_At (58, 50)), "Crop mode has no brush guide");
+      Activate ("pencil");
+      Gtk.Check_Menu_Item.Gtk_Check_Menu_Item
+        (Control ("canvas-markup")).Set_Active (False);
+      Hover (50.0, 50.0);
+      Assert (not Is_Guide (Pixel_At (58, 50)),
+              "Hidden markup suppresses the brush guide");
+      Gtk.Check_Menu_Item.Gtk_Check_Menu_Item
+        (Control ("canvas-markup")).Set_Active (True);
+
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   exception
+      when others =>
+         if Have_Window then
+            Frontend.Request_Shutdown;
+            Main_Window (Frontend).Destroy;
+         end if;
+         raise;
+   end Test_Canvas_Brush_Guide;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
@@ -5647,6 +5913,10 @@ package body Coyote_App_Frontend_GUI_Tests is
 
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI Canvas brush guide",
+            Coyote_App_Frontend_GUI_Tests.Test_Canvas_Brush_Guide'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI Canvas workspace lifecycle and crop",
             Test_Canvas_Workspace'Access));
       Result.Add_Test
@@ -5670,7 +5940,8 @@ package body Coyote_App_Frontend_GUI_Tests is
             Test_Tool_Details_Across_Requests'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
-           ("Coyote.GUI Canvas tool image import", Test_Canvas_Tool_Image'Access));
+           ("Coyote.GUI Canvas tool image import",
+            Test_Canvas_Tool_Image'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI Canvas clipboard image import",
@@ -5693,7 +5964,8 @@ package body Coyote_App_Frontend_GUI_Tests is
             Test_Canvas_Agent_Import'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
-           ("Coyote.GUI Canvas typed attachments", Test_Canvas_Attachments'Access));
+           ("Coyote.GUI Canvas typed attachments",
+            Test_Canvas_Attachments'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI Help Canvas topics and contextual click",
