@@ -129,13 +129,14 @@ or zoom-out step on press. This always-available shortcut does not select
 a magnifier, take focus, or change a pending crop. It has no effect while
 Click for Help is armed and does not consume mouse buttons.
 
-Give entries mnemonics, preserve native Tab/tree traversal, use the primary action button or pen tip for drawing/crop, and keep the right button for a shortcut menu that duplicates menu actions. Do not change pointer mapping or force focus across windows. Indicate editable/draft/read-only/sent state in text, not color alone. Scope text paste and standard accelerators to the focused context. Use the status area for successful background work, an explanatory dialog for empty or invalid clipboard paste, and a cancellable Warning before discarding draft edits; switching from a pending crop to a drawing tool discards that pending crop without applying it. Agent additions use only the status area and never change focus or selection. No tool keyboard shortcuts are assigned; native Tab and arrow navigation operate the toolbar, and Edit mnemonics remain in effect.
+Give entries mnemonics, preserve native Tab/tree traversal, use the primary action button or pen tip for drawing/crop, and keep the right button for a shortcut menu that duplicates menu actions. On the recognized Intuos pad, the second ExpressKey from the right (X11 button 3 under the standard Wacom mapping) invokes the same action as **Edit → Undo** on press, honoring the menu command's editability and gesture restrictions: no undo during a live pointer or finger gesture or while Crop is the selected tool, no focus change, and no tool, zoom, pan or pending-crop change. Releases and click echoes are consumed without repeating, and the control is inert while Click for Help is armed and while the canvas is suspended. Do not change pointer mapping or force focus across windows. Indicate editable/draft/read-only/sent state in text, not color alone. Scope text paste and standard accelerators to the focused context. Use the status area for successful background work, an explanatory dialog for empty or invalid clipboard paste, and a cancellable Warning before discarding draft edits; switching from a pending crop to a drawing tool discards that pending crop without applying it. Agent additions use only the status area and never change focus or selection. No tool keyboard shortcuts are assigned; native Tab and arrow navigation operate the toolbar, and Edit mnemonics remain in effect.
 
 ### 4.2 Input and clipboard
 
 For a Wacom Intuos Small Bluetooth (CTL-4100WL) on X11 with its
 standard button mapping, the fourth (far-right) ExpressKey reports
-button 8. Recognize it only from a tablet pad with the matching Wacom
+button 8. The second-from-right ExpressKey reports button 3 and
+performs Undo (§4.1). Recognize it only from a tablet pad with the matching Wacom
 vendor and model IDs, never from an ordinary mouse. Holding `F8` in the
 Canvas window is the fallback for other driver mappings. Canvas does not
 change the tablet's desktop settings.

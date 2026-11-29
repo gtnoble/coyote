@@ -3051,3 +3051,33 @@ entry recorded as PCR-156 in `plan/problems.md`. This fixes one identified
 thinking-stream cost (quadratic retained-history copying); the other
 per-fragment costs in that analysis remain open. Not a performance
 qualification; no live-provider or interactive acceptance.
+
+## 2026-11-29 — Tablet pad Undo in the Canvas (PCR-157)
+
+The Canvas recognizes the CTL-4100WL's second-from-right top ExpressKey —
+X11 pad button 3 under the standard Wacom mapping (verified against the
+live driver: `xsetwacom -s get` shows pad actions `button +1/+2/+3/+8`) —
+as an Undo control alongside the far-right button-8 hold-to-pan
+(PCR-139). `Coyote_GUI.Canvas` routes both through the shared
+`Intuos_Pad_Button` predicate (tablet-pad source, non-master device,
+Wacom vendor `056a` and model IDs `0376/0377/03c5/03c6`);
+`Intuos_Undo_Button` consumes press, release, and click-echo deliveries
+without repeating and sends real presses to the new `Pad_Undo`, which
+applies exactly one Edit → Undo of the active working copy. The control
+is a no-op with nothing to undo, during a live pointer or finger gesture,
+during pan, while Crop is selected or a crop is pending, under Click for
+Help, or while the canvas is suspended; it takes no focus and leaves tool
+selection, zoom, pan, and pending crops unchanged. Pen side zoom
+(buttons 2/3) and pad pan are unchanged.
+
+REQ-CORE-261, SDD-CANVAS §§4.1–4.2, STP CAN-GUI-01/CAN-PAD-UNDO-01, and
+the Canvas Help topics `canvas-editing` and `keyboard-shortcuts` now
+document the control. Verification: root and test development builds
+pass; focused `Coyote.GUI Canvas pad undo` passes 1/1; full Xvfb suite
+1169/1169, zero failed assertions or unexpected errors, 229.261978 s
+cumulative (wall 209.38 s); GTK interaction checks 9/9 and runner
+containment PASS; Help AUnit 2/2 with Mallard validation/links and CLI
+checks pass. Evidence: `plan/evidence/pad-undo-2026-11-29/`; entry
+recorded as PCR-157 in `plan/problems.md`. Synthetic GTK pad events only;
+the physical CTL-4100WL press gesture and other-driver mappings remain
+unqualified. Not an acceptance.

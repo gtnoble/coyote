@@ -1578,6 +1578,15 @@ PNG, JPEG or self-contained SVG files through a modeless File Selection
 dialog. REQ-CORE-270 specifies clipboard import, and REQ-CORE-271 specifies
 user-applied crop. A working copy shall retain its background separately
 from editable ink. Undo and Redo shall operate by completed gesture or edit.
+Undo and Redo shall also be reachable from a recognized tablet pad control.
+On a matching Wacom Intuos Small pad, pressing the ExpressKey reported as
+button 3 (second from the right under the standard driver mapping) shall
+perform one Undo of the active working copy, with the same editability and
+gesture restrictions as the Edit menu command. The control shall be
+recognized only from a matching Wacom tablet pad, never from an ordinary
+mouse or another tablet. It shall not select a tool, change zoom or pan,
+take focus, or affect a pending crop, and it shall not modify the document
+when pressed while a pointer or finger gesture is in progress.
 
 The Canvas shall provide separate session-local **Pencil size** and **Eraser
 size** settings, each an integer number of source pixels from 1 through 64,
@@ -2362,6 +2371,7 @@ STP §4.6.
 | REQ-CORE-240..241 | Session JSONL format | T | TC-240..241 |
 | REQ-CORE-260–263 | IRIX Canvas, Intuos and mouse input, branching revisions, multi-image staging | D/T/I | CAN-GUI-01, CAN-DATA-01, CAN-LIMIT-01, CAN-IMPORT-01 (planned) |
 | REQ-CORE-261 (finger Pencil/Eraser) | Touchscreen Pencil/Eraser input and selective scroller capture | D/T | CAN-TOUCH-01 (planned physical demonstration; X11/Wayland backend recorded) |
+| REQ-CORE-261 (pad undo) | Tablet pad control for Undo | D/T | CAN-PAD-UNDO-01 (synthetic pad events; physical demonstration pending) |
 | REQ-CORE-261 (live Eraser) | Immediate transient ink-only preview; atomic commit/cancel and unchanged authoritative PNG | D/T | CAN-GUI-01, CAN-TOUCH-01 (planned; physical-device and performance qualification pending) |
 | REQ-CORE-264–266 | Exact image submission, rejection/queue behavior, recovery and replay | T/D | CAN-DATA-01, CAN-LIMIT-01, CAN-GUI-01 (planned) |
 | REQ-CORE-267 | Bounded imports, shell authority and session isolation | T/I | CAN-IMPORT-01 (planned) |

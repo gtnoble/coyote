@@ -1,0 +1,34 @@
+Property 'Wacom Tablet Area' does not exist on device.
+Property 'Wacom Pressurecurve' does not exist on device.
+Property 'Wacom Hover Click' does not exist on device.
+Property 'Wacom Hardware Touch Switch' does not exist on device.
+Property 'Wacom Proximity Threshold' does not exist on device.
+Property 'Wacom Rotation' does not exist on device.
+Property 'Wacom Pressure Recalibration' does not exist on device.
+xsetwacom set "Wacom Intuos BT S Pad pad" "Button" "1" "button +1 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "Button" "2" "button +2 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "Button" "3" "button +3 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "Button" "8" "button +8 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "ToolDebugLevel" "0"
+xsetwacom set "Wacom Intuos BT S Pad pad" "TabletDebugLevel" "0"
+xsetwacom set "Wacom Intuos BT S Pad pad" "Suppress" "2"
+xsetwacom set "Wacom Intuos BT S Pad pad" "RawSample" "4"
+xsetwacom set "Wacom Intuos BT S Pad pad" "Mode" "Absolute"
+xsetwacom set "Wacom Intuos BT S Pad pad" "Touch" "off"
+xsetwacom set "Wacom Intuos BT S Pad pad" "Gesture" "off"
+xsetwacom set "Wacom Intuos BT S Pad pad" "ZoomDistance" "0"
+xsetwacom set "Wacom Intuos BT S Pad pad" "ScrollDistance" "0"
+xsetwacom set "Wacom Intuos BT S Pad pad" "TapTime" "250"
+xsetwacom set "Wacom Intuos BT S Pad pad" "RelWheelUp" "1" "button +5 -5 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "RelWheelDown" "2" "button +4 -4 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "AbsWheelUp" "3" "button +4 -4 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "AbsWheelDown" "4" "button +5 -5 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "AbsWheel2Up" "5" "button +4 -4 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "AbsWheel2Down" "6" "button +5 -5 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "StripLeftUp" "1" "button +4 -4 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "StripLeftDown" "2" "button +5 -5 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "StripRightUp" "3" "button +4 -4 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "StripRightDown" "4" "button +5 -5 "
+xsetwacom set "Wacom Intuos BT S Pad pad" "Threshold" "0"
+xsetwacom set "Wacom Intuos BT S Pad pad" "BindToSerial" "0"
+xsetwacom set "Wacom Intuos BT S Pad pad" "PanScrollThreshold" "1000"

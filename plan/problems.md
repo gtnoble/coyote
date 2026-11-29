@@ -3,9 +3,43 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
-## PCR-156 — Quadratic retained-history growth while streaming (2026-11-29)
+## PCR-157 — Undo from the second-right tablet ExpressKey (2026-11-29)
 
 - **Date reported:** 2026-11-29
+- **Category:** Enhancement, Requirements, Design, Code, Test, Help.
+- **Priority:** 4-Minor (Ctrl+Z and Edit → Undo remain available).
+- **Authorization:** User requested that the second-to-the-right button on
+  the Wacom tablet perform undo in the Canvas window.
+- **Device mapping:** On a CTL-4100WL (Wacom Intuos Small Bluetooth,
+  `056a:0376/0377/03c5/03c6`) with the standard X11 Wacom mapping, the
+  top ExpressKeys A B C D (libwacom order, left to right) report X11
+  buttons 1, 2, 3 and 8. The second key from the right is C, button 3;
+  button 8 remains hold-to-pan (PCR-139) and button 2 remains the
+  anchored pen zoom step. Verified against the live driver mapping
+  (`xsetwacom -s get ... all` shows pad actions `button +1/+2/+3/+8`).
+- **Change:** Pressing the recognized pad button 3 invokes the same action
+  body as Edit → Undo on the active working copy, guarded like the menu
+  command (editable canvas, active working copy, nothing to undo, no live
+  gesture, no Crop tool) and ignored under Click for Help. Release and
+  double-click deliveries are consumed without repeating. The button is
+  recognized only from a matching Wacom tablet pad, never an ordinary
+  mouse or another tablet's controls. Buttons 2 and 8 and pen side zoom
+  behavior are unchanged.
+- **Affected work products:** SRS-CORE §3.1.20 (REQ-CORE-261); SDD-CANVAS
+  §§4.1–4.2; STP §4.6 CAN-GUI-01; `src/coyote_gui/coyote_gui-canvas.adb`;
+  `test/src/coyote_app_frontend_gui_tests.adb`; Canvas Help topics
+  `canvas-editing` and `keyboard-shortcuts`; this log;
+  `sdfs/frontends.md`.
+- **Verification:** development builds and qualified checks recorded in
+  `sdfs/frontends.md` and `plan/evidence/pad-undo-2026-11-29/`. Synthetic
+  GTK pad events only; physical-device qualification remains pending.
+- **Status:** Implemented. Physical CTL-4100WL gesture qualification and
+  other-driver mappings remain open. Developer self-review is not
+  acceptance; no release.
+
+## PCR-156 — Quadratic retained-history growth while streaming (2026-11-29)
+- **Date reported:** 2026-11-29
+
 - **Category:** Code, Test.
 - **Priority:** 3 — Moderate (thinking/reasoning streams burned CPU at
   O(n²) in the GUI path during long streams).

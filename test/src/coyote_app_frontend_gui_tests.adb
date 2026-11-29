@@ -5289,6 +5289,297 @@ package body Coyote_App_Frontend_GUI_Tests is
          raise;
    end Test_Canvas_Finger_Drawing;
 
+   procedure Test_Canvas_Pad_Undo (T : in out Test) is
+      use Coyote_App.Frontend.GUI.Testing;
+      use Interfaces.C.Strings;
+      use type System.Address;
+      use type Gdk.Pixbuf.Rgb_Record;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+      Canvas : Gtk.Window.Gtk_Window;
+      Area : Gtk.Widget.Gtk_Widget;
+      Swatch : Gtk.Color_Button.Gtk_Color_Button;
+      Have_Window : Boolean := False;
+      White : constant Gdk.Pixbuf.Rgb_Record := (255, 255, 255);
+      Ink   : constant Gdk.Pixbuf.Rgb_Record := (13, 13, 13);
+      Pen, Pad, Foreign : System.Address := System.Null_Address;
+
+      function New_Device
+        (Typ : Glib.GType; Count : Glib.Guint; Names, Values : System.Address)
+         return System.Address
+        with Import, Convention => C,
+          External_Name => "g_object_new_with_properties";
+      function Source_Type return Glib.GType
+        with Import, Convention => C,
+          External_Name => "gdk_input_source_get_type";
+      procedure Unref_Device (Device : System.Address)
+        with Import, Convention => C, External_Name => "g_object_unref";
+
+      function Control (Name : String) return Gtk.Widget.Gtk_Widget is
+      begin
+         return Find_Canvas_Widget (Gtk.Widget.Gtk_Widget (Canvas), Name);
+      end Control;
+
+      procedure Activate (Name : String) is
+      begin
+         Gtk.Menu_Item.Gtk_Menu_Item (Control ("canvas-" & Name)).Activate;
+      end Activate;
+
+      procedure Check_Pixel
+        (Expected : Gdk.Pixbuf.Rgb_Record; At_X, At_Y : Glib.Gint)
+      is
+         Surface : constant Cairo.Cairo_Surface := Cairo.Image_Surface.Create
+           (Cairo.Image_Surface.Cairo_Format_RGB24, 64, 64);
+         Context : constant Cairo.Cairo_Context := Cairo.Create (Surface);
+         Sample : Gdk.Pixbuf.Gdk_Pixbuf;
+         Actual : Gdk.Pixbuf.Rgb_Record;
+      begin
+         Canvas.Check_Resize;
+         Drain_Events;
+         Area.Draw (Context);
+         Cairo.Destroy (Context);
+         Sample := Gdk.Pixbuf.Get_From_Surface (Surface, At_X, At_Y, 1, 1);
+         Actual := Gdk.Pixbuf.Get_Pixels (Sample) (0);
+         Sample.Unref;
+         Cairo.Surface_Destroy (Surface);
+         Assert (Actual = Expected,
+                 "Canvas pixel at" & At_X'Image & At_Y'Image
+                 & ": expected" & Expected.Red'Image
+                 & ", got" & Actual.Red'Image);
+      end Check_Pixel;
+
+      procedure Pointer
+        (Kind : Gdk.Event.Gdk_Event_Type; X, Y : Glib.Gdouble) is
+         Raw : aliased Gdk.Event.Gdk_Event_Button :=
+           (The_Type => Kind, Window => Area.Get_Window,
+            Send_Event => 1, Time => 0, X => X, Y => Y, Axes => null,
+            State => 0, Button => 1, Device => System.Null_Address,
+            X_Root => X, Y_Root => Y);
+      begin
+         Assert (Area.Event (Gdk.Event.To_Event (Raw'Access)),
+                 "Canvas did not handle pointer event");
+      end Pointer;
+
+      procedure Pad_Click
+        (Kind : Gdk.Event.Gdk_Event_Type; Button : Glib.Guint;
+         Source : System.Address; Expected : Boolean := True)
+      is
+         function New_Event (Event_Kind : Gdk.Event.Gdk_Event_Type)
+           return Gdk.Event.Gdk_Event
+           with Import, Convention => C, External_Name => "gdk_event_new";
+         procedure Set_Source
+           (Event : Gdk.Event.Gdk_Event; Device : System.Address)
+           with Import, Convention => C,
+             External_Name => "gdk_event_set_source_device";
+         Event : constant Gdk.Event.Gdk_Event := New_Event (Kind);
+         Raw : Gdk.Event.Gdk_Event_Button
+           with Import, Address => Gdk.Event.To_Address (Event);
+         Handled : Boolean;
+      begin
+         Gdk.Window.Ref (Area.Get_Window);
+         Raw := (The_Type => Kind, Window => Area.Get_Window,
+                 Send_Event => 1, Time => 0, X => 30.0, Y => 30.0,
+                 Axes => null, State => 0, Button => Button,
+                 Device => System.Null_Address, X_Root => 30.0,
+                 Y_Root => 30.0);
+         Set_Source (Event, Source);
+         Handled := Area.Event (Event);
+         Gdk.Event.Free (Event);
+         Assert (Handled = Expected,
+                 "Pad undo routing for" & Kind'Image & Button'Image);
+      end Pad_Click;
+
+      procedure Pad_Press
+        (Button : Glib.Guint; Source : System.Address;
+         Expected : Boolean := True) is
+      begin
+         Pad_Click (Gdk.Event.Button_Press, Button, Source, Expected);
+         Pad_Click (Gdk.Event.Button_Release, Button, Source, Expected);
+      end Pad_Press;
+
+      function Test_Device
+        (Source : Glib.Gint; Name : String := "Canvas test pen";
+         Vendor, Product : String := "")
+        return System.Address
+      is
+         type Property_Names is array (1 .. 6) of chars_ptr;
+         Names : Property_Names :=
+           (New_String ("display"), New_String ("name"),
+            New_String ("input-source"), New_String ("vendor-id"),
+            New_String ("product-id"), New_String ("type"));
+         Values : Glib.Values.GValue_Array (1 .. 6);
+         Result : System.Address;
+         function Device_Role_Type return Glib.GType
+           with Import, Convention => C,
+             External_Name => "gdk_device_type_get_type";
+         Seat : constant Gdk.Seat.Gdk_Seat := Gdk.Seat.Gdk_Seat
+           (Area.Get_Display.Get_Default_Seat);
+         Mouse : constant Gdk.Device.Gdk_Device :=
+           Gdk.Device.Gdk_Device (Seat.Get_Pointer);
+      begin
+         Glib.Values.Init (Values (1), Gdk.Display.Get_Type);
+         Glib.Values.Set_Object (Values (1), Area.Get_Display);
+         Glib.Values.Init_Set_String (Values (2), Name);
+         Glib.Values.Init (Values (3), Source_Type);
+         Glib.Values.Set_Enum (Values (3), Source);
+         Glib.Values.Init_Set_String (Values (4), Vendor);
+         Glib.Values.Init_Set_String (Values (5), Product);
+         Glib.Values.Init (Values (6), Device_Role_Type);
+         Glib.Values.Set_Enum
+           (Values (6), Gdk.Device.Gdk_Device_Type'Pos
+              (Gdk.Device.Gdk_Device_Type_Slave));
+         Result := New_Device
+           (Glib.Object.Get_Type (Glib.Object.GObject (Mouse)),
+            6, Names'Address, Values'Address);
+         for Value of Values loop
+            Glib.Values.Unset (Value);
+         end loop;
+         for Name of Names loop
+            Free (Name);
+         end loop;
+         return Result;
+      end Test_Device;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      begin
+         Coyote_App.Frontend.GUI.Create
+           (Frontend, "Canvas pad undo test", Pop_Under => True);
+         Have_Window := True;
+         Canvas_Item (Frontend).Activate;
+         Canvas := Canvas_Window (Frontend);
+         Area := Control ("coyote-canvas-drawing-area");
+         Swatch := Gtk.Color_Button.Gtk_Color_Button
+           (Control ("canvas-pencil-color"));
+         --  GTK 3's table has GDK_SOURCE_TABLET_PAD at 8; the Ada enum
+         --  predates that value. The standard CTL-4100WL mapping reports
+         --  the second-from-right ExpressKey as pad button 3.
+         Pen := Test_Device (Gdk.Types.Gdk_Input_Source'Pos
+                               (Gdk.Types.Source_Pen));
+         Pad := Test_Device (8, "Wacom Intuos BT S Pad pad", "056a", "03c6");
+         Foreign := Test_Device (8, "Other tablet pad", "1234", "5678");
+         Assert (Pen /= System.Null_Address and then Pad /= System.Null_Address
+                   and then Foreign /= System.Null_Address,
+                 "Created test pen and pad sources");
+         Activate ("new");
+         Drain_Events;
+         Choose_Pencil_Color (Swatch, (13.0 / 255.0, 13.0 / 255.0,
+                                       13.0 / 255.0, 1.0));
+
+         --  One press of the recognized pad button undoes one edit and
+         --  takes no focus.
+         Pointer (Gdk.Event.Button_Press, 30.0, 30.0);
+         Pointer (Gdk.Event.Button_Release, 30.0, 30.0);
+         Check_Pixel (Ink, 30, 30);
+         Assert (Control ("canvas-undo").Get_Sensitive,
+                 "a pointer stroke is undoable");
+         declare
+            Focus : constant Gtk.Widget.Gtk_Widget := Canvas.Get_Focus;
+         begin
+            Pad_Press (3, Pad);
+            Check_Pixel (White, 30, 30);
+            Assert (not Control ("canvas-undo").Get_Sensitive
+                    and then Control ("canvas-redo").Get_Sensitive,
+                    "one pad press undoes the stroke");
+            Assert (Canvas.Get_Focus = Focus,
+                    "pad undo does not move keyboard focus");
+         end;
+
+         --  A press with nothing to undo changes nothing.
+         Pad_Press (3, Pad);
+         Check_Pixel (White, 30, 30);
+         Assert (not Control ("canvas-undo").Get_Sensitive
+                 and then Control ("canvas-redo").Get_Sensitive,
+                 "pad undo with an empty stack is a no-op");
+         Activate ("redo");
+         Check_Pixel (Ink, 30, 30);
+
+         --  Click echoes cannot repeat the undo.
+         Pointer (Gdk.Event.Button_Press, 35.0, 30.0);
+         Pointer (Gdk.Event.Button_Release, 35.0, 30.0);
+         Check_Pixel (Ink, 35, 30);
+         Pad_Click (Gdk.Event.Button_Press, 3, Pad);
+         Pad_Click (Gdk.Event.Double_Button_Press, 3, Pad);
+         Pad_Click (Gdk.Event.Button_Release, 3, Pad);
+         Check_Pixel (White, 35, 30);
+         Check_Pixel (Ink, 30, 30);
+         Assert (Control ("canvas-undo").Get_Sensitive,
+                 "echo presses undo exactly one edit");
+
+         --  The control is inert during a live stroke and does not
+         --  disturb its commit.
+         Pointer (Gdk.Event.Button_Press, 40.0, 40.0);
+         Pad_Press (3, Pad);
+         Pointer (Gdk.Event.Button_Release, 40.0, 40.0);
+         Check_Pixel (Ink, 40, 40);
+         Check_Pixel (Ink, 30, 30);
+         Pad_Press (3, Pad);
+         Check_Pixel (White, 40, 40);
+         Check_Pixel (Ink, 30, 30);
+
+         --  Only the matching Wacom pad is recognized.
+         Pad_Press (3, Foreign, Expected => False);
+         Check_Pixel (Ink, 30, 30);
+         declare
+            Seat : constant Gdk.Seat.Gdk_Seat := Gdk.Seat.Gdk_Seat
+              (Area.Get_Display.Get_Default_Seat);
+            Mouse : constant Gdk.Device.Gdk_Device :=
+              Gdk.Device.Gdk_Device (Seat.Get_Pointer);
+         begin
+            Pad_Press (3, Mouse.Get_Object, Expected => False);
+         end;
+         Check_Pixel (Ink, 30, 30);
+
+         --  The refactored pad recognizer still arms and disarms pan.
+         Pad_Press (8, Pad);
+
+         --  Pad undo is inert with a pending crop and while Crop is the
+         --  selected tool, and the edit survives for later.
+         Activate ("crop");
+         Pointer (Gdk.Event.Button_Press, 40.0, 50.0);
+         Pointer (Gdk.Event.Button_Release, 100.0, 130.0);
+         declare
+            Undoable : constant Boolean :=
+              Control ("canvas-undo").Get_Sensitive;
+         begin
+            Pad_Press (3, Pad);
+            Assert (Control ("canvas-undo").Get_Sensitive = Undoable
+                    and then Gtk.GEntry.Gtk_Entry
+                      (Control ("coyote-canvas-crop-width")).Get_Text = "60"
+                    and then Gtk.GEntry.Gtk_Entry
+                      (Control ("coyote-canvas-crop-height")).Get_Text = "80",
+                    "pad undo leaves the pending crop and its edit alone");
+         end;
+         Activate ("cancel");
+         Pad_Press (3, Pad);
+         Check_Pixel (White, 30, 30);
+         Assert (not Control ("canvas-undo").Get_Sensitive,
+                 "the surviving edit undoes after leaving Crop");
+
+         Unref_Device (Foreign);
+         Unref_Device (Pad);
+         Unref_Device (Pen);
+         Frontend.Request_Shutdown;
+         Main_Window (Frontend).Destroy;
+      exception
+         when others =>
+            if Foreign /= System.Null_Address then
+               Unref_Device (Foreign);
+            end if;
+            if Pad /= System.Null_Address then
+               Unref_Device (Pad);
+            end if;
+            if Pen /= System.Null_Address then
+               Unref_Device (Pen);
+            end if;
+            if Have_Window then
+               Frontend.Request_Shutdown;
+               Main_Window (Frontend).Destroy;
+            end if;
+            raise;
+      end;
+   end Test_Canvas_Pad_Undo;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
@@ -5370,6 +5661,9 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI Canvas whole response import",
             Test_Canvas_Response_Import'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI Canvas pad undo", Test_Canvas_Pad_Undo'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI tool details across requests",

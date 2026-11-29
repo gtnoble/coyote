@@ -257,6 +257,7 @@ package body Coyote_GUI.Canvas is
      (Button : access Gtk.Button.Gtk_Button_Record'Class; S : Instance_Access);
    procedure On_Undo
      (Button : access Gtk.Button.Gtk_Button_Record'Class; S : Instance_Access);
+   procedure Pad_Undo (S : Instance_Access);
    procedure On_Redo
      (Button : access Gtk.Button.Gtk_Button_Record'Class; S : Instance_Access);
    procedure Select_Tool
@@ -2696,6 +2697,22 @@ package body Coyote_GUI.Canvas is
          Set_Status (S.all, "Undo could not be applied");
    end On_Undo;
 
+   procedure Pad_Undo (S : Instance_Access) is
+   begin
+      --  The recognized pad undo control applies one completed edit like
+      --  Edit -> Undo. It does nothing when there is nothing to undo,
+      --  while Click for Help is armed, or while a pointer or finger
+      --  gesture, pan or pending crop is active.
+      if S /= null and then not S.Help_Mode and then Can_Edit (S.all)
+        and then S.Editing_Draft
+        and then S.Finger_Sequence = null
+        and then Rev.Can_Undo (S.Document)
+        and then not (S.Drawing or else Cropping (S.all))
+      then
+         On_Undo (null, S);
+      end if;
+   end Pad_Undo;
+
    procedure On_Redo
      (Button : access Gtk.Button.Gtk_Button_Record'Class; S : Instance_Access)
    is
@@ -3564,6 +3581,8 @@ package body Coyote_GUI.Canvas is
 
    STYLUS_ZOOM_IN  : constant Glib.Guint := 2;
    STYLUS_ZOOM_OUT : constant Glib.Guint := 3;
+   INTUOS_X11_UNDO_BUTTON : constant Glib.Guint := 3;
+   INTUOS_X11_PAN_BUTTON  : constant Glib.Guint := 8;
 
    function Has_Input_Source
      (Event : Gdk.Event.Gdk_Event; Kind : Gdk.Types.Gdk_Input_Source)
@@ -3633,13 +3652,14 @@ package body Coyote_GUI.Canvas is
       end if;
    end On_Pan_Device_Removed;
 
-   function Intuos_Pan_Button (Event : Gdk.Event.Gdk_Event) return Boolean is
+   function Intuos_Pad_Button
+     (Event : Gdk.Event.Gdk_Event; Button : Glib.Guint) return Boolean
+   is
       GDK_SOURCE_TABLET_PAD : constant Glib.Gint := 8;
-      INTUOS_X11_PAN_BUTTON : constant Glib.Guint := 8;
       Source : System.Address;
       Device : Gdk.Device.Gdk_Device;
    begin
-      if Gdk.Event.Get_Button (Event) /= INTUOS_X11_PAN_BUTTON
+      if Gdk.Event.Get_Button (Event) /= Button
         or else Gdk.Event.Get_Pointer_Emulated (Event)
       then
          return False;
@@ -3651,13 +3671,19 @@ package body Coyote_GUI.Canvas is
          return False;
       end if;
       Device := Gdk.Device.Convert (Source);
-      --  The CTL-4100WL's fourth ExpressKey is mapped to X11 button 8
-      --  (the Wacom driver leaves 4 through 7 for scrolling).
+      --  The CTL-4100WL's four top ExpressKeys map to X11 buttons 1, 2, 3
+      --  and 8 (the Wacom driver leaves 4 through 7 for scrolling).
       return Device /= null
         and then Device.Get_Device_Type /= Gdk.Device.Gdk_Device_Type_Master
         and then Device.Get_Vendor_Id = "056a"
         and then Device.Get_Product_Id in "0376" | "0377" | "03c5" | "03c6";
-   end Intuos_Pan_Button;
+   end Intuos_Pad_Button;
+
+   function Intuos_Pan_Button (Event : Gdk.Event.Gdk_Event) return Boolean is
+     (Intuos_Pad_Button (Event, INTUOS_X11_PAN_BUTTON));
+
+   function Intuos_Undo_Button (Event : Gdk.Event.Gdk_Event) return Boolean is
+     (Intuos_Pad_Button (Event, INTUOS_X11_UNDO_BUTTON));
 
    procedure Drag_View (S : Instance; Event : Gdk.Event.Gdk_Event) is
       X, Y : Glib.Gdouble;
@@ -3842,6 +3868,13 @@ package body Coyote_GUI.Canvas is
       if S.Pan_Drag /= No_Pan_Drag then
          return True;
       end if;
+      if Intuos_Undo_Button (Event) then
+         --  GTK can emit a double/triple-click event after the actual press.
+         if Kind = Gdk.Event.Button_Press then
+            Pad_Undo (S);
+         end if;
+         return True;
+      end if;
       if Is_Stylus_Zoom_Button (Event, Button) then
          --  GTK can emit a double/triple-click event after the actual press.
          if Kind = Gdk.Event.Button_Press and then not S.Help_Mode
@@ -4002,7 +4035,9 @@ package body Coyote_GUI.Canvas is
          end if;
          return True;
       end if;
-      if Is_Stylus_Zoom_Button (Event, Button) then
+      if Intuos_Undo_Button (Event)
+        or else Is_Stylus_Zoom_Button (Event, Button)
+      then
          return True;
       end if;
       if Button /= 1 or else S.Finger_Sequence /= null
