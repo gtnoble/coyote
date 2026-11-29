@@ -1244,11 +1244,22 @@ package body LLM.Agent is
 
       procedure Provider_Event_Handler (E : LLM.Events.Agent_Event'Class) is
       begin
-         --  If the user clicked Stop, abort the HTTP stream immediately.
-         --  Raising here causes Ada_Write_Callback to return 0 bytes to
-         --  libcurl, which terminates curl_easy_perform right now rather
-         --  than waiting for the full model response to arrive.
-         if S.Abort_State.Requested then
+         --  If the user clicked Stop, abort the HTTP stream at the next
+         --  event delivery. Raising here causes Ada_Write_Callback to
+         --  return 0 bytes to libcurl, which terminates curl_easy_perform
+         --  rather than waiting for the full model response to arrive.
+         --  End events first close open stream blocks so the presentation
+         --  layer finalizes before the terminal event and the aborted run
+         --  is not left with a dangling thinking or text section.
+         if S.Abort_State.Requested
+           and then not (E in LLM.Events.Agent_End_Event)
+           and then not
+             (E in LLM.Events.Message_Update_Event
+              and then LLM.Events.Message_Update_Event (E).Kind
+                in LLM.Events.Thinking_End
+                 | LLM.Events.Text_End
+                 | LLM.Events.Tool_Call_End)
+         then
             raise LLM.HTTP.Curl_Error with "aborted";
          end if;
          if E in LLM.Events.Agent_Start_Event then
@@ -2246,7 +2257,6 @@ package body LLM.Agent is
                end if;
                exit Agentic_Loop;
             end if;
-
             if not Pending_Tools.Is_Empty then
                declare
                   Reply         : constant LLM.Types.Message :=

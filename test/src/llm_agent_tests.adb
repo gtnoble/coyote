@@ -445,6 +445,20 @@ package body LLM_Agent_Tests is
           Value => To_Unbounded_String ("text/event-stream")));
    end Add_SSE_Header;
 
+   --  An OpenAI Responses reasoning summary delta without any terminating
+   --  response event, as delivered while the model is still thinking.
+   function Thinking_SSE_Payload (Text : String) return String is
+   begin
+      return
+        "event: response.reasoning_summary_text.delta" & ASCII.LF
+        & "data: {""type"":"
+        & """response.reasoning_summary_text.delta"","
+        & """item_id"":""rs_test"",""output_index"":0,"
+        & """summary_index"":0,""delta"":"
+        & GNATCOLL.JSON.Write (GNATCOLL.JSON.Create (Text)) & "}"
+        & ASCII.LF & ASCII.LF;
+   end Thinking_SSE_Payload;
+
    type Tool_Call_Definition is record
       Tool_Call_Id   : Unbounded_String;
       Tool_Name      : Unbounded_String;
@@ -1452,6 +1466,134 @@ package body LLM_Agent_Tests is
          Cleanup_Test_Home (Home);
          raise;
    end Test_Abort_Request;
+
+   procedure Test_Abort_During_Thinking (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home : constant String := "/tmp/coyote_llm_agent_thinking_abort";
+      Port : constant Positive := 18_792;
+      Agent_Session : LLM.Agent.Session;
+      Messages      : LLM.Types.Message_Vectors.Vector;
+      Saw_Thinking_Delta : Boolean := False;
+      Saw_Thinking_End   : Boolean := False;
+      Saw_Message_End    : Boolean := False;
+      End_Was_Aborted    : Boolean := True;
+      Server_Stopped     : Boolean := False;
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Key_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("OPENROUTER_API_KEY");
+      Old_Key : constant String :=
+        Ada.Environment_Variables.Value ("OPENROUTER_API_KEY", "");
+      Url_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_OPENROUTER_BASE_URL");
+      Old_Url : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_OPENROUTER_BASE_URL", "");
+
+      procedure On_Event (E : LLM.Events.Agent_Event'Class) is
+      begin
+         if E in LLM.Events.Message_Update_Event then
+            if LLM.Events.Message_Update_Event (E).Kind
+              = LLM.Events.Thinking_Delta
+            then
+               if not Saw_Thinking_Delta then
+                  --  Stop while the provider is mid-thinking: the next
+                  --  streamed event must abort the HTTP stream and close
+                  --  the still-open thinking block.
+                  Saw_Thinking_Delta := True;
+                  LLM.Agent.Request_Abort (Agent_Session);
+               end if;
+            elsif LLM.Events.Message_Update_Event (E).Kind
+              = LLM.Events.Thinking_End
+            then
+               Saw_Thinking_End := True;
+            end if;
+         elsif E in LLM.Events.Message_End_Event then
+            Saw_Message_End := True;
+         elsif E in LLM.Events.Agent_End_Event then
+            End_Was_Aborted := LLM.Events.Agent_End_Event (E).Was_Aborted;
+         end if;
+      end On_Event;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         pragma Unreferenced (Req);
+      begin
+         Res.Status := 200;
+         Add_SSE_Header (Res);
+         Append (Res.Body_Data, Thinking_SSE_Payload ("ponder"));
+         Append (Res.Body_Data, Thinking_SSE_Payload ("ing"));
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Write_OpenRouter_Cache (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OPENROUTER_API_KEY", "test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OPENROUTER_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port) & "/api/v1");
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "openrouter/openai/gpt-4o-mini",
+         No_Tools   => True);
+
+      Srv.Bind (Port);
+
+      LLM.Agent.Run_Prompt
+        (S        => Agent_Session,
+         Prompt   => "Abort during thinking",
+         On_Event => On_Event'Access);
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (Saw_Thinking_Delta,
+         "the mock stream should deliver a thinking delta");
+      Assert
+        (Saw_Thinking_End,
+         "abort during thinking must close the thinking block");
+      Assert
+        (End_Was_Aborted,
+         "Agent_End_Event should report Was_Aborted=True");
+      --  With no tool calls the aborted turn still preserves the partial
+      --  assistant record; the message must be finalized at the abort,
+      --  not delivered early from the unwind.
+      Assert
+        (not Saw_Message_End,
+         "abort during thinking must not end the message early");
+      Messages :=
+        LLM.Session_Store.Load_Messages (LLM.Agent.Session_Id (Agent_Session));
+      Assert
+        (Messages.Length = 2,
+         "the aborted thinking turn keeps the prompt and partial reply");
+
+      Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Abort_During_Thinking;
 
    procedure Test_Abort_Batched_Tools_Keep_History_Valid (T : in out Test) is
       pragma Unreferenced (T);
@@ -7863,6 +8005,10 @@ package body LLM_Agent_Tests is
         (LLM_Agent_Caller.Create
            ("LLM.Agent Request_Abort while paused exits with Was_Aborted",
             LLM_Agent_Tests.Test_Stop_While_Paused'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent abort during provider thinking closes the block",
+            LLM_Agent_Tests.Test_Abort_During_Thinking'Access));
       Result.Add_Test
         (LLM_Agent_Caller.Create
            ("LLM.Agent Set_Sandbox_Profile and Current_Sandbox round-trip",

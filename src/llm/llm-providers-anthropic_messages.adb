@@ -657,7 +657,7 @@ package body LLM.Providers.Anthropic_Messages is
       end;
    end Finish_Block;
 
-   procedure Finalize_Message
+   procedure Close_Blocks
      (State : in out Response_State; Handler : LLM.Providers.Event_Handler)
    is
    begin
@@ -666,6 +666,13 @@ package body LLM.Providers.Anthropic_Messages is
             Finish_Block (State, Index, Handler);
          end loop;
       end if;
+   end Close_Blocks;
+
+   procedure Finalize_Message
+     (State : in out Response_State; Handler : LLM.Providers.Event_Handler)
+   is
+   begin
+      Close_Blocks (State, Handler);
 
       if not State.Message_Ended then
          Emit_Message_End
@@ -995,6 +1002,9 @@ package body LLM.Providers.Anthropic_Messages is
    exception
       when others =>
          if not End_Event_Sent then
+            --  Close open stream blocks first so the presentation layer
+            --  can finalize before it receives the terminal event.
+            Close_Blocks (State, Handler);
             Emit_Agent_End (Handler);
          end if;
          raise;

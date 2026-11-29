@@ -191,4 +191,21 @@ package Coyote_App.Frontend.GUI.Testing is
       Dialog : out Gtk.Dialog.Gtk_Dialog;
       Image  : out Gtk.Image.Gtk_Image);
 
+   --  Drive the local Stop request path used by the Agent menu and Stop
+   --  button. With no registered agent session it exercises the
+   --  immediate visible-state response only.
+   procedure Request_Stop (F : in out Coyote_App.Frontend.GUI.Instance);
+
+   function Stop_Pending
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
+   function Root_Status_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Conversation_Step_Open
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
+   function Conversation_Completed
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
 end Coyote_App.Frontend.GUI.Testing;

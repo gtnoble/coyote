@@ -3105,3 +3105,33 @@ checks pass. Evidence: `plan/evidence/pad-undo-2026-11-29/`; entry
 recorded as PCR-157 in `plan/problems.md`. Synthetic GTK pad events only;
 the physical CTL-4100WL press gesture and other-driver mappings remain
 unqualified. Not an acceptance.
+
+## 2026-11-29 — Immediate Stop response during thinking (PCR-160)
+
+The Stop button and Agent > Stop now share a `Request_Stop` helper in
+`Coyote_App.Frontend.GUI`. For a local root selection it acts on the GTK task
+at click time: it sets the new `Stop_Pending` flag, closes the open thinking
+section and active step (`End_Thinking`, `End_Step`, flushing the decoder
+tail), and reports "stopping" in the status bar, agents tree, and registry
+before handing the abort request to the session reference. While
+`Stop_Pending` is set, `Apply_Update` retains but does not apply trailing
+`Append_Text`/`Append_Thinking` fragments, block finalizers, step and turn
+footers, action strips, and status/context updates for the local agent
+stream, so a queued delta backlog can no longer keep the thinking section
+alive after the click. The `Complete_Request` handler clears `Stop_Pending`,
+so the real turn-end notice, completion (Aborted), "ready" status, and Idle
+mode apply in their queued order and the agents tree reports the final
+"aborted" lifecycle state. Subagent selections keep the RPC Stop path and
+worker status mirrors are unaffected.
+
+New display-backed case `Coyote.GUI stop during thinking ends the stream at
+once` (`test/src/coyote_app_frontend_gui_tests.adb`) drives the RPC event
+stream, invokes `Request_Stop`, and asserts the immediate "stopping" status
+and closed step, the suppression of trailing thinking deltas and finalizers,
+and recovery at `Request_End`/Mode/Status. Testing accessors added in
+`Coyote_App.Frontend.GUI.Testing` (`Request_Stop`, `Stop_Pending`,
+`Root_Status_Text`, `Conversation_Step_Open`, `Conversation_Completed`) and
+`Coyote_GUI.Conversation_Stack.Testing` (`Step_Open`). Verification: full Xvfb
+suite 1175/1175, zero failures/errors, 200.578313 s cumulative; GTK
+interaction checks 9/9 with runner containment PASS. Evidence:
+`plan/evidence/stop-thinking-2026-11-29/`. Not an acceptance.

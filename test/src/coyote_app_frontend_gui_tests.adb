@@ -955,6 +955,64 @@ package body Coyote_App_Frontend_GUI_Tests is
       Main_Window (Frontend).Destroy;
    end Test_History_Merges_Streaming_Fragments;
 
+   procedure Test_Stop_During_Thinking_Ends_Stream (T : in out Test) is
+      use Coyote_App.Frontend.GUI.Testing;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote stop during thinking test", Pop_Under => True);
+      Apply_Event
+        (Frontend, "root", 1, Coyote_App.Agent_RPC.Request_Start,
+         "{""text"":""prompt"",""kind"":""prompt""}");
+      Apply_Event (Frontend, "root", 2, Coyote_App.Agent_RPC.Thinking_Start,
+                   "{}");
+      Apply_Event (Frontend, "root", 3, Coyote_App.Agent_RPC.Thinking_Delta,
+                   "{""text"":""think""}");
+
+      Request_Stop (Frontend);
+      Assert (Stop_Pending (Frontend),
+              "Stop marks the local stream pending suppression");
+      Assert (Root_Status_Text (Frontend) = "stopping",
+              "Stop reports the stopping state at once");
+      Assert
+        (not Conversation_Step_Open (Frontend),
+         "Stop closes the open thinking section and step at once");
+
+      --  Trailing stream traffic after the click is not applied visibly.
+      Apply_Event (Frontend, "root", 4, Coyote_App.Agent_RPC.Thinking_Delta,
+                   "{""text"":""ing""}");
+      Apply_Event (Frontend, "root", 5, Coyote_App.Agent_RPC.Thinking_End,
+                   "{}");
+      Assert
+        (Ada.Strings.Fixed.Index
+           (Conversation_Thinking_Text (Frontend), "thinking") = 0,
+         "thinking deltas queued behind the Stop click are not shown");
+      Assert (not Conversation_Step_Open (Frontend),
+              "suppressed finalizers cannot reopen the step");
+
+      --  The real turn end arrives through the retained stream and the
+      --  status/mode/notice updates, and restores normal delivery.
+      Apply_Event (Frontend, "root", 6, Coyote_App.Agent_RPC.Request_End,
+                   "{""text"":""stopped"",""kind"":""prompt""}");
+      Apply_Event (Frontend, "root", 7, Coyote_App.Agent_RPC.Mode,
+                   "{""mode"":""idle""}");
+      Apply_Event (Frontend, "root", 8, Coyote_App.Agent_RPC.Status,
+                   "{""text"":""ready""}");
+      Assert (not Stop_Pending (Frontend),
+              "the end of the turn clears Stop_Pending");
+      Assert (Root_Status_Text (Frontend) = "ready",
+              "the real turn-end status reaches the status bar");
+      Assert (Conversation_Completed (Frontend),
+              "the stopped exchange completes");
+
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   end Test_Stop_During_Thinking_Ends_Stream;
+
    procedure Test_Product_Information_Icon (T : in out Test) is
       use Coyote_App.Frontend.GUI.Testing;
       Frontend : Coyote_App.Frontend.GUI.Instance;
@@ -5905,6 +5963,11 @@ package body Coyote_App_Frontend_GUI_Tests is
            ("Coyote.GUI history merges streaming fragments",
             Coyote_App_Frontend_GUI_Tests
               .Test_History_Merges_Streaming_Fragments'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI stop during thinking ends the stream at once",
+            Coyote_App_Frontend_GUI_Tests
+              .Test_Stop_During_Thinking_Ends_Stream'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI clear conversation preserves agents",

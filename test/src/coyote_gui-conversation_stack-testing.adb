@@ -659,4 +659,11 @@ package body Coyote_GUI.Conversation_Stack.Testing is
       return C.Fork_Button;
    end Fork_Button;
 
+   function Step_Open
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean
+   is
+   begin
+      return C.Step_Open;
+   end Step_Open;
+
 end Coyote_GUI.Conversation_Stack.Testing;

@@ -1924,3 +1924,32 @@ the new `Context_Percentage` case pass; full Xvfb AUnit 1,171/1,171
 `/home/gtnoble/.alire/bin/coyote` was not reinstalled. The oversized tool
 batch and the `length` stop are separate open issues; this is developer
 verification, not qualification or acceptance.
+
+## 2026-11-29 — Abort closes stream blocks before the terminal event (PCR-160)
+
+Investigating "Stop during thinking does not stop immediately" (PCR-160)
+found that the provider `Send`/`Send_Request` exception handlers emitted
+`Agent_End_Event` while stream blocks were still open, and the abort gate in
+`LLM.Agent`'s `Provider_Event_Handler` raised before `Thinking_End`,
+`Text_End`, or `Tool_Call_End` could be delivered. An aborted run therefore
+never closed its thinking block; the partial content was only materialized by
+`Finish_Open_Block` at the aborted-persistence point.
+
+`Close_Blocks` is now extracted from `Finalize_Message` in
+`LLM.Providers.Anthropic_Messages`, `LLM.Providers.OpenAI_Completions`, and
+`LLM.Providers.OpenAI_Responses` (the Responses variant keeps the
+`Saw_Function_Call` stop adjustment in `Finalize_Message`). Each provider
+unwind calls `Close_Blocks` before `Emit_Agent_End`, so blocks close exactly
+once and in presentation order. The agent abort gate now exempts
+`Agent_End_Event` and the end-of-block updates so the closures reach the
+event handler before the raise terminates the HTTP stream.
+
+New AUnit case `LLM.Agent abort during provider thinking closes the block`
+(`test/src/llm_agent_tests.adb`, with the `Thinking_SSE_Payload` mock helper)
+aborts from the first thinking delta of a two-delta reasoning stream and
+asserts `Thinking_End`, `Was_Aborted=True`, no early `Message_End`, and the
+existing prompt-plus-partial-reply persistence. Verification: full Xvfb suite
+1175/1175, zero failures/errors, 200.578313 s cumulative; abort regression
+groups (`LLM.Agent cancels` 5/5, `LLM.Agent rolls back` 4/4) pass. Evidence:
+`plan/evidence/stop-thinking-2026-11-29/`. Abort remains cooperative at the
+HTTP layer; see PCR-160 limits. Not an acceptance.

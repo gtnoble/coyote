@@ -236,4 +236,7 @@ package Coyote_GUI.Conversation_Stack.Testing is
    function Fork_Button
      (C : Coyote_GUI.Conversation_Stack.Instance) return Gtk.Button.Gtk_Button;
 
+   function Step_Open
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean;
+
 end Coyote_GUI.Conversation_Stack.Testing;

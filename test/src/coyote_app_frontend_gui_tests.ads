@@ -41,6 +41,11 @@ package Coyote_App_Frontend_GUI_Tests is
 
    procedure Test_History_Merges_Streaming_Fragments (T : in out Test);
 
+   --  Stop during a thinking stream closes the visible section at once,
+   --  suppresses trailing queued stream fragments, and lets the real
+   --  turn-end updates restore normal delivery.
+   procedure Test_Stop_During_Thinking_Ends_Stream (T : in out Test);
+
    procedure Test_Product_Information_Icon (T : in out Test);
 
    procedure Test_Sandbox_Profiles_Menu (T : in out Test);

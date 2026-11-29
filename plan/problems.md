@@ -3,6 +3,86 @@
 Maintained continuously. Every detected problem in a project-level or
 client-controlled work product gets an entry here.
 
+## PCR-160 — Stop during thinking leaves the stream visible and the UI busy (2026-11-29)
+
+- **Date reported:** 2026-11-29
+- **Category:** Code, Design, Test.
+- **Priority:** 2 — Significant (Stop is the primary run control; its
+  visible effect lagged the click during thinking streams).
+- **Problem:** Product-owner question: why does clicking Stop during
+  thinking not terminate the thinking presentation and return the agent to
+  the idle state immediately? Analysis of the run-control path found four
+  compounding causes.
+  1. Provider `Send`/`Send_Request` exception handlers emitted
+     `Agent_End_Event` without closing open stream blocks, so an aborted
+     stream never emitted `Thinking_End`/`Text_End`/`Tool_Call_End`, and the
+     abort gate in `LLM.Agent`'s `Provider_Event_Handler` raised before
+     those end events could be delivered. The conversation kept an open
+     thinking (or text) section until the queued `Complete_Request`
+     finalized the step much later.
+  2. `Frontend.Set_Mode (Idle)` is emitted only from the `Agent_End` branch
+     of `Coyote_App.Dispatch_Event`, at the very end of `Run_Image_Prompt`;
+     together with `Complete_Request` it lands at the tail of the bounded
+     per-delta update queue, which `Drain_Idle` empties one update per GLib
+     idle dispatch.
+  3. The Stop button and Agent-menu callbacks only set the cooperative
+     abort flag and touched no visible state at click time.
+  4. The retained PCR-156 queue-drain costs (one update per idle dispatch,
+     per-delta `Scroll_To_End`, per-delta `Refresh_Search` while Find is
+     open) amplify the backlog during thinking streams.
+- **Change:**
+  1. `llm-providers-anthropic_messages.adb`,
+     `llm-providers-openai_completions.adb`, and
+     `llm-providers-openai_responses.adb`: `Close_Blocks` extracted from
+     `Finalize_Message`; the `Send`/`Send_Request` unwind calls it before
+     `Emit_Agent_End`, so a cancelled stream closes its thinking, text, and
+     tool-call blocks exactly once and the agent builder finalizes the
+     partial content once.
+  2. `llm-agent.adb`: the abort gate in `Provider_Event_Handler` lets
+     `Agent_End_Event` and the end-of-block updates (`Thinking_End`,
+     `Text_End`, `Tool_Call_End`) through before raising, so presentation
+     closure precedes the terminal event on the abort path.
+  3. `coyote_app-frontend-gui.ads/.adb`: new private `Request_Stop` shared
+     by the Stop button and Agent-menu callbacks. For the local root
+     selection it sets the new `Stop_Pending` flag, closes the open
+     thinking section and step on the GTK task (flushing the decoder tail),
+     and reports the "stopping" state at once. `Apply_Update` retains but
+     does not apply trailing stream, status, footer, and action updates for
+     the local agent stream while `Stop_Pending` is set. The
+     `Complete_Request` handler clears the flag so the real turn-end
+     notice, completion, status ("ready"), and mode (idle) updates apply in
+     order. Subagent (RPC) Stop keeps its status-mirror behaviour.
+- **Tests:** `llm_agent_tests.adb` adds
+  `Test_Abort_During_Thinking`: a mock Responses reasoning stream, abort
+  raised from the first thinking delta, asserting `Thinking_End` arrives,
+  `Was_Aborted=True`, no early `Message_End`, and the prompt plus partial
+  reply are the only persisted records (existing semantics).
+  `coyote_app_frontend_gui_tests.adb` adds the display-backed
+  `Test_Stop_During_Thinking_Ends_Stream`: immediate "stopping" status and
+  step closure at the Stop request, suppression of trailing thinking
+  deltas and finalizers, and normal delivery restored by the turn-end
+  updates. Testing accessors added: `Request_Stop`, `Stop_Pending`,
+  `Root_Status_Text`, `Conversation_Step_Open`, `Conversation_Completed`,
+  and stack `Step_Open`.
+- **Verification:** both development builds pass; focused new cases 2/2;
+  neighboring regression groups pass (`LLM.Agent cancels` 5/5,
+  `LLM.Agent rolls back` 4/4, `LLM.Agent Request_Abort while paused` 1/1,
+  `Coyote.GUI history merges streaming fragments` 1/1); full Xvfb suite
+  1175/1175, zero failed assertions or unexpected errors,
+  200.578313 s cumulative (wall 200.67 s); GTK interaction checks 9/9 and
+  runner containment PASS. Evidence and commands:
+  `plan/evidence/stop-thinking-2026-11-29/`.
+- **Open defects / limits:** Abort remains cooperative: stream teardown
+  still waits for the next SSE event or libcurl's transfer-info poll, and
+  request-body building is not interruptible. Catalogue and auth HTTP
+  calls (`llm-providers-*-catalogue.adb`, `llm-auth-codex.adb`,
+  `llm-auth-github_copilot.adb`) and cmark/renderer work do not observe
+  the abort flag. The PCR-156 one-update-per-idle drain and per-delta
+  render costs are unchanged. No live-provider, installed-binary, release,
+  or independent acceptance is implied.
+- **Status:** Implemented and developer-verified. Developer self-review is
+  not independent user acceptance.
+
 ## PCR-159 — Context percentage overflow after an image-heavy tool batch (2026-11-29)
 
 - **Numbering note:** First recorded on `master` as PCR-157; that number

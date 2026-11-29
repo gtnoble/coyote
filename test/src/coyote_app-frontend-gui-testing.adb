@@ -519,4 +519,39 @@ package body Coyote_App.Frontend.GUI.Testing is
       Coyote_App.Frontend.GUI.Build_Product_Information (F.Win, Dialog, Image);
    end Build_Product_Information;
 
+   procedure Request_Stop (F : in out Coyote_App.Frontend.GUI.Instance) is
+   begin
+      Coyote_App.Frontend.GUI.Request_Stop (F);
+   end Request_Stop;
+
+   function Stop_Pending
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean
+   is
+   begin
+      return F.Stop_Pending;
+   end Stop_Pending;
+
+   function Root_Status_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String
+   is
+   begin
+      return Status_Text (F);
+   end Root_Status_Text;
+
+   function Conversation_Step_Open
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean
+   is
+   begin
+      return
+        Coyote_GUI.Conversation_Stack.Testing.Step_Open (F.Stack);
+   end Conversation_Step_Open;
+
+   function Conversation_Completed
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean
+   is
+   begin
+      return
+        Coyote_GUI.Conversation_Stack.Testing.Is_Completed (F.Stack);
+   end Conversation_Completed;
+
 end Coyote_App.Frontend.GUI.Testing;

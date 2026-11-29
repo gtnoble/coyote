@@ -764,7 +764,7 @@ package body LLM.Providers.OpenAI_Completions is
       end loop;
    end Process_Tool_Calls;
 
-   procedure Finalize_Message
+   procedure Close_Blocks
      (State : in out Response_State; Handler : LLM.Providers.Event_Handler)
    is
    begin
@@ -795,6 +795,13 @@ package body LLM.Providers.OpenAI_Completions is
             end if;
          end;
       end loop;
+   end Close_Blocks;
+
+   procedure Finalize_Message
+     (State : in out Response_State; Handler : LLM.Providers.Event_Handler)
+   is
+   begin
+      Close_Blocks (State, Handler);
 
       Emit_Message_End
         (Handler   => Handler,
@@ -1114,6 +1121,9 @@ package body LLM.Providers.OpenAI_Completions is
    exception
       when others =>
          if not End_Event_Sent then
+            --  Close open stream blocks first so the presentation layer
+            --  can finalize before it receives the terminal event.
+            Close_Blocks (State, Handler);
             Emit_Agent_End (Handler);
          end if;
          raise;

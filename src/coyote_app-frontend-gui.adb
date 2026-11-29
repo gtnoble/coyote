@@ -2211,6 +2211,7 @@ package body Coyote_App.Frontend.GUI is
          when Complete_Request =>
             F.Stack.Complete_Request
               (Coyote_GUI.Completion_Status (U.C_Status), U.Occurred_At);
+            F.Stop_Pending := False;
             if Is_Local_Agent (F, To_String (U.Runtime_Agent_Id)) then
                case U.C_Status is
                   when Coyote_GUI.Completed =>
@@ -2518,7 +2519,28 @@ package body Coyote_App.Frontend.GUI is
       Runtime_Id : constant String := To_String (U.Runtime_Agent_Id);
       Selected   : constant String := To_String (F.Selected_Agent_Id);
    begin
-      if U.Kind = Coyote_GUI.Rpc_Frame then
+      --  A Stop click cancels the visible stream at once: trailing
+      --  streamed fragments, block finalizers, and their queued step and
+      --  status footers are dropped once the turn is known to have ended.
+      --  The completion, notice, and mode updates that mark the end of the
+      --  turn clear Stop_Pending and restore normal delivery. Only the
+      --  local agent stream (tagged with the root runtime id) is
+      --  suppressed; worker status mirrors keep their delivery.
+      if F.Stop_Pending
+        and then Runtime_Id = To_String (F.Root_Agent_Id)
+        and then U.Kind in Coyote_GUI.Append_Text
+                        | Coyote_GUI.End_Text_Block
+                        | Coyote_GUI.End_Response
+                        | Coyote_GUI.End_Step
+                        | Coyote_GUI.Append_Thinking
+                        | Coyote_GUI.End_Thinking
+                        | Coyote_GUI.Set_Status
+                        | Coyote_GUI.Set_Context_Progress
+                        | Coyote_GUI.Append_Turn_Footer
+                        | Coyote_GUI.Append_Action_Strip
+      then
+         Retain_Update (F, U);
+      elsif U.Kind = Coyote_GUI.Rpc_Frame then
          Apply_RPC_Frame (F, U);
       elsif U.Kind in Coyote_GUI.Reset_Agents | Coyote_GUI.Set_Session_Identity
         | Coyote_GUI.Resume_Canvas | Coyote_GUI.Canvas_Model
@@ -2812,17 +2834,42 @@ package body Coyote_App.Frontend.GUI is
       Gtk.Main.Main_Quit;
    end On_Quit_Activate;
 
+   --  ── Stop request ───────────────────────────────────────────────────────
+
+   procedure Request_Stop (F : in out Instance) is
+   begin
+      if Selected_Is_Local then
+         --  The click runs on the GTK task, so it can act on the visible
+         --  conversation immediately: close the open thinking or text
+         --  section, flush its decoder tail, end the step, and report the
+         --  stopping state. Apply_Update suppresses trailing queued stream
+         --  fragments while Stop_Pending is set. Agent_Abort_Request then
+         --  aborts the HTTP stream; the queued completion and mode
+         --  updates report the final state.
+         if To_String (F.Selected_Agent_Id)
+           = To_String (F.Root_Agent_Id)
+         then
+            F.Stop_Pending := True;
+            F.Stack.End_Thinking;
+            F.Stack.End_Step;
+            Set_Agent_Status (F, To_String (F.Root_Agent_Id), "stopping");
+            Set_Root_Agent_Status (F, "stopping");
+            Set_Root_Registry_Status (F, Coyote_App.Agent_Registry.Running);
+            Apply_Agent_Menu_Sensitivity (F);
+         end if;
+         F.Agent_Sess.Request_Abort;
+      else
+         Send_Selected_RPC_Command (Coyote_App.Agent_RPC.Stop);
+      end if;
+   end Request_Stop;
+
    procedure On_Stop_Activate
      (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
    is
       pragma Unreferenced (Self);
    begin
       if Current_Frontend /= null then
-         if Selected_Is_Local then
-            Current_Frontend.Agent_Sess.Request_Abort;
-         else
-            Send_Selected_RPC_Command (Coyote_App.Agent_RPC.Stop);
-         end if;
+         Request_Stop (Current_Frontend.all);
       end if;
    end On_Stop_Activate;
 
@@ -2832,11 +2879,7 @@ package body Coyote_App.Frontend.GUI is
       pragma Unreferenced (Self);
    begin
       if Current_Frontend /= null then
-         if Selected_Is_Local then
-            Current_Frontend.Agent_Sess.Request_Abort;
-         else
-            Send_Selected_RPC_Command (Coyote_App.Agent_RPC.Stop);
-         end if;
+         Request_Stop (Current_Frontend.all);
       end if;
    end On_Stop_Btn_Clicked;
 

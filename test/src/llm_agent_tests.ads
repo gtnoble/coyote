@@ -93,6 +93,11 @@ package LLM_Agent_Tests is
    --  Was_Aborted on the Agent_End_Event.
    procedure Test_Stop_While_Paused (T : in out Test);
 
+   --  A Stop while the provider is still thinking closes the thinking
+   --  block through the abort unwind, reports Was_Aborted, and does not
+   --  persist a partial assistant record.
+   procedure Test_Abort_During_Thinking (T : in out Test);
+
    --  ── Sandbox ──────────────────────────────────────────────────────────
 
    --  Set_Sandbox_Profile stores the profile; Current_Sandbox returns it.

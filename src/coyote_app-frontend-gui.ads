@@ -251,6 +251,11 @@ private
    procedure Apply_RPC_Frame (F : in out Instance; U : Coyote_GUI.Update);
    procedure Apply_Update (F : in out Instance; U : Coyote_GUI.Update);
 
+   --  Handle a Stop request from the Agent menu or Stop button. A local
+   --  selection closes the visible stream sections and reports "stopping"
+   --  immediately on the GTK task before requesting the agent abort.
+   procedure Request_Stop (F : in out Instance);
+
    protected type Session_Reference is
       procedure Set (Value : access LLM.Agent.Session);
       procedure Request_Abort;
@@ -383,6 +388,11 @@ private
       Smooth_Zoom_Accumulator : Gdouble                      := 0.0;
       --  True after Shift+F1 until the next click selects a help target.
       Help_Mode               : Boolean                      := False;
+      --  Set on the GTK task when the user requests Stop, cleared when the
+      --  turn ends. The queue drain suppresses trailing streamed content
+      --  and finalize updates while it is set, so a Stop click stops the
+      --  visible thinking or text stream immediately.
+      Stop_Pending            : Boolean                      := False;
    end record;
 
 end Coyote_App.Frontend.GUI;
