@@ -144,6 +144,14 @@ package Coyote_App.Frontend.GUI is
       Turn_N :        Positive;
       Step_N :        Natural := 0);
 
+   --  Mark the next conversation viewport adjustment change as coming from
+   --  a user scroll or keyboard navigation gesture (wheel, touchpad, j/k/g
+   --  moves).  The change then updates the auto-scroll preference: ending
+   --  away from the bottom turns auto-scroll off, ending at the bottom
+   --  turns it on.  Adjustment changes not preceded by this call (streaming,
+   --  replay, follow-mode snaps) leave the preference untouched.
+   procedure Note_Viewport_Gesture (F : in out Instance);
+
    overriding procedure Append_Notice
      (F    : in out Instance;
       Kind :        Coyote_App.Frontend.Notice_Kind;
@@ -378,11 +386,18 @@ private
       Providers_Item      : Gtk.Menu_Item.Gtk_Menu_Item;
       Current_Mode : Coyote_App.Frontend.Run_Mode := Coyote_App.Frontend.Idle;
       Agent_Sess              : Session_Reference;
-      --  Auto-scroll: when True, the conversation view snaps to the bottom
-      --  whenever its adjustment changes (new content arrives).  Toggled
-      --  via View → Auto-scroll check menu item.  Enabled by default.
+      --  Auto-scroll preference: when True, the conversation view follows
+      --  new content at the bottom.  Controlled by the View > Auto-scroll
+      --  check menu item and by user scroll gestures (scrolling away from
+      --  the bottom turns it off; returning to the bottom turns it on).
+      --  The stack applies it through Conversation_Stack.Set_Following and
+      --  refuses to snap during an action-button press so clicks survive
+      --  content motion (PCR-162).  Enabled by default.
       Auto_Scroll             : Boolean                      := True;
       Auto_Scroll_Item        : Gtk.Check_Menu_Item.Gtk_Check_Menu_Item;
+      --  Set around user viewport gestures (wheel, keyboard moves) so the
+      --  resulting adjustment change can update the auto-scroll state.
+      Scroll_Gesture          : Boolean                      := False;
       Agents_Window_Item      : Gtk.Check_Menu_Item.Gtk_Check_Menu_Item;
       Zoom_Level              : Integer                      := 0;
       Smooth_Zoom_Accumulator : Gdouble                      := 0.0;

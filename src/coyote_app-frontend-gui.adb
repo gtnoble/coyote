@@ -1710,6 +1710,7 @@ package body Coyote_App.Frontend.GUI is
          F.Search_Previous_Focus := F.Win.Get_Focus;
       end if;
       F.Search_Row.Set_Visible (True);
+      F.Stack.Set_Searching (True);
       F.Search_Entry.Grab_Focus;
       F.Search_Entry.Select_Region (0, -1);
       Update_Search (F);
@@ -1726,6 +1727,7 @@ package body Coyote_App.Frontend.GUI is
       F.Search_Entry.Set_Text ("");
       F.Search_Count.Set_Text ("");
       F.Search_Row.Set_Visible (False);
+      F.Stack.Set_Searching (False);
       if Previous_Focus /= null then
          Previous_Focus.Grab_Focus;
       elsif F.Prompt_View /= null then
@@ -1953,30 +1955,61 @@ package body Coyote_App.Frontend.GUI is
 
    --  ── Signal handlers for conversation-scroll follow mode ───────────────
 
+   --  Single control point for the auto-scroll preference; defined with
+   --  the menu handlers below.
+   procedure Set_Auto_Scroll (F : in out Instance; Enabled : Boolean);
+
    --  Called after GTK recomputes the text-view layout and updates the
-   --  vadjustment upper bound.  When follow mode is active, snap the
-   --  viewport to the new bottom so streaming text stays in view.
+   --  vadjustment upper bound.  The stack snaps to the bottom when follow
+   --  mode permits it: the auto-scroll preference is on, no search is
+   --  navigating, and no action-button press is in progress.  Suppressing
+   --  snaps during a press keeps content motion from destroying the click
+   --  gesture (PCR-162).
    procedure On_Stack_Adj_Changed
      (Self : access Gtk.Adjustment.Gtk_Adjustment_Record'Class)
    is
       pragma Unreferenced (Self);
    begin
-      if Current_Frontend = null
-        or else not Current_Frontend.Auto_Scroll
-        or else (Current_Frontend.Search_Row /= null
-                 and then Current_Frontend.Search_Row.Get_Visible)
-      then
+      if Current_Frontend = null then
          return;
       end if;
-      declare
-         Adj    : constant Gtk.Adjustment.Gtk_Adjustment :=
-           Current_Frontend.Stack.Widget.Get_Vadjustment;
-         Target : constant Gdouble                       :=
-           Gdouble'Max (Adj.Get_Upper - Adj.Get_Page_Size, 0.0);
-      begin
-         Adj.Set_Value (Target);
-      end;
+      Current_Frontend.Stack.Scroll_To_End;
    end On_Stack_Adj_Changed;
+
+   procedure Note_Viewport_Gesture (F : in out Instance) is
+   begin
+      F.Scroll_Gesture := True;
+   end Note_Viewport_Gesture;
+
+   --  Follow-mode bookkeeping for viewport motion.  A user gesture (wheel,
+   --  touchpad, keyboard move) adopts the reached position: ending away
+   --  from the bottom turns auto-scroll off so the view stops snapping
+   --  while the user reads, and ending at the bottom turns it back on.
+   --  Un-commanded motion away from the bottom (for example a scrollbar
+   --  drag) also disengages auto-scroll, so the fold never moves under a
+   --  reader or a click in progress; un-commanded motion that ends at the
+   --  bottom (follow-mode snaps, clamping after shrink) leaves the
+   --  preference alone.
+   procedure On_Stack_Adj_Value_Changed
+     (Self : access Gtk.Adjustment.Gtk_Adjustment_Record'Class)
+   is
+      pragma Unreferenced (Self);
+      Adj       : Gtk.Adjustment.Gtk_Adjustment;
+      At_Bottom : Boolean;
+   begin
+      if Current_Frontend = null then
+         return;
+      end if;
+      Adj := Current_Frontend.Stack.Widget.Get_Vadjustment;
+      At_Bottom :=
+        Adj.Get_Value + Adj.Get_Page_Size >= Adj.Get_Upper - 0.5;
+      if Current_Frontend.Scroll_Gesture then
+         Current_Frontend.Scroll_Gesture := False;
+         Set_Auto_Scroll (Current_Frontend.all, At_Bottom);
+      elsif not At_Bottom then
+         Set_Auto_Scroll (Current_Frontend.all, False);
+      end if;
+   end On_Stack_Adj_Value_Changed;
 
    procedure Prompt_Tool_Abort_Message
      (Tool_Id : String; Message : out Unbounded_String; Accepted : out Boolean)
@@ -2510,9 +2543,8 @@ package body Coyote_App.Frontend.GUI is
             Gtk.Main.Main_Quit;
       end case;
 
-      if F.Auto_Scroll then
-         F.Stack.Scroll_To_End;
-      end if;
+      --  Follow mode and gesture state live in the stack (PCR-162).
+      F.Stack.Scroll_To_End;
    end Apply_Update_Visible;
 
    procedure Apply_Update (F : in out Instance; U : Coyote_GUI.Update) is
@@ -4418,12 +4450,24 @@ package body Coyote_App.Frontend.GUI is
       end if;
    end On_Render_Markdown_Toggled;
 
+   --  Single control point for the auto-scroll preference: keeps the
+   --  stack's follow mode, the mirror field and the View menu check in
+   --  agreement regardless of which one the user changed.
+   procedure Set_Auto_Scroll (F : in out Instance; Enabled : Boolean) is
+   begin
+      F.Auto_Scroll := Enabled;
+      F.Stack.Set_Following (Enabled);
+      if F.Auto_Scroll_Item.Get_Active /= Enabled then
+         F.Auto_Scroll_Item.Set_Active (Enabled);
+      end if;
+   end Set_Auto_Scroll;
+
    procedure On_Auto_Scroll_Toggled
      (Self : access Gtk.Check_Menu_Item.Gtk_Check_Menu_Item_Record'Class)
    is
    begin
       if Current_Frontend /= null then
-         Current_Frontend.Auto_Scroll := Self.Get_Active;
+         Set_Auto_Scroll (Current_Frontend.all, Self.Get_Active);
       end if;
    end On_Auto_Scroll_Toggled;
 
@@ -4560,9 +4604,15 @@ package body Coyote_App.Frontend.GUI is
       Changed : Boolean;
       Steps   : Integer          := 0;
    begin
-      if Current_Frontend = null
-        or else (Event.State and Gdk.Types.Control_Mask) = 0
-      then
+      if Current_Frontend = null then
+         return False;
+      end if;
+      if (Event.State and Gdk.Types.Control_Mask) = 0 then
+         --  Plain wheel/touchpad scrolling reads the transcript.  Arm the
+         --  follow-mode check so the resulting adjustment change either
+         --  turns auto-scroll off (scrolled away from the bottom) or on
+         --  (scrolled back to the bottom).
+         Note_Viewport_Gesture (Current_Frontend.all);
          return False;
       end if;
 
@@ -4636,20 +4686,24 @@ package body Coyote_App.Frontend.GUI is
 
       if Current_Frontend.Stack.Has_Focus then
          if Plain and then Event.Keyval = Gdk.Types.Keysyms.GDK_LC_j then
+            Note_Viewport_Gesture (Current_Frontend.all);
             Current_Frontend.Stack.Move_Viewport
               (Coyote_GUI.Navigation.Line_Down);
             return True;
          elsif Plain and then Event.Keyval = Gdk.Types.Keysyms.GDK_LC_k then
+            Note_Viewport_Gesture (Current_Frontend.all);
             Current_Frontend.Stack.Move_Viewport
               (Coyote_GUI.Navigation.Line_Up);
             return True;
          elsif Plain and then Event.Keyval = Gdk.Types.Keysyms.GDK_LC_g then
+            Note_Viewport_Gesture (Current_Frontend.all);
             Current_Frontend.Stack.Move_Viewport
               (Coyote_GUI.Navigation.To_Top);
             return True;
          elsif (Mods and (Gdk.Types.Control_Mask or Gdk.Types.Mod1_Mask)) = 0
            and then Event.Keyval = Gdk.Types.Keysyms.GDK_G
          then
+            Note_Viewport_Gesture (Current_Frontend.all);
             Current_Frontend.Stack.Move_Viewport
               (Coyote_GUI.Navigation.To_Bottom);
             return True;
@@ -4657,6 +4711,7 @@ package body Coyote_App.Frontend.GUI is
            and then Event.Keyval = Gdk.Types.Keysyms.GDK_LC_d
            and then (Mods and Gdk.Types.Control_Mask) /= 0
          then
+            Note_Viewport_Gesture (Current_Frontend.all);
             Current_Frontend.Stack.Move_Viewport
               (Coyote_GUI.Navigation.Page_Down);
             return True;
@@ -4664,6 +4719,7 @@ package body Coyote_App.Frontend.GUI is
            and then Event.Keyval = Gdk.Types.Keysyms.GDK_LC_u
            and then (Mods and Gdk.Types.Control_Mask) /= 0
          then
+            Note_Viewport_Gesture (Current_Frontend.all);
             Current_Frontend.Stack.Move_Viewport
               (Coyote_GUI.Navigation.Page_Up);
             return True;
@@ -5364,6 +5420,7 @@ package body Coyote_App.Frontend.GUI is
            F.Stack.Widget.Get_Vadjustment;
       begin
          Adj.On_Changed (On_Stack_Adj_Changed'Access);
+         Adj.On_Value_Changed (On_Stack_Adj_Value_Changed'Access);
       end;
 
       F.Stack.Widget.On_Scroll_Event (On_Stack_Scroll'Access);

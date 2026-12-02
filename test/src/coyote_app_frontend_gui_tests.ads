@@ -46,6 +46,10 @@ package Coyote_App_Frontend_GUI_Tests is
    --  turn-end updates restore normal delivery.
    procedure Test_Stop_During_Thinking_Ends_Stream (T : in out Test);
 
+   --  PCR-162: the auto-scroll preference follows user viewport gestures
+   --  and stays authoritative through the View menu check.
+   procedure Test_Auto_Scroll_Adopts_User_Gestures (T : in out Test);
+
    procedure Test_Product_Information_Icon (T : in out Test);
 
    procedure Test_Sandbox_Profiles_Menu (T : in out Test);

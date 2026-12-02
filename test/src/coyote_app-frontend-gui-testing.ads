@@ -5,7 +5,10 @@
 with Ada.Real_Time;
 with Coyote_App.Agent_RPC;
 with Coyote_GUI;
+with Gtk.Adjustment;
 with Gtk.Box;
+with Gtk.Button;
+with Gtk.Check_Menu_Item;
 with Gtk.Dialog;
 with Gtk.Image;
 with Gtk.Menu_Item;
@@ -206,6 +209,28 @@ package Coyote_App.Frontend.GUI.Testing is
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
 
    function Conversation_Completed
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
+   --  Auto-scroll preference and its View menu check (PCR-162).
+   function Auto_Scroll
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
+   function Auto_Scroll_Item
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Check_Menu_Item.Gtk_Check_Menu_Item;
+
+   --  Outer conversation viewport adjustment (PCR-162).
+   function Conversation_Vadjustment
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Adjustment.Gtk_Adjustment;
+
+   --  The Index'th Fork button in the conversation (PCR-162).
+   function Conversation_Fork_Button
+     (F     : Coyote_App.Frontend.GUI.Instance;
+      Index : Positive := 1) return Gtk.Button.Gtk_Button;
+
+   --  The conversation stack's follow-mode state (PCR-162).
+   function Conversation_Following
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
 
 end Coyote_App.Frontend.GUI.Testing;

@@ -84,6 +84,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
    use type Ada.Real_Time.Time;
    use type Ada.Real_Time.Time_Span;
    use type Gdk.Pixbuf.Gdk_Pixbuf;
+   use type Gdk.Event.Gdk_Event_Type;
    use type Coyote_GUI.Math_Element.Instance_Access;
    use type Ada.Directories.File_Size;
    use type GNAT.OS_Lib.File_Descriptor;
@@ -125,6 +126,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
    end On_Inline_View_Destroy;
 
    Fork_Called : Boolean  := False;
+   Fork_Calls  : Natural  := 0;
    Fork_UUID   : Unbounded_String;
    Fork_Turn   : Positive := 1;
    Fork_Step   : Natural  := 0;
@@ -133,6 +135,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
    is
    begin
       Fork_Called := True;
+      Fork_Calls  := Fork_Calls + 1;
       Fork_UUID   := To_Unbounded_String (UUID);
       Fork_Turn   := Turn_N;
       Fork_Step   := Step_N;
@@ -4009,6 +4012,260 @@ package body Coyote_GUI_Conversation_Stack_Tests is
    package Coyote_GUI_Conversation_Stack_Caller is new AUnit.Test_Caller
      (Coyote_GUI_Conversation_Stack_Tests.Test);
 
+   --  PCR-162: follow mode snaps only when it is engaged, no search is
+   --  navigating, and no action-button press is in progress.
+   procedure Test_Follow_Mode_Guards_Snapping (T : in out Test) is
+      Adj    : Gtk.Adjustment.Gtk_Adjustment;
+      Bottom : Glib.Gdouble;
+
+      function At_Bottom return Boolean is
+      begin
+         return abs (Adj.Get_Value - Bottom) < 0.5;
+      end At_Bottom;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      T.Parent.Set_Default_Size (640, 240);
+      T.Parent.Show_All;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      for Line in 1 .. 30 loop
+         Append_Text
+           (T.Stack.all,
+            "Filler conversation line for scrolling with enough words "
+            & "to wrap at narrow widths and push the fold below the "
+            & "viewport for the gesture assertions. ");
+      end loop;
+      End_Text_Block (T.Stack.all);
+      Drain_Gtk_Events;
+      Adj := Viewport_Adjustment (T.Stack.all);
+      Assert
+        (Adj.Get_Upper - Adj.Get_Page_Size > 0.0,
+         "fixture content extends below the conversation fold");
+      Bottom := Adj.Get_Upper - Adj.Get_Page_Size;
+      if Bottom < 0.0 then
+         Bottom := 0.0;
+      end if;
+
+      Set_Following (T.Stack.all, True);
+      Assert (Following (T.Stack.all), "follow mode engages on request");
+      Adj.Set_Value (0.0);
+      Scroll_To_End (T.Stack.all);
+      Assert (At_Bottom, "follow mode snaps to the bottom when permitted");
+
+      Set_Following (T.Stack.all, False);
+      Adj.Set_Value (0.0);
+      Scroll_To_End (T.Stack.all);
+      Assert
+        (Adj.Get_Value = 0.0,
+         "detached follow mode leaves the viewport alone");
+
+      Set_Following (T.Stack.all, True);
+      Set_Searching (T.Stack.all, True);
+      Adj.Set_Value (0.0);
+      Scroll_To_End (T.Stack.all);
+      Assert (Adj.Get_Value = 0.0, "an active search holds the viewport");
+      Set_Searching (T.Stack.all, False);
+      Scroll_To_End (T.Stack.all);
+      Assert (At_Bottom, "closing the search restores snapping");
+   end Test_Follow_Mode_Guards_Snapping;
+
+   --  PCR-162: an action-button press freezes the fold so a click gesture
+   --  cannot be destroyed by content motion; drag-off still cancels.
+   procedure Test_Action_Press_Holds_Snap (T : in out Test) is
+      Button        : Gtk.Button.Gtk_Button;
+      Target        : Gtk.Widget.Gtk_Widget;
+      Adj           : Gtk.Adjustment.Gtk_Adjustment;
+      Bottom        : Glib.Gdouble;
+      Pressed_Inside : Boolean := False;
+
+      procedure Emit (Kind : Gdk.Event.Gdk_Event_Type) is
+         Handled : Boolean;
+         pragma Unreferenced (Handled);
+      begin
+         --  gtk_widget_event routes to the button's connected handlers but
+         --  does not run GtkButton's class handler, which is what completes
+         --  a real click.  The harness therefore completes the gesture the
+         --  way the class handler does: activation on a release that never
+         --  left the button, silent unpress after a leave (drag-off
+         --  cancel), and nothing after a broken grab.
+         case Kind is
+            when Gdk.Event.Button_Press =>
+               Pressed_Inside := True;
+               declare
+                  Event : aliased Gdk.Event.Gdk_Event_Button :=
+                    (The_Type => Kind, Window => Button.Get_Window,
+                     Send_Event => 1, Time => 1,
+                     X => 4.0, Y => 4.0, Axes => null,
+                     State => 0, Button => 1,
+                     Device => System.Null_Address,
+                     X_Root => 4.0, Y_Root => 4.0);
+               begin
+                  Handled := Target.Event (Gdk.Event.To_Event (Event'Access));
+               end;
+
+            when Gdk.Event.Button_Release =>
+               declare
+                  Event : aliased Gdk.Event.Gdk_Event_Button :=
+                    (The_Type => Kind, Window => Button.Get_Window,
+                     Send_Event => 1, Time => 1,
+                     X => 4.0, Y => 4.0, Axes => null,
+                     State => 0, Button => 1,
+                     Device => System.Null_Address,
+                     X_Root => 4.0, Y_Root => 4.0);
+               begin
+                  Handled := Target.Event (Gdk.Event.To_Event (Event'Access));
+               end;
+               if Pressed_Inside then
+                  Button.Clicked;
+               end if;
+               Pressed_Inside := False;
+
+            when Gdk.Event.Leave_Notify | Gdk.Event.Enter_Notify =>
+               declare
+                  Event : aliased Gdk.Event.Gdk_Event_Crossing :=
+                    (The_Type => Kind, Window => Button.Get_Window,
+                     Send_Event => 1, Subwindow => null, Time => 1,
+                     X => 4.0, Y => 4.0, X_Root => 4.0, Y_Root => 4.0,
+                     Mode => Gdk.Event.Crossing_Normal,
+                     Detail => Gdk.Event.Notify_Nonlinear,
+                     Focus => False, State => 0);
+               begin
+                  Handled :=
+                    Target.Event (Gdk.Event.From_Address (Event'Address));
+               end;
+               if Kind = Gdk.Event.Leave_Notify then
+                  Pressed_Inside := False;
+               end if;
+
+            when others =>
+               declare
+                  Event : aliased Gdk.Event.Gdk_Event_Grab_Broken :=
+                    (The_Type => Gdk.Event.Grab_Broken,
+                     Window => Button.Get_Window,
+                     Send_Event => 1,
+                     Keyboard => False, Implicit => False,
+                     Grab_Window => null);
+               begin
+                  Handled :=
+                    Target.Event (Gdk.Event.From_Address (Event'Address));
+               end;
+               Pressed_Inside := False;
+         end case;
+      end Emit;
+
+      function At_Bottom return Boolean is
+      begin
+         return abs (Adj.Get_Value - Bottom) < 0.5;
+      end At_Bottom;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Fork_Calls := 0;
+      Set_Fork_Handler (T.Stack.all, Capture_Fork'Access);
+      T.Parent.Set_Default_Size (640, 240);
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response above the fork action");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer (T.Stack.all, "footer", Final_Footer);
+      Append_Fork_Action (T.Stack.all, "", "session-162", 2, 1);
+      for Line in 1 .. 30 loop
+         Append_Text
+           (T.Stack.all,
+            "Filler conversation line for scrolling with enough words "
+            & "to wrap at narrow widths and push the fold below the "
+            & "viewport for the gesture assertions. ");
+      end loop;
+      End_Text_Block (T.Stack.all);
+      T.Parent.Show_All;
+      Drain_Gtk_Events;
+      Button := Fork_Button (T.Stack.all);
+      Assert (Button /= null, "the fork strip provides its Fork button");
+      Target := Gtk.Widget.Gtk_Widget (Button);
+      Adj    := Viewport_Adjustment (T.Stack.all);
+      Assert
+        (Adj.Get_Upper - Adj.Get_Page_Size > 0.0,
+         "fixture content extends below the conversation fold");
+      Bottom := Adj.Get_Upper - Adj.Get_Page_Size;
+      if Bottom < 0.0 then
+         Bottom := 0.0;
+      end if;
+
+      Set_Following (T.Stack.all, True);
+      Emit (Gdk.Event.Button_Press);
+      Assert (Snap_Held (T.Stack.all), "press registers the snap hold");
+      Adj.Set_Value (0.0);
+      Scroll_To_End (T.Stack.all);
+      Assert
+        (Adj.Get_Value = 0.0,
+         "follow mode holds still while a button press is in progress");
+
+      --  A release that never left the button completes the activation and
+      --  re-enables snapping for the next layout pass.
+      Emit (Gdk.Event.Button_Release);
+      Assert (Fork_Calls = 1, "the completed gesture activates the Fork");
+      Scroll_To_End (T.Stack.all);
+      Assert (At_Bottom, "release restores snapping");
+
+      --  Drag-off cancels the activation but must not hold the fold.
+      Emit (Gdk.Event.Button_Press);
+      Adj.Set_Value (0.0);
+      Emit (Gdk.Event.Leave_Notify);
+      Emit (Gdk.Event.Button_Release);
+      Assert (Fork_Calls = 1, "a release outside the button cancels cleanly");
+      Scroll_To_End (T.Stack.all);
+      Assert (At_Bottom, "a cancelled gesture restores snapping");
+
+      --  A lost grab releases the hold instead of blocking snaps forever.
+      Emit (Gdk.Event.Button_Press);
+      Adj.Set_Value (0.0);
+      Emit (Gdk.Event.Grab_Broken);
+      Scroll_To_End (T.Stack.all);
+      Assert (At_Bottom, "a broken grab restores snapping");
+   end Test_Action_Press_Holds_Snap;
+
+   --  PCR-162: every fork strip owns its own button and payload.
+   procedure Test_Fork_Buttons_Are_Per_Strip (T : in out Test) is
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Fork_Calls := 0;
+      Set_Fork_Handler (T.Stack.all, Capture_Fork'Access);
+      T.Parent.Set_Default_Size (640, 480);
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "first response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer (T.Stack.all, "step", Step_Footer);
+      Append_Fork_Action (T.Stack.all, "", "session-strips", 2, 1);
+      Append_Text (T.Stack.all, "second response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer (T.Stack.all, "final", Final_Footer);
+      Append_Fork_Action (T.Stack.all, "", "session-strips", 3, 0);
+      T.Parent.Show_All;
+      Drain_Gtk_Events;
+
+      Assert
+        (Fork_Button_Count (T.Stack.all) = 2,
+         "each fork strip contributes its own Fork button");
+      Assert
+        (Fork_Button (T.Stack.all, 1) /= Fork_Button (T.Stack.all, 2),
+         "fork strips keep distinct button instances");
+
+      Fork_Button (T.Stack.all, 1).Clicked;
+      Assert (Fork_Calls = 1, "the first strip button activates once");
+      Assert (To_String (Fork_UUID) = "session-strips",
+              "the first strip carries its fork session");
+      Assert (Fork_Turn = 2 and then Fork_Step = 1,
+              "the first strip carries its turn and step");
+
+      Fork_Button (T.Stack.all, 2).Clicked;
+      Assert (Fork_Calls = 2, "the second strip button activates once");
+      Assert (Fork_Turn = 3 and then Fork_Step = 0,
+              "the second strip carries its own turn and step");
+   end Test_Fork_Buttons_Are_Per_Strip;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
@@ -4329,6 +4586,21 @@ package body Coyote_GUI_Conversation_Stack_Tests is
            ("Coyote.GUI.Conversation_Stack clears queued image work",
             Coyote_GUI_Conversation_Stack_Tests
               .Test_Clear_With_Queued_Inline_Image'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack gates follow-mode snapping",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Follow_Mode_Guards_Snapping'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack holds snaps for click gestures",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Action_Press_Holds_Snap'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack keeps fork buttons per strip",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Fork_Buttons_Are_Per_Strip'Access));
       return Result;
    end Suite;
 

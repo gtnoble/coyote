@@ -8,7 +8,11 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with Coyote_Temp_Files;
 with GNAT.OS_Lib;
+with Gdk.Device;
+with Gdk.Display;
+with Gdk.Event;
 with Gdk.Pixbuf;
+with Gdk.Seat;
 with Cairo.Surface;
 with Coyote_Canvas.Tiles;
 with Gdk.RGBA;
@@ -29,6 +33,7 @@ with Coyote_Renderer.Markup;
 with Coyote_Renderer.Tables;
 with Glib;                  use Glib;
 with Glib.Main;
+with Glib.Values;
 with Glib.Convert;
 with Glib.Error;
 with Gtk.Adjustment;
@@ -72,6 +77,9 @@ package body Coyote_GUI.Conversation_Stack is
    use type Gtk.Text_Mark.Gtk_Text_Mark;
    use type Gtk.Text_View.Gtk_Text_View;
    use type Gtk.Widget.Gtk_Widget;
+   use type Gtk.Button.Gtk_Button;
+   use type Gdk.Event.Gdk_Event;
+   use type Gdk.Event.Gdk_Event_Type;
    use type Ada.Containers.Count_Type;
    use type Gdk.Pixbuf.Gdk_Pixbuf;
    use type GNAT.OS_Lib.File_Descriptor;
@@ -92,6 +100,120 @@ package body Coyote_GUI.Conversation_Stack is
 
    package Tool_Time_Sources is new Glib.Main.Generic_Sources
      (Instance_Access);
+
+   --  ── Action-button click protection ──────────────────────────────────
+   --
+   --  Transcript action buttons (Fork, Canvas and abort actions) can sit
+   --  near the moving fold while content streams or session history is
+   --  replayed.  Follow-mode snapping teleports the content under the
+   --  pointer between press and release, and GTK then cancels the click
+   --  activation: the press reaches the button but no "clicked" is emitted
+   --  (PCR-162).  Every action button therefore reports its gesture here,
+   --  and Scroll_To_End refuses to snap while a press is in progress, so
+   --  the content holds still for the whole gesture.  Button activation
+   --  itself is left to GTK; drag-off-to-cancel semantics are preserved.
+
+   Press_Watchdog_Ms : constant := 5_000;
+
+   --  The single conversation stack this widget tree belongs to.  Typed
+   --  GTK event callbacks carry no user data, so gesture state is resolved
+   --  through this back-pointer (set in Create, cleared on destroy).
+   Current_Stack : Instance_Access := null;
+
+   procedure End_Press (C : in out Instance) is
+   begin
+      C.Press_Button := null;
+      if C.Press_Timer_Id /= 0 then
+         if Glib.Main.Find_Source_By_Id (C.Press_Timer_Id) /= null then
+            Glib.Main.Remove (C.Press_Timer_Id);
+         end if;
+         C.Press_Timer_Id := 0;
+      end if;
+   end End_Press;
+
+   function On_Press_Watchdog (C : Instance_Access) return Boolean is
+   begin
+      --  A press whose release was lost (destroyed widget, broken grab)
+      --  must not suppress snapping forever.
+      if C /= null then
+         C.Press_Timer_Id := 0;
+         End_Press (C.all);
+      end if;
+      return False;
+   exception
+      when others =>
+         return False;
+   end On_Press_Watchdog;
+
+   function On_Action_Button_Event
+     (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
+      Event  : Gdk.Event.Gdk_Event_Button) return Boolean
+   is
+      C : constant Instance_Access := Current_Stack;
+   begin
+      if C = null then
+         return False;
+      end if;
+      case Event.The_Type is
+         when Gdk.Event.Button_Press =>
+            if Event.Button /= 1 then
+               return False;
+            end if;
+            End_Press (C.all);
+            C.Press_Button := Gtk.Button.Gtk_Button (Widget);
+            C.Press_Timer_Id := Tool_Time_Sources.Timeout_Add
+              (Press_Watchdog_Ms, On_Press_Watchdog'Access, C);
+
+         when Gdk.Event.Button_Release =>
+            if Event.Button /= 1
+              or else Gtk.Button.Gtk_Button (Widget) /= C.Press_Button
+            then
+               return False;
+            end if;
+            --  The class handler completes and cleans up the gesture after
+            --  us (clicking, or drag-off cancelling); clearing the press
+            --  here re-enables follow-mode snapping for the next layout
+            --  pass without disturbing the activation.
+            End_Press (C.all);
+
+         when others =>
+            null;
+      end case;
+      return False;
+   exception
+      when others =>
+         if Current_Stack /= null then
+            End_Press (Current_Stack.all);
+         end if;
+         return False;
+   end On_Action_Button_Event;
+
+   function On_Action_Grab_Broken
+     (Widget : access Gtk.Widget.Gtk_Widget_Record'Class;
+      Event  : Gdk.Event.Gdk_Event_Grab_Broken) return Boolean
+   is
+      pragma Unreferenced (Event);
+      C : constant Instance_Access := Current_Stack;
+   begin
+      if C /= null
+        and then Gtk.Button.Gtk_Button (Widget) = C.Press_Button
+      then
+         End_Press (C.all);
+      end if;
+      return False;
+   exception
+      when others =>
+         return False;
+   end On_Action_Grab_Broken;
+
+   procedure Protect_Action_Button
+     (Button : Gtk.Button.Gtk_Button)
+   is
+   begin
+      Button.On_Button_Press_Event (On_Action_Button_Event'Access);
+      Button.On_Button_Release_Event (On_Action_Button_Event'Access);
+      Button.On_Grab_Broken_Event (On_Action_Grab_Broken'Access);
+   end Protect_Action_Button;
 
    procedure Cancel_Capture (C : in out Instance) is
    begin
@@ -929,6 +1051,7 @@ package body Coyote_GUI.Conversation_Stack is
       if C.Scroll /= null then
          return;
       end if;
+      Current_Stack := C'Unchecked_Access;
       C.Main_Window := Gtk.Window.Gtk_Window (Main_Window);
       Gtk.Scrolled_Window.Gtk_New (C.Scroll);
       C.Scroll.Set_Policy (Gtk.Enums.Policy_Never, Gtk.Enums.Policy_Automatic);
@@ -1022,6 +1145,7 @@ package body Coyote_GUI.Conversation_Stack is
           Feedback => Feedback));
       Tool_Value.Card_Box.Pack_Start (Button, False, False, 0);
       Tool_Value.Card_Box.Pack_Start (Feedback, False, False, 0);
+      Protect_Action_Button (Button);
       Button.Show;
    end Add_Tool_Image_Action;
 
@@ -1110,8 +1234,12 @@ package body Coyote_GUI.Conversation_Stack is
       pragma Unreferenced (Widget);
    begin
       if C /= null then
+         End_Press (C.all);
          Cancel_Capture (C.all);
          Stop_Tool_Timer (C.all);
+      end if;
+      if Current_Stack = C then
+         Current_Stack := null;
       end if;
    exception
       when others =>
@@ -1120,6 +1248,7 @@ package body Coyote_GUI.Conversation_Stack is
 
    procedure Clear (C : in out Instance) is
    begin
+      End_Press (C);
       Cancel_Capture (C);
       C.Response_Blocks.Clear;
       C.First_Response_Section := null;
@@ -1193,7 +1322,6 @@ package body Coyote_GUI.Conversation_Stack is
       C.Footer_Separator := null;
       C.Footer_Heading   := null;
       C.Footer_Label     := null;
-      C.Fork_Button      := null;
       Log (C, "cleared stack and invalidated callbacks");
    end Clear;
 
@@ -1678,6 +1806,7 @@ package body Coyote_GUI.Conversation_Stack is
          Capture_Callback.Connect
            (Button, "clicked", On_Capture_Clicked'Access,
             (C'Unchecked_Access, C.Response_Binding, C.Response_Blocks));
+         Protect_Action_Button (Button);
          Button.Show;
       end if;
       C.First_Response_Section := null;
@@ -1930,6 +2059,9 @@ package body Coyote_GUI.Conversation_Stack is
          Tool_Id => To_Unbounded_String (Tool_Id)));
       Action_Box.Pack_Start
         (Abort_Message_Button, Expand => False, Fill => False, Padding => 0);
+      Protect_Action_Button (Details);
+      Protect_Action_Button (Abort_Button);
+      Protect_Action_Button (Abort_Message_Button);
       C.Tool_Details.Append (Info);
       Detail_Callback.Connect
         (Details,
@@ -2244,6 +2376,7 @@ package body Coyote_GUI.Conversation_Stack is
       Button.Set_Name ("coyote-user-image-show");
       Revision_Buttons.Connect (Button, "clicked", Show_Revision'Access,
         (Image.Drawing_Id, Image.Revision_Id, Handler));
+      Protect_Action_Button (Button);
       Row.Pack_Start (Button, False, False, 0);
       C.Exchange.Pack_Start (Row, False, False, 2);
       Row.Show_All;
@@ -2257,8 +2390,9 @@ package body Coyote_GUI.Conversation_Stack is
       Step_N :        Natural)
    is
       pragma Unreferenced (Label);
-      Action_Box : Gtk.Box.Gtk_Box;
-      Point      : Gtk.Label.Gtk_Label;
+      Action_Box  : Gtk.Box.Gtk_Box;
+      Point       : Gtk.Label.Gtk_Label;
+      Fork_Button : Gtk.Button.Gtk_Button;
    begin
       if not C.Has_Exchange or else not C.Step_Open then
          return;
@@ -2271,21 +2405,25 @@ package body Coyote_GUI.Conversation_Stack is
       Point.Set_Xalign (0.0);
       Action_Box.Pack_Start
         (Point, Expand => True, Fill => True, Padding => 0);
-      Gtk.Button.Gtk_New (C.Fork_Button, "Fork");
-      C.Fork_Button.Set_Can_Focus (True);
-      C.Fork_Button.Set_Tooltip_Text
+      --  Each fork strip owns its button (PCR-162): the callback payload
+      --  carries the fork point, so every strip is independently clickable
+      --  and no stale single-button reference is kept.
+      Gtk.Button.Gtk_New (Fork_Button, "Fork");
+      Fork_Button.Set_Can_Focus (True);
+      Fork_Button.Set_Tooltip_Text
         ("Create a new session from turn " & Natural_Image (Turn_N)
          & (if Step_N > 0 then ", step " & Natural_Image (Step_N) else ""));
       Fork_Callback.Connect
-        (C.Fork_Button,
+        (Fork_Button,
          Gtk.Button.Signal_Clicked,
          On_Fork_Clicked'Access,
         (Handler => C.Fork_Callback,
           UUID   => To_Unbounded_String (UUID),
           Turn_N => Turn_N,
           Step_N => Step_N));
+      Protect_Action_Button (Fork_Button);
       Action_Box.Pack_End
-        (C.Fork_Button, Expand => False, Fill => False, Padding => 0);
+        (Fork_Button, Expand => False, Fill => False, Padding => 0);
       C.Step_Box.Pack_Start
         (Action_Box, Expand => False, Fill => True, Padding => 0);
       Show_Contents (C);
@@ -2576,9 +2714,31 @@ package body Coyote_GUI.Conversation_Stack is
       end if;
    end Focus_Search_Result;
 
+   procedure Set_Following (C : in out Instance; Enabled : Boolean) is
+   begin
+      C.Following := Enabled;
+   end Set_Following;
+
+   function Following (C : Instance) return Boolean is
+   begin
+      return C.Following;
+   end Following;
+
+   procedure Set_Searching (C : in out Instance; Active : Boolean) is
+   begin
+      C.Search_Active := Active;
+   end Set_Searching;
+
    procedure Scroll_To_End (C : in out Instance) is
    begin
-      if C.Scroll = null then
+      if C.Scroll = null
+        or else not C.Following
+        or else C.Search_Active
+        or else C.Press_Button /= null
+      then
+         --  Follow mode off (user reading or menu off), a search
+         --  navigating, or an action-button press in progress: leave the
+         --  viewport alone so nothing moves under the pointer (PCR-162).
          return;
       end if;
       declare

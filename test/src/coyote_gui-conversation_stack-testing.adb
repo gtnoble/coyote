@@ -15,6 +15,8 @@ package body Coyote_GUI.Conversation_Stack.Testing is
    use type Gtk.Text_Buffer.Gtk_Text_Buffer;
    use type Gtk.Widget.Gtk_Widget;
    use type Gtk.Widget.Widget_List.Glist;
+   use type Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+   use type Gtk.Button.Gtk_Button;
    use type Glib.Main.G_Source_Id;
    use type Glib.Main.G_Source;
 
@@ -652,12 +654,99 @@ package body Coyote_GUI.Conversation_Stack.Testing is
       return C.Footer_Label.Get_Selectable;
    end Footer_Summary_Selectable;
 
+   --  Collect every Fork-labelled button in the transcript widget tree in
+   --  display order (container children are kept in packing order).
+   procedure Collect_Fork_Buttons
+     (Root    : Gtk.Widget.Gtk_Widget;
+      Buttons : in out Gtk.Widget.Widget_List.Glist)
+   is
+      use Gtk.Widget.Widget_List;
+      Children : Glist;
+      Node     : Glist;
+   begin
+      if Root = null then
+         return;
+      end if;
+      if Root.all in Gtk.Button.Gtk_Button_Record'Class then
+         if Gtk.Button.Gtk_Button (Root).Get_Label = "Fork" then
+            Append (Buttons, Root);
+         end if;
+      end if;
+      if Root.all in Gtk.Container.Gtk_Container_Record'Class then
+         Children := Gtk.Container.Gtk_Container (Root).Get_Children;
+         Node     := First (Children);
+         while Node /= Null_List loop
+            Collect_Fork_Buttons (Get_Data (Node), Buttons);
+            Node := Next (Node);
+         end loop;
+         Free (Children);
+      end if;
+   end Collect_Fork_Buttons;
+
+   function Fork_Button_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural
+   is
+      use Gtk.Widget.Widget_List;
+      Buttons : Glist  := Null_List;
+      Count   : Natural := 0;
+      Node    : Glist;
+   begin
+      if C.Host = null then
+         return 0;
+      end if;
+      Collect_Fork_Buttons (Gtk.Widget.Gtk_Widget (C.Host), Buttons);
+      Node := First (Buttons);
+      while Node /= Null_List loop
+         Count := Count + 1;
+         Node  := Next (Node);
+      end loop;
+      Free (Buttons);
+      return Count;
+   end Fork_Button_Count;
+
    function Fork_Button
-     (C : Coyote_GUI.Conversation_Stack.Instance) return Gtk.Button.Gtk_Button
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive := 1) return Gtk.Button.Gtk_Button
+   is
+      use Gtk.Widget.Widget_List;
+      Buttons : Glist  := Null_List;
+      Node    : Glist;
+      Count   : Natural := 0;
+      Found   : Gtk.Button.Gtk_Button := null;
+   begin
+      if C.Host = null then
+         return null;
+      end if;
+      Collect_Fork_Buttons (Gtk.Widget.Gtk_Widget (C.Host), Buttons);
+      Node := First (Buttons);
+      while Node /= Null_List loop
+         Count := Count + 1;
+         if Count = Index then
+            Found := Gtk.Button.Gtk_Button (Get_Data (Node));
+            exit;
+         end if;
+         Node := Next (Node);
+      end loop;
+      Free (Buttons);
+      return Found;
+   end Fork_Button;
+
+   function Viewport_Adjustment
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Adjustment.Gtk_Adjustment
    is
    begin
-      return C.Fork_Button;
-   end Fork_Button;
+      if C.Scroll = null then
+         return null;
+      end if;
+      return C.Scroll.Get_Vadjustment;
+   end Viewport_Adjustment;
+
+   function Snap_Held
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean is
+   begin
+      return C.Press_Button /= null;
+   end Snap_Held;
 
    function Step_Open
      (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean

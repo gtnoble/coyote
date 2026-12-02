@@ -164,7 +164,20 @@ package Coyote_GUI.Conversation_Stack is
    function Tool_Detail
      (C : Instance; Tool_Id : String) return Coyote_GUI.Tool_Info;
 
-   --  Keep the active exchange at the bottom of the outer host.
+   --  Follow mode: while enabled (the View > Auto-scroll preference),
+   --  new content keeps the conversation view at the bottom.  Snapping is
+   --  suppressed while an action-button press is in progress so content
+   --  motion cannot destroy a click gesture (PCR-162), and while a search
+   --  is active so match navigation keeps its position.
+   procedure Set_Following (C : in out Instance; Enabled : Boolean);
+   function Following (C : Instance) return Boolean;
+
+   --  While a search is active the viewport is left to the search
+   --  navigation; follow-mode snapping pauses and resumes on release.
+   procedure Set_Searching (C : in out Instance; Active : Boolean);
+
+   --  Snap to the bottom when follow mode, search and gesture state
+   --  permit it.
    procedure Scroll_To_End (C : in out Instance);
 
    --  Move the outer conversation viewport without changing widget focus.
@@ -332,6 +345,13 @@ private
       Footer_Separator    : Gtk.Separator.Gtk_Separator;
       Footer_Heading      : Gtk.Label.Gtk_Label;
       Footer_Label        : Gtk.Label.Gtk_Label;
-      Fork_Button         : Gtk.Button.Gtk_Button;
+      --  Follow mode and click-gesture state; see Set_Following and
+      --  Set_Searching.
+      Following           : Boolean                      := True;
+      Search_Active       : Boolean                      := False;
+      --  Non-null while an action-button press is in progress.  Snapping
+      --  is suppressed while it is set (PCR-162).
+      Press_Button        : Gtk.Button.Gtk_Button;
+      Press_Timer_Id      : Glib.Main.G_Source_Id         := 0;
    end record;
 end Coyote_GUI.Conversation_Stack;

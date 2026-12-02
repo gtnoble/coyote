@@ -554,4 +554,42 @@ package body Coyote_App.Frontend.GUI.Testing is
         Coyote_GUI.Conversation_Stack.Testing.Is_Completed (F.Stack);
    end Conversation_Completed;
 
+   function Auto_Scroll
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean is
+   begin
+      return F.Auto_Scroll;
+   end Auto_Scroll;
+
+   function Auto_Scroll_Item
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Check_Menu_Item.Gtk_Check_Menu_Item
+   is
+   begin
+      return F.Auto_Scroll_Item;
+   end Auto_Scroll_Item;
+
+   function Conversation_Vadjustment
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Adjustment.Gtk_Adjustment
+   is
+   begin
+      return
+        Coyote_GUI.Conversation_Stack.Testing.Viewport_Adjustment (F.Stack);
+   end Conversation_Vadjustment;
+
+   function Conversation_Fork_Button
+     (F     : Coyote_App.Frontend.GUI.Instance;
+      Index : Positive := 1) return Gtk.Button.Gtk_Button
+   is
+   begin
+      return
+        Coyote_GUI.Conversation_Stack.Testing.Fork_Button (F.Stack, Index);
+   end Conversation_Fork_Button;
+
+   function Conversation_Following
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean is
+   begin
+      return Coyote_GUI.Conversation_Stack.Following (F.Stack);
+   end Conversation_Following;
+
 end Coyote_App.Frontend.GUI.Testing;

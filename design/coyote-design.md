@@ -347,6 +347,19 @@ remain plain until block completion; Plain output remains line-oriented.
 
 - **Plain frontend:** Plain UTF-8 to stdout. No ANSI escape codes.
 
+Follow-mode and click protection: the outer conversation scroller owns
+follow-mode state (`Conversation_Stack.Set_Following`, `Set_Searching`) and
+refuses to snap to the bottom while a search is navigating or while an
+action-button press is in progress (PCR-162). Every transcript action button
+(Fork, Canvas and abort actions) reports its press/release through
+`Protect_Action_Button`, so streaming or replay motion cannot destroy the
+GTK click gesture mid-press; a watchdog timer releases a lost press.
+Each fork strip owns its own Fork button (no shared widget reference).
+The GUI frontend mirrors the auto-scroll preference through
+`Set_Auto_Scroll` and `Note_Viewport_Gesture`; wheel/keyboard gestures adopt
+the reached position (away from the bottom detaches auto-scroll, back to the
+bottom re-attaches), and un-commanded motion can only detach.
+
 Tool-card elapsed time starts on the first `Running` transition, not on card
 creation. A separate label displays whole seconds as `MM:SS`, expanding to
 `H:MM:SS`; queued cards show `Elapsed: -`. The first terminal timestamp freezes

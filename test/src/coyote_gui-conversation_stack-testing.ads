@@ -2,6 +2,7 @@
 --
 --  Project: coyote
 
+with Gtk.Adjustment;
 with Gtk.Button;
 with Gtk.Box;
 with Gtk.Flow_Box;
@@ -233,8 +234,25 @@ package Coyote_GUI.Conversation_Stack.Testing is
    function Footer_Summary_Selectable
      (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean;
 
+   --  Return the number of Fork buttons in the transcript.  Each fork
+   --  strip owns its own button (PCR-162); Index counts them in display
+   --  order, top to bottom.
+   function Fork_Button_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural;
+
+   --  Return the Index'th Fork button in display order (default: first).
    function Fork_Button
-     (C : Coyote_GUI.Conversation_Stack.Instance) return Gtk.Button.Gtk_Button;
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive := 1) return Gtk.Button.Gtk_Button;
+
+   --  Return the adjustment of the outer conversation viewport.
+   function Viewport_Adjustment
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Adjustment.Gtk_Adjustment;
+
+   --  True while an action-button press holds snapping (PCR-162).
+   function Snap_Held
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean;
 
    function Step_Open
      (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean;

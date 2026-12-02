@@ -92,6 +92,11 @@ package Coyote_GUI_Conversation_Stack_Tests is
    procedure Test_Clear_With_Queued_Inline_Image (T : in out Test);
    procedure Test_Destroy_With_Queued_Inline_Image (T : in out Test);
 
+   --  PCR-162 follow-mode and click-gesture regressions.
+   procedure Test_Follow_Mode_Guards_Snapping (T : in out Test);
+   procedure Test_Action_Press_Holds_Snap (T : in out Test);
+   procedure Test_Fork_Buttons_Are_Per_Strip (T : in out Test);
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite;
 
 end Coyote_GUI_Conversation_Stack_Tests;

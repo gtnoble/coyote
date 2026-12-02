@@ -5361,3 +5361,55 @@ are historical, not current-source qualification.
   not user acceptance.
 - **Status:** load-path defects corrected 2026-11-29; incremental improvement
   only. No qualification or acceptance implied; no release/commit.
+## PCR-162 — Fork button dead in auto-scroll mode (2026-12-01)
+
+- **Date reported:** 2026-12-01
+- **Category:** Code, Design, Test.
+- **Priority:** 2 — Significant (fork is a primary session tool and was
+  unusable in the default auto-scroll mode).
+- **Problem:** Clicking the Fork button while auto-scroll was enabled
+  scrolled the conversation to the bottom without performing the fork; the
+  same click worked once auto-scroll was turned off. Investigation (GTK3
+  gesture probes plus instrumented GUI runs against fixture and real
+  session data) showed the click gesture, not the fork path, being
+  destroyed: follow-mode snapping on `GtkAdjustment` `changed` teleported
+  the transcript between pointer press and release, so GTK's button class
+  handler saw the release after a leave and cancelled activation without
+  emitting `clicked`. `On_Native_Fork` and `Session_Lister.Fork_Session`
+  were never reached. Two latent defects compounded the confusion:
+  `Conversation_Stack.Instance` kept a single `Fork_Button` field overwritten
+  per fork strip (its test accessor returned only the last button), and the
+  snap gate duplicated search-row state instead of owning gesture state.
+- **Action:**
+  1. `Coyote_GUI.Conversation_Stack` tracks action-button press/release
+     through `Protect_Action_Button` (Fork, Canvas and abort actions);
+     `Scroll_To_End` holds still while a press is in progress or a search is
+     navigating; a watchdog releases lost presses. Activation itself stays
+     with GTK (drag-off-to-cancel preserved).
+  2. Each fork strip owns its own button instance and callback payload;
+     the stale single-button field is gone and the testing accessors were
+     replaced with `Fork_Button_Count` and an indexed `Fork_Button`.
+  3. `Coyote_App.Frontend.GUI` gains `Set_Auto_Scroll` and
+     `Note_Viewport_Gesture`: user viewport gestures adopt the reached
+     position (away detaches auto-scroll and its View check; back to the
+     bottom re-attaches), while un-commanded motion can only detach so the
+     fold cannot move under a reader or a click in progress.
+- **Verification:** full AUnit suite 1180/1180, zero failures/errors,
+  217 s wall under Xvfb (1920x1200); four new display-backed cases
+  (`Coyote.GUI.Conversation_Stack gates follow-mode snapping`,
+  `... holds snaps for click gestures`, `... keeps fork buttons per strip`,
+  `Coyote.GUI auto-scroll adopts user viewport gestures`); GTK interaction
+  checks 9/9 with runner containment PASS; HTTP-timeout lifecycle harness
+  PASS. Baseline check: `Conversation_Stack reflows after a window resize`,
+  `keeps actions inside the window` and `adapts native tables` also failed
+  on the unmodified tree under 1280x1024 and pass at 1920x1200 (screen-size
+  sensitivity, unchanged by this work).
+- **Open limits:** the gesture harness dispatches events at the widget and
+  emulates GtkButton class-handler completion; real pointer grabs under a
+  live window manager are not covered. Auto-scroll semantics changed from
+  "always snap" to "follow unless the user moved away"; un-commanded
+  scrollbar drags now detach follow mode. Live desktop interaction and
+  human acceptance remain open. Developer self-evaluation is not
+  independent user acceptance.
+- **Status:** corrected 2026-12-01; no qualification or acceptance implied;
+  no release/commit.

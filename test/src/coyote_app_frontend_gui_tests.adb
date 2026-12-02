@@ -5904,6 +5904,77 @@ package body Coyote_App_Frontend_GUI_Tests is
          raise;
    end Test_Canvas_Brush_Guide;
 
+   --  PCR-162: user viewport gestures drive the auto-scroll preference,
+   --  un-commanded motion can only disengage it, and the View menu check
+   --  stays mirrored in both directions.
+   procedure Test_Auto_Scroll_Adopts_User_Gestures (T : in out Test) is
+      use Coyote_App.Frontend.GUI.Testing;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+      Adj      : Gtk.Adjustment.Gtk_Adjustment;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote auto-scroll test", Pop_Under => True);
+      Adj := Conversation_Vadjustment (Frontend);
+
+      Assert (Auto_Scroll (Frontend),
+              "auto-scroll engages by default");
+      Assert (Auto_Scroll_Item (Frontend).Get_Active,
+              "the View check starts checked");
+      Assert (Conversation_Following (Frontend),
+              "the stack starts in follow mode");
+
+      --  A scrollable range with the viewport resting at the bottom.
+      Adj.Configure
+        (Value => 300.0, Lower => 0.0, Upper => 500.0,
+         Step_Increment => 10.0, Page_Increment => 100.0,
+         Page_Size => 200.0);
+
+      --  A user gesture away from the bottom disengages auto-scroll.
+      Coyote_App.Frontend.GUI.Note_Viewport_Gesture (Frontend);
+      Adj.Set_Value (100.0);
+      Assert (not Auto_Scroll (Frontend),
+              "scrolling away from the bottom detaches auto-scroll");
+      Assert (not Auto_Scroll_Item (Frontend).Get_Active,
+              "the View check mirrors the detachment");
+      Assert (not Conversation_Following (Frontend),
+              "the stack leaves follow mode with the preference");
+
+      --  A user gesture back to the bottom re-engages it.
+      Coyote_App.Frontend.GUI.Note_Viewport_Gesture (Frontend);
+      Adj.Set_Value (300.0);
+      Assert (Auto_Scroll (Frontend),
+              "returning to the bottom re-engages auto-scroll");
+      Assert (Auto_Scroll_Item (Frontend).Get_Active,
+              "the View check mirrors the re-engagement");
+      Assert (Conversation_Following (Frontend),
+              "the stack resumes follow mode with the preference");
+
+      --  Un-commanded motion away (for example a scrollbar drag) also
+      --  disengages so the fold cannot move under a reader or a click.
+      Adj.Set_Value (50.0);
+      Assert (not Auto_Scroll (Frontend),
+              "un-commanded motion away detaches auto-scroll");
+
+      --  Un-commanded motion that ends at the bottom leaves the choice
+      --  alone; only a gesture or the menu may re-engage.
+      Adj.Set_Value (300.0);
+      Assert (not Auto_Scroll (Frontend),
+              "passive motion never re-engages the preference");
+
+      --  The View menu check remains an authoritative control.
+      Auto_Scroll_Item (Frontend).Set_Active (True);
+      Assert (Auto_Scroll (Frontend),
+              "the View check re-engages auto-scroll");
+      Assert (Conversation_Following (Frontend),
+              "the View check drives the stack follow mode");
+
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   end Test_Auto_Scroll_Adopts_User_Gestures;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
@@ -6033,6 +6104,10 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI Help Canvas topics and contextual click",
             Test_Canvas_Help'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI auto-scroll adopts user viewport gestures",
+            Test_Auto_Scroll_Adopts_User_Gestures'Access));
       return Result;
    end Suite;
 

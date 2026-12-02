@@ -3148,3 +3148,48 @@ lazy conversation realization is not implemented.
 
 Verification: full Xvfb suite 1176/1176 (199.14 s wall), GTK interaction
 checks 9/9 with runner containment PASS. See PCR-161. Not an acceptance.
+
+
+## 2026-12-01 — Follow-mode click protection and per-strip Fork buttons (PCR-162)
+
+Reported symptom: clicking the Fork button while auto-scroll was enabled
+scrolled the conversation to the bottom without forking; disabling auto-scroll
+made the same click work. Root cause was a GTK click-gesture race: follow-mode
+snapping teleported content between pointer press and release, so the button
+received the press but the release no longer completed on it and GTK cancelled
+the activation without emitting `clicked`. `On_Native_Fork` and
+`Session_Lister.Fork_Session` were never involved.
+
+`Coyote_GUI.Conversation_Stack` now tracks action-button presses
+(`Protect_Action_Button` on every Fork, Canvas and abort action button) and
+`Scroll_To_End` refuses to snap while a press is in progress or a search is
+navigating; `Set_Following`/`Set_Searching` own that state. A watchdog timer
+releases presses whose release is lost (destroyed widget or broken grab).
+Each fork strip owns its own button instance with its own callback payload,
+replacing the single stale `Fork_Button` field whose accessor returned only
+the most recently created button.
+
+`Coyote_App.Frontend.GUI` routes viewport gestures through
+`Note_Viewport_Gesture`: wheel, touchpad and j/k/g/C-d/C-u moves adopt the
+reached position (away from the bottom detaches the auto-scroll preference
+and its View menu check; returning to the bottom re-attaches); un-commanded
+motion can only detach, so the fold cannot move under a reader or a click in
+progress. The View menu remains an authoritative control through
+`Set_Auto_Scroll`, which keeps the preference, the stack follow mode and the
+check item in agreement.
+
+Testing accessors added in `Coyote_GUI.Conversation_Stack.Testing`
+(`Fork_Button_Count`, indexed `Fork_Button`, `Viewport_Adjustment`,
+`Snap_Held`) and `Coyote_App.Frontend.GUI.Testing` (`Auto_Scroll`,
+`Auto_Scroll_Item`, `Conversation_Vadjustment`, `Conversation_Fork_Button`,
+`Conversation_Following`). Four new display-backed cases cover follow-mode
+gating, press-held snapping with click/drag-off/broken-grab completion,
+per-strip fork buttons and payloads, and gesture-driven auto-scroll with menu
+mirroring.
+
+Verification: full AUnit suite 1180/1180, zero failures/errors, 217 s wall
+under Xvfb (1920x1200); GTK interaction checks 9/9 with runner containment
+PASS; HTTP-timeout lifecycle harness PASS. Evidence:
+`plan/evidence/autoscroll-fork-click-2026-12-01/`. Scoped developer
+verification only; no live-provider, interactive desktop or acceptance
+testing performed.
