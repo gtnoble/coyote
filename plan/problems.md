@@ -5413,3 +5413,67 @@ are historical, not current-source qualification.
   independent user acceptance.
 - **Status:** corrected 2026-12-01; no qualification or acceptance implied;
   no release/commit.
+
+## PCR-163 — Scrolling long sessions is unresponsive (2026-12-02)
+
+- **Date reported:** 2026-12-02
+- **Category:** Code, Design, Test.
+- **Priority:** 3 — Moderate (long sessions remain fully usable; perceived
+  scroll and streaming responsiveness degrade with session length).
+- **Problem:** Scrolling and streaming in long conversations felt sticky,
+  with cost growing as the session grew. Investigation found three
+  compounding hot paths: (a) every conversation append — step frame, text
+  section, tool card, notice, footer, fork strip — ran `Show_Contents`,
+  a recursive `Show_All` over the entire transcript subtree, making history
+  replay and streaming O(N²) in widget count (the bulk of PCR-161's
+  measured 7.02 s load for a 1,776-tool-call session); (b) every applied
+  update snapped the outer viewport adjustment — up to 256 redundant snaps
+  per `Drain_Idle` batch and one per replayed update in
+  `Replay_Selected_History`; (c) `Coyote_GUI.Markdown_Links` connected
+  `On_Scroll` slot closures per text view to every ancestor scrolled
+  window's vertical and horizontal adjustments, so one scroll tick queued a
+  full redraw of every text view in the conversation and each redrawn view
+  re-ran a pointer hit test in its `On_Draw` handler — effective
+  whole-conversation invalidation per tick.
+- **Root cause:** Append-time visibility was implemented as a whole-subtree
+  `Show_All` (also masking other missing shows, e.g. tool thumbnails packed
+  after card creation); follow-mode snapping lived inside
+  `Apply_Update_Visible` rather than at batch boundaries; and link-hover
+  refresh during stationary scrolling was implemented as per-view redraw
+  fan-out instead of a single shared hover refresher.
+- **Actions taken:** `Coyote_GUI.Conversation_Stack` shows only the new
+  subtree at each append site (`Show_All` on the new section/frame/footer/
+  fork strip/tool card, `Show` for single widgets and containers, plus the
+  internal GtkFlowBox wrapper of a new tool card and late tool thumbnails
+  and fallbacks). This preserves the PCR-091 no-show-all contract because
+  `Show_All` on a new subtree still honors `no-show-all` children.
+  `Coyote_App.Frontend.GUI` snaps once per `Drain_Idle` batch and once per
+  worker-window replay instead of per update (PCR-162 guards unchanged).
+  `Coyote_GUI.Markdown_Links` keeps one shared `On_Scroll` handler per
+  scrolled-window adjustment: a scroll tick performs a single
+  pointer-to-view resolution (`Gdk.Window.Get_User_Data`) and updates hover
+  cursor/tooltip state for the view under the pointer without any
+  `Queue_Draw`; the per-view `On_Draw` hover refresh remains as the
+  redraw-path backstop and registration stays idempotent.
+- **Verification:** root and test development builds pass (generated
+  profiles select development); full Xvfb suite 1181/1181, zero failed
+  assertions or unexpected errors, 225.34 s wall (3min 45.28s cumulative);
+  focused `Coyote.GUI.Conversation_Stack` 63/63 including the new
+  display-backed case `appends show only new subtrees`;
+  `check-gtk-interactions.py` 9/9 including link-click and link-hover;
+  `check-gtk-interaction-runner.py` containment PASS. An earlier focused
+  draft of the new case asserted the wrong ancestry depth and mapped-state
+  before realization; it was corrected to the startup-show fixture and the
+  strict visible+mapped criteria before the recorded passes.
+- **Open limits:** No frame-time or scroll-latency instrumentation exists;
+  the deferred DEM-044 large-history performance qualification (100/500/
+  2,000 exchanges) remains open and this work does not implement
+  lazy/deferred conversation realization (PCR-161 open limit). Hover
+  refresh during stationary scrolling is verified through the interaction
+  harness, not a live desktop pointer probe. Streaming still pays the
+  PCR-156 open per-delta costs (JSON parse, UTF-8 validation, buffer
+  insertion, `Refresh_Search` while searching) and `End_Text_Block` still
+  rebuilds native blocks. Developer self-evaluation is not independent user
+  acceptance.
+- **Status:** corrected 2026-12-02; no qualification or acceptance implied;
+  no release/commit.

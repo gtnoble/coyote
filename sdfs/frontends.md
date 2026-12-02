@@ -3193,3 +3193,47 @@ PASS; HTTP-timeout lifecycle harness PASS. Evidence:
 `plan/evidence/autoscroll-fork-click-2026-12-01/`. Scoped developer
 verification only; no live-provider, interactive desktop or acceptance
 testing performed.
+
+## 2026-12-02 — Scroll responsiveness quick wins (per-append show, batched snapping, O(1) link-hover refresh)
+
+Investigation of long-session scrolling found three compounding hot paths:
+every conversation append ran a recursive `Show_All` over the entire
+transcript subtree; every applied update snapped the outer viewport
+adjustment (up to 256 snaps per idle batch, one per replayed update); and
+every text view connected its own scroll-adjustment callback that queued a
+full redraw of that view on every scroll tick and re-ran a pointer hit test
+in its draw handler — effective whole-conversation invalidation per tick,
+growing with session length.
+
+`Coyote_GUI.Conversation_Stack` now shows only the subtree each append site
+builds (`Show_All` on the new section, step frame, footer, fork strip or tool
+card; `Show` for single labels, the exchange box and tool-flow container).
+This preserves the PCR-091 no-show-all contract because `Show_All` on a new
+subtree still honors `no-show-all` children (math area/fallback, tool elapsed
+row, canvas feedback). The tool card also shows its internal GtkFlowBox
+wrapper child after insertion.
+
+`Coyote_App.Frontend.GUI` coalesces follow-mode snapping: `Apply_Update_Visible`
+no longer snaps per update; `Drain_Idle` snaps once per drained batch and
+`Replay_Selected_History` snaps once at the end of a replay. Follow/search/
+gesture guards (PCR-162) are unchanged.
+
+`Coyote_GUI.Markdown_Links` replaces per-view scroll slot callbacks
+(`Slot => Self`) with one shared `On_Scroll` handler per scrolled-window
+adjustment. A scroll tick now performs a single pointer→view resolution
+(`Gdk.Window.Get_User_Data` on the pointer window) and hit-tests only the
+view under the pointer, updating hover cursor/tooltip state without any
+`Queue_Draw`; the per-view `On_Draw` hover refresh remains as the redraw-path
+backstop. Registration stays idempotent.
+
+Verification: root and test development builds pass; full Xvfb suite
+1181/1181, zero failed assertions or unexpected errors, 225.34 s wall
+(3min 45.28s cumulative); `check-gtk-interactions.py` 9/9 including
+link-click and link-hover; `check-gtk-interaction-runner.py` containment
+PASS. The new display-backed case
+`Coyote.GUI.Conversation_Stack appends show only new subtrees` covers
+append-time visibility and mapping of text, exchanges, step frames, fork
+strips, late tool thumbnails and tool image fallback after the removal of
+the whole-transcript `Show_All`; the focused
+`Coyote.GUI.Conversation_Stack` pass is 63/63. Developer self-evaluation;
+no qualification or acceptance implied.

@@ -32,6 +32,7 @@ package body Coyote_GUI.Markdown_Links is
    use type Glib.Guint;
    use type Gdk.Gdk_Window;
    use type Gdk.Gdk_Cursor;
+   use type Gdk.Display.Gdk_Display;
    use type Gdk.Cursor.Gdk_Cursor_Type;
    use type Gdk.Device.Gdk_Device;
    use type Gdk.Seat.Gdk_Seat;
@@ -41,9 +42,16 @@ package body Coyote_GUI.Markdown_Links is
    use type Gtk.Text_Tag.Text_Tag_List.GSlist;
    use type Gtk.Text_Tag.Gtk_Text_Tag;
    use type Gtk.Widget.Gtk_Widget;
+   use type Glib.Object.GObject;
 
    package Hover_Data is new Glib.Object.User_Data (Unbounded_String);
    Hover_Key : constant String := "coyote-markdown-hover";
+
+   --  One shared hover refresher serves every connected view: each scroll
+   --  tick hit-tests only the view under the pointer instead of queueing a
+   --  full redraw of every text view in the conversation (see On_Scroll).
+   package Hooked is new Glib.Object.User_Data (Boolean);
+   Hook_Key : constant String := "coyote-markdown-scroll-hook";
 
    function Is_Safe_Destination (Destination : String) return Boolean is
       Colon : constant Natural := Ada.Strings.Fixed.Index (Destination, ":");
@@ -284,10 +292,57 @@ package body Coyote_GUI.Markdown_Links is
       end;
    end On_Query_Tooltip;
 
-   procedure On_Scroll (Self : access Glib.Object.GObject_Record'Class) is
+   procedure On_Scroll
+     (Self : access Gtk.Adjustment.Gtk_Adjustment_Record'Class)
+   is
+      pragma Unreferenced (Self);
+      Display : constant Gdk.Display.Gdk_Display := Gdk.Display.Get_Default;
+      Seat    : Gdk.Seat.Gdk_Seat;
+      Pointer : Gdk.Device.Gdk_Device;
+      Window  : Gdk.Gdk_Window;
+      Owner   : Glib.Object.GObject;
+      X, Y    : Glib.Gint;
    begin
-      --  Moving a viewport can reuse pixels without drawing its text child.
-      Gtk.Widget.Queue_Draw (Gtk.Widget.Gtk_Widget (Self));
+      --  Scrolling beneath a stationary pointer can change the link the
+      --  pointer is over (and GTK can blit the viewport without redrawing
+      --  any text child). Refresh hover for the one view actually under the
+      --  pointer; this is a single hit test per scroll tick, and hover is
+      --  cursor and tooltip state, so no redraw is required.
+      if Display = null then
+         return;
+      end if;
+      Seat := Gdk.Seat.Gdk_Seat (Display.Get_Default_Seat);
+      if Seat = null then
+         return;
+      end if;
+      Pointer := Seat.Get_Pointer;
+      if Pointer = null then
+         return;
+      end if;
+      Pointer.Get_Window_At_Position (X, Y, Window);
+      if Window = null then
+         return;
+      end if;
+      Owner := Gdk.Window.Get_User_Data (Window);
+      if Owner = null
+        or else not (Owner.all in Gtk.Text_View.Gtk_Text_View_Record'Class)
+      then
+         return;
+      end if;
+      declare
+         View : constant Gtk.Text_View.Gtk_Text_View :=
+           Gtk.Text_View.Gtk_Text_View (Owner);
+      begin
+         if not Hover_Data.Is_Set (View, Hover_Key) then
+            return;
+         end if;
+         if Window = View.Get_Window (Gtk.Enums.Text_Window_Text) then
+            Update_Hover
+              (View, Destination_At (View, Gtk.Enums.Text_Window_Text, X, Y));
+         else
+            Update_Hover (View, "");
+         end if;
+      end;
    end On_Scroll;
 
    procedure On_Realize (Self : access Gtk.Widget.Gtk_Widget_Record'Class) is
@@ -300,11 +355,18 @@ package body Coyote_GUI.Markdown_Links is
                Scroll : constant Gtk.Scrolled_Window.Gtk_Scrolled_Window :=
                  Gtk.Scrolled_Window.Gtk_Scrolled_Window (Parent);
             begin
-               --  Slot connections disconnect when the view is finalized.
-               Scroll.Get_Vadjustment.On_Value_Changed
-                 (On_Scroll'Access, Slot => Self, After => True);
-               Scroll.Get_Hadjustment.On_Value_Changed
-                 (On_Scroll'Access, Slot => Self, After => True);
+               --  One shared handler per adjustment keeps a scroll tick at a
+               --  single hover hit test regardless of view count.
+               if not Hooked.Is_Set (Scroll.Get_Vadjustment, Hook_Key) then
+                  Hooked.Set (Scroll.Get_Vadjustment, True, Hook_Key);
+                  Scroll.Get_Vadjustment.On_Value_Changed
+                    (On_Scroll'Access, After => True);
+               end if;
+               if not Hooked.Is_Set (Scroll.Get_Hadjustment, Hook_Key) then
+                  Hooked.Set (Scroll.Get_Hadjustment, True, Hook_Key);
+                  Scroll.Get_Hadjustment.On_Value_Changed
+                    (On_Scroll'Access, After => True);
+               end if;
             end;
          end if;
          Parent := Parent.Get_Parent;

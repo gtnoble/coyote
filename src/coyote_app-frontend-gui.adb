@@ -457,6 +457,7 @@ package body Coyote_App.Frontend.GUI is
       for U of F.Histories.Element (Position).Updates loop
          Apply_Update_Visible (F, U);
       end loop;
+      F.Stack.Scroll_To_End;
       F.Stack.Refresh_Tool_Times;
       F.Replaying := False;
    exception
@@ -2543,8 +2544,6 @@ package body Coyote_App.Frontend.GUI is
             Gtk.Main.Main_Quit;
       end case;
 
-      --  Follow mode and gesture state live in the stack (PCR-162).
-      F.Stack.Scroll_To_End;
    end Apply_Update_Visible;
 
    procedure Apply_Update (F : in out Instance; U : Coyote_GUI.Update) is
@@ -2621,6 +2620,10 @@ package body Coyote_App.Frontend.GUI is
          Budget := Budget - 1;
          exit when Budget = 0;
       end loop;
+      --  One follow-mode snap per drained batch replaces the former
+      --  per-update snap (long replays queued thousands of redundant
+      --  viewport adjustment writes).
+      Current_Frontend.Stack.Scroll_To_End;
       Current_Frontend.Updates.Idle_Done (Keep_Active);
       return Keep_Active;
    end Drain_Idle;

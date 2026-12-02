@@ -397,6 +397,7 @@ package body Coyote_GUI.Conversation_Stack is
          Fallback.Set_Xalign (0.0);
          Fallback.Set_Name ("coyote-tool-image-fallback");
          Card.Pack_Start (Fallback, False, False, 0);
+         Fallback.Show;
       end Show_Fallback;
    begin
       if Bytes'Length = 0 then
@@ -439,6 +440,7 @@ package body Coyote_GUI.Conversation_Stack is
       Glib.Object.Unref (Glib.Object.GObject (Scaled));
       Image.Set_Halign (Gtk.Widget.Align_Start);
       Card.Pack_Start (Image, False, False, 0);
+      Image.Show;
       Thumbnail := Image;
    exception
       when others =>
@@ -846,12 +848,10 @@ package body Coyote_GUI.Conversation_Stack is
      (View : not null access Gtk.Text_View.Gtk_Text_View_Record'Class)
    renames Coyote_GUI.Text_Safety.Configure;
 
-   procedure Show_Contents (C : Instance) is
-   begin
-      if C.Scroll /= null then
-         C.Scroll.Show_All;
-      end if;
-   end Show_Contents;
+   --  Append sites show only the subtree they build (Show_All on the new
+   --  widgets, which honors no-show-all children and preserves the PCR-091
+   --  visibility contract). A recursive Show_All of the whole conversation
+   --  per append made long sessions and replays quadratic in widget count.
 
    function Tool_Status_Text
      (Status  : Coyote_GUI.Tool_Status;
@@ -973,7 +973,7 @@ package body Coyote_GUI.Conversation_Stack is
            (C.Step_Frame, Expand => False, Fill => True, Padding => 4);
          C.Step_Frames.Append (C.Step_Frame);
          C.Step_Open := True;
-         Show_Contents (C);
+         C.Step_Frame.Show_All;
          Log (C, "began step frame");
       end if;
    end Ensure_Active_Step;
@@ -1040,7 +1040,7 @@ package body Coyote_GUI.Conversation_Stack is
             True);
          C.Search_Tags.Append (Search_Tag);
       end;
-      Show_Contents (C);
+      Section.Show_All;
    end Add_Text_Element;
 
    procedure Create
@@ -1339,6 +1339,7 @@ package body Coyote_GUI.Conversation_Stack is
       C.Host.Pack_Start
         (C.Exchange, Expand => False, Fill => True, Padding => 4);
       C.Exchanges.Append (C.Exchange);
+      C.Exchange.Show;
       C.Step_Frames.Clear;
       C.Tools.Clear;
       C.Response_Box := null;
@@ -1872,6 +1873,7 @@ package body Coyote_GUI.Conversation_Stack is
          C.Tool_Flow.Set_Halign (Gtk.Widget.Align_Fill);
          C.Step_Box.Pack_Start
            (C.Tool_Flow, Expand => False, Fill => True, Padding => 0);
+         C.Tool_Flow.Show;
       end if;
    end Ensure_Tool_Flow;
 
@@ -2091,7 +2093,16 @@ package body Coyote_GUI.Conversation_Stack is
           Detail_Index         => C.Tool_Details.Last_Index,
           Canvas_Binding       => C.Canvas_Image_Binding));
       C.Tool_Flow.Insert (Frame, -1);
-      Show_Contents (C);
+      Frame.Show_All;
+      declare
+         --  GtkFlowBox wraps each card in an internal child; show the
+         --  wrapper with the card instead of a whole-transcript Show_All.
+         Wrapper : constant Gtk.Widget.Gtk_Widget := Frame.Get_Parent;
+      begin
+         if Wrapper /= null then
+            Wrapper.Show;
+         end if;
+      end;
       if Initial_Status = Coyote_GUI.Running then
          Start_Tool_Timer (C);
       end if;
@@ -2246,7 +2257,7 @@ package body Coyote_GUI.Conversation_Stack is
       Label.Set_Selectable (True);
       C.Exchange.Pack_Start
         (Label, Expand => False, Fill => True, Padding => 2);
-      Show_Contents (C);
+      Label.Show;
    end Append_Notice;
 
    procedure Append_Turn_Footer
@@ -2294,7 +2305,7 @@ package body Coyote_GUI.Conversation_Stack is
       end if;
       C.Step_Box.Pack_Start
         (Footer_Box, Expand => False, Fill => True, Padding => 1);
-      Show_Contents (C);
+      Footer_Box.Show_All;
       C.Footer_Pending := True;
    end Append_Turn_Footer;
 
@@ -2426,7 +2437,7 @@ package body Coyote_GUI.Conversation_Stack is
         (Fork_Button, Expand => False, Fill => False, Padding => 0);
       C.Step_Box.Pack_Start
         (Action_Box, Expand => False, Fill => True, Padding => 0);
-      Show_Contents (C);
+      Action_Box.Show_All;
       if C.Footer_Pending then
          Finalize_Active_Step (C);
       end if;

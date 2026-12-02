@@ -4266,6 +4266,77 @@ package body Coyote_GUI_Conversation_Stack_Tests is
               "the second strip carries its own turn and step");
    end Test_Fork_Buttons_Are_Per_Strip;
 
+   --  Append sites show only the new subtree (no whole-transcript Show_All);
+   --  late card content must appear without any later recursive show pass.
+   procedure Test_Appends_Show_Only_New_Subtrees (T : in out Test) is
+      Image_Data : constant String :=
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4"
+        & "z8DAAMIg4j8QMAAAM94G+lX/f/AAAAAASUVORK5CYII=";
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      --  Mirror startup, where the window Show_All runs before any content:
+      --  outer hosts are visible and every later append must make its own
+      --  new widgets visible and mapped without a further recursive pass.
+      T.Parent.Show_All;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer (T.Stack.all, "footer", Final_Footer);
+      Append_Notice (T.Stack.all, Kind => Coyote_GUI.Info, Text => "notice");
+      Append_Fork_Action (T.Stack.all, "", "session-visibility", 1, 1);
+      Begin_Tool
+        (C => T.Stack.all, Name => "shell", Args => "{}",
+         Session_Id => "session", Tool_Id => "late");
+      End_Tool
+        (C => T.Stack.all, Tool_Id => "late", Status => Success,
+         Result => Image_Data, Media_Type => "image/png");
+      Begin_Tool
+        (C => T.Stack.all, Name => "shell", Args => "{}",
+         Session_Id => "session", Tool_Id => "broken");
+      End_Tool
+        (C => T.Stack.all, Tool_Id => "broken", Status => Success,
+         Result => "not-base64", Media_Type => "image/png");
+      Drain_Gtk_Events;
+      declare
+         View     : constant Gtk.Text_View.Gtk_Text_View :=
+           Active_Text_View (T.Stack.all);
+         Exchange : Gtk.Widget.Gtk_Widget :=
+           (if View = null then null else View.Get_Parent);
+      begin
+         --  Walk Section -> Step_Box -> Step_Frame -> Exchange: every level
+         --  must carry its own visibility from the targeted show calls.
+         for Level in 1 .. 3 loop
+            exit when Exchange = null;
+            Exchange := Exchange.Get_Parent;
+         end loop;
+         Assert
+           (View /= null and then View.Get_Visible and then View.Get_Mapped,
+            "appended text sections are visible and mapped");
+         Assert
+           (Exchange /= null
+              and then Exchange.Get_Visible and then Exchange.Get_Mapped,
+            "appended exchanges are shown through their new subtree");
+      end;
+      Assert
+        (Active_Step_Frame (T.Stack.all) /= null
+         and then Active_Step_Frame (T.Stack.all).Get_Visible,
+         "new step frames are visible");
+      Assert
+        (Fork_Button (T.Stack.all) /= null
+         and then Fork_Button (T.Stack.all).Get_Visible,
+         "new fork strips are visible");
+      Assert
+        (Tool_Thumbnail (T.Stack.all, "late") /= null
+         and then Tool_Thumbnail (T.Stack.all, "late").Get_Visible
+         and then Tool_Thumbnail (T.Stack.all, "late").Get_Mapped,
+         "late tool thumbnails appear without a transcript show pass");
+      Assert
+        (Tool_Image_Fallback_Visible (T.Stack.all, "broken"),
+         "tool image fallbacks appear without a transcript show pass");
+   end Test_Appends_Show_Only_New_Subtrees;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
@@ -4601,6 +4672,11 @@ package body Coyote_GUI_Conversation_Stack_Tests is
            ("Coyote.GUI.Conversation_Stack keeps fork buttons per strip",
             Coyote_GUI_Conversation_Stack_Tests
               .Test_Fork_Buttons_Are_Per_Strip'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack appends show only new subtrees",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Appends_Show_Only_New_Subtrees'Access));
       return Result;
    end Suite;
 
