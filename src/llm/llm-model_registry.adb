@@ -1,6 +1,7 @@
 with GNATCOLL.JSON;
 use type GNATCOLL.JSON.JSON_Value_Type;
 with Ada.Characters.Handling;
+with Ada.Environment_Variables;
 with Ada.Exceptions;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -12,6 +13,7 @@ with LLM.Providers.OpenCode_Go.Catalogue;
 use type LLM.Providers.OpenCode_Go.Catalogue.Wire_Kind;
 with LLM.Providers.Codex.Catalogue;
 with LLM.Providers.OpenRouter.Catalogue;
+with LLM.Providers.Ollama;
 with LLM.Providers.Ollama.Catalogue;
 with LLM.Settings;
 
@@ -72,8 +74,12 @@ package body LLM.Model_Registry is
         LLM.Settings.Load_Json_File (LLM.Settings.Models_Path);
       Prov         : constant GNATCOLL.JSON.JSON_Value :=
         LLM.Settings.Find_Provider_Config (Root, "ollama");
+      Env_Url    : constant String                     :=
+        Ada.Environment_Variables.Value ("COYOTE_OLLAMA_BASE_URL", "");
       Base_Url_Str : constant String                   :=
-        (if
+        (if Env_Url'Length > 0
+         then Env_Url
+         elsif
            Prov.Kind = GNATCOLL.JSON.JSON_Object_Type
            and then Prov.Has_Field ("baseUrl")
            and then Prov.Get ("baseUrl").Kind = GNATCOLL.JSON.JSON_String_Type
@@ -250,7 +256,7 @@ package body LLM.Model_Registry is
          Input_Modes         =>
            To_Unbounded_String
              (LLM.Types.Canonical_Input_Modes (To_String (Item.Input_Modes))),
-         Wire_Format         => To_Unbounded_String ("openai-completions"),
+         Wire_Format         => To_Unbounded_String ("openai-responses"),
          Cost                =>
            (others => 0.0));
    end To_Model_Info;
@@ -269,7 +275,7 @@ package body LLM.Model_Registry is
          Max_Thinking_Budget => 0,
          Min_Thinking_Budget => 0,
          Input_Modes         => To_Unbounded_String ("text"),
-         Wire_Format         => To_Unbounded_String ("openai-completions"),
+         Wire_Format         => To_Unbounded_String ("openai-responses"),
          Cost                =>
            (others => 0.0));
    end Default_Ollama_Model;
@@ -419,7 +425,12 @@ package body LLM.Model_Registry is
            LLM.Settings.Find_Provider_Config (Root, "ollama");
 
          Base_Url : constant String :=
-           (if
+           (if Ada.Environment_Variables.Value
+                 ("COYOTE_OLLAMA_BASE_URL", "")'Length
+              > 0
+            then
+              Ada.Environment_Variables.Value ("COYOTE_OLLAMA_BASE_URL", "")
+            elsif
               Prov.Kind = GNATCOLL.JSON.JSON_Object_Type
               and then Prov.Has_Field ("baseUrl")
               and then Prov.Get ("baseUrl").Kind
@@ -443,7 +454,10 @@ package body LLM.Model_Registry is
             else LLM.Settings.Resolve_Api_Key ("ollama"));
       begin
          LLM.Providers.Ollama.Catalogue.Load_Catalogue
-           (Models, Base_Url, Api_Key);
+           (Models        => Models,
+            Base_Url      => LLM.Providers.Ollama.Api_Root (Base_Url),
+            Api_Key       => Api_Key,
+            Force_Live    => Force_Live);
       end;
 
       for Item of Models loop

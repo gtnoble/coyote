@@ -1,8 +1,9 @@
 --  LLM.Providers.Ollama.Catalogue — live Ollama model list.
---  Fetches the available models from the Ollama /api/tags endpoint,
+--  Fetches the available models from the Ollama /api/tags endpoint (the
+--  native API; /v1/models alone reports no capabilities),
 --  enriches each entry via /api/show to extract real capabilities
 --  (thinking, vision, context length), and caches the result for 24 hours.
---  model with its wire format (Ollama native chat).
+--  model with its wire format (OpenAI Responses).
 --
 --  Project: coyote
 --  For revision history, see the project version-control log.

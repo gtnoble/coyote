@@ -22,6 +22,7 @@ with LLM.Providers.OpenCode_Go;
 with LLM.Providers.Codex;
 with LLM.Providers.OpenRouter;
 with LLM.Session_Store;
+with LLM.Providers.Ollama;
 with LLM.Providers.OpenAI_Completions;
 with LLM.Providers.OpenAI_Responses;
 with LLM.Settings;
@@ -1101,6 +1102,54 @@ package body LLM.Agent is
       Emit (On_Event, Event);
    end Emit_Context_Update;
 
+   type Ollama_Endpoint is record
+      Base_Url : Unbounded_String;
+      Api_Key  : Unbounded_String;
+   end record;
+
+   --  Resolve the Ollama endpoint: COYOTE_OLLAMA_BASE_URL (tests and
+   --  embedders), then the models.json "ollama" baseUrl override, then
+   --  the Ollama Cloud default.  The API key follows the standard
+   --  resolution order with the OLLAMA_API_KEY environment name.
+   function Resolve_Ollama_Endpoint return Ollama_Endpoint is
+      Root : constant GNATCOLL.JSON.JSON_Value :=
+        LLM.Settings.Load_Json_File (LLM.Settings.Models_Path);
+      Prov : constant GNATCOLL.JSON.JSON_Value :=
+        LLM.Settings.Find_Provider_Config (Root, "ollama");
+      Json_Url : constant String :=
+        (if
+           Prov.Kind = GNATCOLL.JSON.JSON_Object_Type
+           and then Prov.Has_Field ("baseUrl")
+           and then Prov.Get ("baseUrl").Kind = GNATCOLL.JSON.JSON_String_Type
+         then
+           Prov.Get ("baseUrl").Get
+         else "");
+      Env_Url : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_OLLAMA_BASE_URL", "");
+      Chosen  : constant String :=
+        (if Env_Url'Length > 0 then Env_Url
+         elsif Json_Url'Length > 0 then Json_Url
+         else "https://ollama.com/v1/");
+   begin
+      return
+        (Base_Url =>
+           To_Unbounded_String
+             (LLM.Providers.Ollama.Api_Root (Chosen) & "/v1"),
+         Api_Key  =>
+           To_Unbounded_String (LLM.Settings.Resolve_Api_Key ("ollama")));
+   end Resolve_Ollama_Endpoint;
+
+   --  Ollama's Responses endpoint accepts only the documented subset of
+   --  the request schema: no store/include extras and no inline cache
+   --  breakpoints.
+   procedure Configure_Ollama
+     (P : in out LLM.Providers.OpenAI_Responses.Provider)
+   is
+   begin
+      LLM.Providers.OpenAI_Responses.Set_Inline_Cache_Hints (P, False);
+      LLM.Providers.OpenAI_Responses.Set_Allow_OpenAI_Extras (P, False);
+   end Configure_Ollama;
+
    function Supports_User_Images (Info : LLM.Model_Registry.Model_Info)
       return Boolean is
       P : constant String := Lowercase (To_String (Info.Provider));
@@ -1772,12 +1821,12 @@ package body LLM.Agent is
          end;
       elsif Lowercase (To_String (S.Model_Info.Provider)) = "ollama" then
          declare
-            Api_Key  : constant String                           :=
-              LLM.Settings.Resolve_Api_Key ("ollama");
-            Provider : LLM.Providers.OpenAI_Completions.Provider :=
-              LLM.Providers.OpenAI_Completions.Create
-                ("https://ollama.com/v1/", Api_Key);
+            Config   : constant Ollama_Endpoint := Resolve_Ollama_Endpoint;
+            Provider : LLM.Providers.OpenAI_Responses.Provider :=
+              LLM.Providers.OpenAI_Responses.Create
+                (To_String (Config.Base_Url), To_String (Config.Api_Key));
          begin
+            Configure_Ollama (Provider);
             Provider.Send
               (Model_Id      => To_String (S.Model_Info.Model_Id),
                System_Prompt => LLM.Compaction.Summarization_System_Prompt,
@@ -2163,12 +2212,13 @@ package body LLM.Agent is
                end;
             elsif Lowercase (To_String (S.Model_Info.Provider)) = "ollama" then
                declare
-                  Api_Key  : constant String                           :=
-                    LLM.Settings.Resolve_Api_Key ("ollama");
-                  Provider : LLM.Providers.OpenAI_Completions.Provider :=
-                    LLM.Providers.OpenAI_Completions.Create
-                      ("https://ollama.com/v1/", Api_Key);
+                  Config : constant Ollama_Endpoint := Resolve_Ollama_Endpoint;
+                  Provider : LLM.Providers.OpenAI_Responses.Provider :=
+                    LLM.Providers.OpenAI_Responses.Create
+                      (To_String (Config.Base_Url),
+                       To_String (Config.Api_Key));
                begin
+                  Configure_Ollama (Provider);
                   Send_With_Retry
                     (S             => S,
                      Provider      => Provider,

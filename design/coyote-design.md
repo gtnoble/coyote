@@ -526,6 +526,8 @@ not wait for the complete user turn.
 | `LLM.Providers.OpenCode_Go` | OpenCode Go routing provider | `src/llm/llm-providers-opencode_go.ads/.adb` |
 | `LLM.Providers.Codex` | OpenAI Codex subscription provider (ChatGPT backend) | `src/llm/llm-providers-codex.ads/.adb` |
 | `LLM.Providers.Codex.Catalogue` | Live Codex model catalogue with 24-hour disk cache | `src/llm/llm-providers-codex-catalogue.ads/.adb` |
+| `LLM.Providers.Ollama` | Ollama base-URL normalization shared by requests and catalogue | `src/llm/llm-providers-ollama.ads/.adb` |
+| `LLM.Providers.Ollama.Catalogue` | Live Ollama model catalogue (`/api/tags`, `/api/show`) with 24-hour disk cache | `src/llm/llm-providers-ollama-catalogue.ads/.adb` |
 | `LLM.Tools` | Abort_Flag, Pause_Flag, Tool_Descriptor | `src/llm/llm-tools.ads/.adb` |
 | `LLM.Tools.Shell` | Built-in shell tool and tracked process-group execution | `src/llm/llm-tools-shell.ads/.adb`; native pipe polling and I/O in `src/coyote_shell_io.c` |
 | `LLM.Tools.Sandbox` | Sandbox profile discovery and bwrap arg construction | `src/llm/llm-tools-sandbox.ads/.adb` |
@@ -848,8 +850,10 @@ Chat Completions and Anthropic). These are implemented as *routing
 providers* that inspect the model ID, construct the appropriate delegate
 (`OpenAI_Completions.Provider` or `Anthropic_Messages.Provider`), and
 forward the request. OpenRouter delegates to `OpenAI_Responses.Provider`.
-Native OpenAI uses `OpenAI_Responses.Provider` directly. Completions
-remains the compatibility wire for Copilot, OpenCode Go, and Ollama.
+Native OpenAI and Ollama use `OpenAI_Responses.Provider` directly
+(Ollama requires server v0.13.3+ `/v1/responses`; the wire is the
+non-stateful subset with the `store`/`include` extras disabled).
+Completions remains the compatibility wire for Copilot and OpenCode Go.
 *Rationale: Avoids duplicating SSE parsing and JSON construction; adds a
 new wire format by adding one package, not by modifying all routing
 providers. Completions is not replaced in place because existing backends
@@ -1162,7 +1166,7 @@ calls/results remain intact, preserving external side-effect history.
 ### 5.6 `LLM.Providers.OpenAI_Completions`
 
 **Purpose:** OpenAI Chat Completions wire format implementation. Base class
-used by GitHub Copilot, OpenCode Go, and Ollama compatibility paths.
+used by GitHub Copilot and OpenCode Go compatibility paths.
 
 **`Send` procedure flow:**
 1. Build `messages` JSON array from `History` (role mapping: user/assistant/tool).
@@ -1201,8 +1205,16 @@ override to add provider-specific logic.
 ### 5.6a `LLM.Providers.OpenAI_Responses`
 
 **Purpose:** OpenAI Responses wire format implementation. Sibling of
-`OpenAI_Completions`, not a replacement. Used by native OpenAI and by
-OpenRouter.
+`OpenAI_Completions`, not a replacement. Used by native OpenAI, by
+OpenRouter, and by Ollama.
+
+**Ollama subset:** The Ollama branch (`LLM.Agent.Configure_Ollama`)
+disables `Set_Allow_OpenAI_Extras` and `Set_Inline_Cache_Hints`, so
+requests omit `store`, `include`, and `prompt_cache_breakpoint` fields
+that are outside Ollama's documented request schema. The endpoint comes
+from `COYOTE_OLLAMA_BASE_URL`, then the models.json `baseUrl` override,
+then `https://ollama.com/v1/`; requests go to `POST {base}/responses`.
+The Authorization header is omitted entirely when no API key resolves.
 
 **Authentication recovery interface:** `Send_Request` has an optional
 `Recover_Auth` hook, disabled by default. An opted-in provider may replace

@@ -7737,6 +7737,267 @@ package body LLM_Agent_Tests is
          raise;
    end Test_Canvas_Instructions_Are_Sent;
 
+   --  ── Ollama Responses wire ───────────────────────────────────────────
+
+   --  The ollama provider speaks the non-stateful OpenAI Responses wire
+   --  against the resolved Ollama endpoint (COYOTE_OLLAMA_BASE_URL, then
+   --  the models.json baseUrl override, then Ollama Cloud).  The request
+   --  must target /v1/responses, carry Responses-format input items and
+   --  tools, and omit the OpenAI-only store/include extras.
+   procedure Test_Ollama_Uses_Responses_Wire (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home           : constant String   := "/tmp/coyote_llm_agent_ollama_1";
+      Port           : constant Positive := 19_124;
+      Agent_Session  : LLM.Agent.Session;
+      Messages       : LLM.Types.Message_Vectors.Vector;
+      Server_Stopped : Boolean           := False;
+      Home_Was_Set   : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home       : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Url_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("COYOTE_OLLAMA_BASE_URL");
+      Old_Url        : constant String   :=
+        Ada.Environment_Variables.Value ("COYOTE_OLLAMA_BASE_URL", "");
+      Key_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("OLLAMA_API_KEY");
+      Old_Key        : constant String   :=
+        Ada.Environment_Variables.Value ("OLLAMA_API_KEY", "");
+
+      Captured_Path : constant String := Home & "/captured_request.json";
+      Saw_Request   : Boolean         := False;
+
+      procedure Ignore_Event (E : LLM.Events.Agent_Event'Class) is
+         pragma Unreferenced (E);
+      begin
+         null;
+      end Ignore_Event;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         Path : constant String := To_String (Req.Path);
+      begin
+         if Path = "/v1/responses" then
+            Saw_Request := True;
+            Write_File (Captured_Path, To_String (Req.Body_Data));
+            Res.Status := 200;
+            Add_SSE_Header (Res);
+            Append
+              (Res.Body_Data, Text_SSE_Payload ("Hello from ollama", 7, 4));
+         else
+            Res.Status := 404;
+         end if;
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OLLAMA_API_KEY", "ollama-test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OLLAMA_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port) & "/v1/");
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "ollama/test-model",
+         No_Tools   => False);
+
+      Srv.Bind (Port);
+
+      LLM.Agent.Run_Prompt
+        (S        => Agent_Session,
+         Prompt   => "Say hello",
+         On_Event => Ignore_Event'Access);
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (Saw_Request,
+         "Ollama traffic should target the /v1/responses endpoint");
+
+      Messages :=
+        LLM.Session_Store.Load_Messages (LLM.Agent.Session_Id (Agent_Session));
+      Assert (Messages.Length = 2, "Expected user + assistant messages");
+      Assert
+        (Assistant_Text (Messages.Element (1)) = "Hello from ollama",
+         "Assistant text should round-trip through session storage");
+
+      declare
+         Parsed : constant GNATCOLL.JSON.Read_Result :=
+           GNATCOLL.JSON.Read (Read_File (Captured_Path));
+      begin
+         Assert
+           (Parsed.Success, "Captured Ollama request should parse as JSON");
+         declare
+            Req_J  : constant GNATCOLL.JSON.JSON_Value := Parsed.Value;
+            Input  : GNATCOLL.JSON.JSON_Array;
+            First  : GNATCOLL.JSON.JSON_Value;
+            Tools  : GNATCOLL.JSON.JSON_Array;
+            Tool_0 : GNATCOLL.JSON.JSON_Value;
+         begin
+            Assert (Req_J.Has_Field ("model"), "Request should carry model");
+            Assert
+              (not Req_J.Has_Field ("messages"),
+               "Responses wire must not send chat-completions messages");
+            Assert
+              (not Req_J.Has_Field ("store"),
+               "store must be omitted for the Ollama subset");
+            Assert
+              (not Req_J.Has_Field ("include"),
+               "include must be omitted for the Ollama subset");
+            Assert
+              (Req_J.Has_Field ("instructions"),
+               "Request should carry the system prompt as instructions");
+
+            Input := Req_J.Get ("input").Get;
+            First := GNATCOLL.JSON.Get (Input, 1);
+            declare
+               First_Type : constant String := First.Get ("type").Get;
+               First_Role : constant String := First.Get ("role").Get;
+            begin
+               Assert
+                 (First_Type = "message" and then First_Role = "user",
+                  "First input item should be a Responses user message");
+            end;
+
+            Tools  := Req_J.Get ("tools").Get;
+            Tool_0 := GNATCOLL.JSON.Get (Tools, 1);
+            declare
+               Tool_Type : constant String := Tool_0.Get ("type").Get;
+            begin
+               Assert
+                 (Tool_Type = "function"
+                  and then Tool_0.Has_Field ("parameters")
+                  and then not Tool_0.Has_Field ("function"),
+                  "Tools should use the Responses flat function shape");
+            end;
+         end;
+      end;
+
+      Restore_Env ("COYOTE_OLLAMA_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OLLAMA_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_OLLAMA_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OLLAMA_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Ollama_Uses_Responses_Wire;
+
+   --  Compaction for an ollama session summarises through the same
+   --  Responses wire and endpoint as ordinary turns.
+   procedure Test_Ollama_Compaction_Uses_Responses_Wire (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home           : constant String   := "/tmp/coyote_llm_agent_ollama_2";
+      Port           : constant Positive := 19_125;
+      Agent_Session  : LLM.Agent.Session;
+      Summary_Text   : constant String   :=
+        "## Goal" & ASCII.LF & "Verify ollama compaction wire." & ASCII.LF
+        & ASCII.LF & "## Constraints & Preferences" & ASCII.LF & "- (none)";
+      Server_Stopped : Boolean           := False;
+      Home_Was_Set   : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home       : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Url_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("COYOTE_OLLAMA_BASE_URL");
+      Old_Url        : constant String   :=
+        Ada.Environment_Variables.Value ("COYOTE_OLLAMA_BASE_URL", "");
+      Key_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("OLLAMA_API_KEY");
+      Old_Key        : constant String   :=
+        Ada.Environment_Variables.Value ("OLLAMA_API_KEY", "");
+
+      Saw_Path  : Unbounded_String := Null_Unbounded_String;
+      Compact_OK : Boolean;
+
+      procedure Ignore_Event (E : LLM.Events.Agent_Event'Class) is
+         pragma Unreferenced (E);
+      begin
+         null;
+      end Ignore_Event;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+      begin
+         Saw_Path  := Req.Path;
+         Res.Status := 200;
+         Add_SSE_Header (Res);
+         Append (Res.Body_Data, Text_SSE_Payload (Summary_Text, 8, 3));
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OLLAMA_API_KEY", "ollama-test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OLLAMA_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port));
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "ollama/test-model",
+         No_Tools   => True);
+      Seed_Compaction_History (Agent_Session);
+
+      Srv.Bind (Port);
+
+      LLM.Agent.Compact
+        (S         => Agent_Session,
+         On_Event  => Ignore_Event'Access,
+         Succeeded => Compact_OK);
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert (Compact_OK, "Ollama compaction should succeed");
+      Assert
+        (To_String (Saw_Path) = "/v1/responses",
+         "Ollama compaction should target the /v1/responses endpoint");
+      Assert
+        (LLM.Agent.Testing.History_Element (Agent_Session, 0).Role
+         = LLM.Types.Compaction_Summary,
+         "First history message should be the synthetic summary");
+
+      Restore_Env ("COYOTE_OLLAMA_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OLLAMA_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_OLLAMA_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OLLAMA_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Ollama_Compaction_Uses_Responses_Wire;
+
    package LLM_Agent_Caller is new AUnit.Test_Caller (LLM_Agent_Tests.Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
@@ -7755,6 +8016,14 @@ package body LLM_Agent_Tests is
         (LLM_Agent_Caller.Create
            ("LLM.Agent runs a single-turn prompt and persists it",
             LLM_Agent_Tests.Test_Single_Turn_Prompt'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent uses the Ollama Responses wire",
+            Test_Ollama_Uses_Responses_Wire'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent compacts through the Ollama Responses wire",
+            Test_Ollama_Compaction_Uses_Responses_Wire'Access));
       Result.Add_Test
         (LLM_Agent_Caller.Create
            ("LLM.Agent executes a tool call and loops for the final reply",

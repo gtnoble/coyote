@@ -5477,3 +5477,48 @@ are historical, not current-source qualification.
   acceptance.
 - **Status:** corrected 2026-12-02; no qualification or acceptance implied;
   no release/commit.
+
+## PCR-164 — Ollama provider migrated to the OpenAI Responses API (2026-12-02)
+
+- **Category:** Code, Requirements, Design, Test.
+- **Priority:** 3-Moderate.
+- **Problem:** the ollama provider used the OpenAI Chat Completions
+  compatibility wire (`POST /v1/chat/completions`, hard-coded Ollama Cloud
+  base URL) although Ollama has served the non-stateful OpenAI Responses API
+  at `POST /v1/responses` since server v0.13.3. The Completions wire also
+  required the image-tool-result stub split (REQ-CORE-203) that the
+  Responses wire does not need, and the hard-coded base URL ignored the
+  documented models.json `baseUrl` override for local Ollama servers.
+- **Action:** `LLM.Agent` now builds the ollama provider as
+  `LLM.Providers.OpenAI_Responses.Provider` (both the agentic loop and the
+  compaction summarizer) with `Wire_Format` `"openai-responses"`. The
+  endpoint resolves `COYOTE_OLLAMA_BASE_URL` (new test/embedder override),
+  then the models.json `baseUrl` override, then `https://ollama.com/v1/`;
+  the same resolution drives catalogue refresh and `Is_Ollama_Configured`.
+  `Set_Allow_OpenAI_Extras (False)` was added to the Responses provider so
+  the Ollama subset omits `store`/`include`; inline cache breakpoints are
+  disabled there. The Responses provider now omits the `Authorization`
+  header entirely when no API key resolves (keyless local servers).
+  SRS REQ-CORE-150/152/154/155/156/201/204 and design D-003/§5.6/§5.6a
+  updated accordingly.
+- **Verification:** root `alr build --development` and test
+  `cd test && alr build --development --profiles=coyote=development` pass
+  (development profiles). New loopback mock-server cases `LLM.Agent uses the
+  Ollama Responses wire` (request shape, `/v1/responses` target, extras
+  omitted) and `LLM.Agent compacts through the Ollama Responses wire`
+  (root-form base URL normalization included) pass 1/1 each. Full Xvfb
+  suite 1183/1183 (1181 prior + 2 new), zero failed assertions or
+  unexpected errors, twice: 218.02 s wall (3min 37.909004 s cumulative) and
+  217.55 s wall (3min 37.445301 s cumulative). Post-build checks:
+  `check-gtk-interactions.py` 9/9, `check-gtk-interaction-runner.py`
+  containment PASS, `check-http-timeout-lifecycle.py` PASS. Commands and
+  evidence: `plan/evidence/ollama-responses-2026-12-02/`.
+- **Open limits:** requires an Ollama server with `/v1/responses`
+  (v0.13.3+); older servers return 404 and no version negotiation is
+  implemented (same posture as openai/codex#8408). Ollama Cloud
+  limitations (no stateful Responses, no built-in web search, no
+  custom/freeform tool-call replay) are unchanged. Live-provider behaviour
+  against a real Ollama server is not qualified here; only the loopback
+  mock-server wire tests cover the request shape. No acceptance implied.
+- **Status:** implemented and developer-verified 2026-12-02; no
+  qualification or acceptance implied; no release/commit.

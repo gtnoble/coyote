@@ -39,6 +39,12 @@ package LLM.Providers.OpenAI_Responses is
    --  field; reference clients never send it.
    procedure Set_Omit_Max_Tokens (P : in out Provider; Enabled : Boolean);
 
+   --  When Allow_OpenAI_Extras is False the request body leaves out
+   --  the "store" and "include" fields.  Ollama documents only a subset
+   --  of the Responses request schema and rejects or ignores fields
+   --  outside it; OpenAI-compatible backends tolerate unknown fields.
+   procedure Set_Allow_OpenAI_Extras (P : in out Provider; Enabled : Boolean);
+
    --  When Store_Enabled is False the request body carries
    --  "store": false.  When True (the default) the store field is
    --  omitted entirely and the server default applies.  The Codex
@@ -123,6 +129,7 @@ private
       Extra_Headers      : Header_Entry_Vectors.Vector;
       Use_Streaming      : Boolean := True;
       Inline_Cache_Hints : Boolean := True;
+      OpenAI_Extras      : Boolean := True;
       Omit_Max_Tokens    : Boolean := False;
       Store_Enabled      : Boolean := True;
       Prompt_Cache_Key   : Ada.Strings.Unbounded.Unbounded_String;

@@ -1974,3 +1974,40 @@ Verification: full Xvfb suite 1176/1176 (199.14 s wall); new cache case in
 `test/src/session_lister_tests.adb`; focused `Find_Session_File` 4/4,
 `Coyote_App.History` 2/2, `LLM.Session_Store` 29/29. See PCR-161 limits;
 not an acceptance.
+
+## 2026-12-02 — Ollama provider migrated to the OpenAI Responses API (PCR-164)
+
+The ollama provider now speaks the non-stateful OpenAI Responses wire
+(`POST /v1/responses`, Ollama v0.13.3+) through
+`LLM.Providers.OpenAI_Responses.Provider` instead of the Chat Completions
+compatibility wire. Both `LLM.Agent` call sites (agentic loop and the
+compaction summarizer) construct the Responses provider, and the registry
+`Wire_Format` for ollama models is `"openai-responses"` so tools take the
+Responses flat function shape and image tool results no longer need the
+REQ-CORE-203 stub split.
+
+Endpoint resolution is unified in `LLM.Agent.Resolve_Ollama_Endpoint` and
+`LLM.Providers.Ollama.Api_Root`: `COYOTE_OLLAMA_BASE_URL` (new), then the
+models.json `baseUrl` override (now honoured for requests as well as the
+catalogue), then `https://ollama.com/v1/`. A configured root
+(`http://localhost:11434`) and a `/v1` base normalize to the same API root,
+from which `/v1/responses` and the native `/api/tags`, `/api/show` catalogue
+endpoints derive. `Is_Ollama_Configured` sees the same override.
+
+`LLM.Providers.OpenAI_Responses` gains `Set_Allow_OpenAI_Extras`; the Ollama
+configuration disables it and inline cache hints so requests carry only
+Ollama's documented subset (no `store`, `include`, or
+`prompt_cache_breakpoint`). The provider now omits the `Authorization`
+header entirely when no API key resolves (REQ-CORE-152 keyless local
+servers). SRS REQ-CORE-150/151/152/153/154/155/156/201/204 and design
+D-003/§4.1/§5.6/§5.6a updated.
+
+Verification: development builds pass; new loopback mock-server cases
+`LLM.Agent uses the Ollama Responses wire` and `LLM.Agent compacts through
+the Ollama Responses wire` pass 1/1 each; full Xvfb suite 1183/1183 twice
+(218.02 s and 217.55 s wall) with zero failures/errors;
+`check-gtk-interactions.py` 9/9, `check-gtk-interaction-runner.py`
+containment PASS, `check-http-timeout-lifecycle.py` PASS. Evidence:
+`plan/evidence/ollama-responses-2026-12-02/`. Requires a server exposing
+`/v1/responses` (no Completions fallback); live Ollama behaviour is not
+qualified and this is not an acceptance.

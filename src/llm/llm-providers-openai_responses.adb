@@ -96,6 +96,13 @@ package body LLM.Providers.OpenAI_Responses is
       P.Omit_Max_Tokens := Enabled;
    end Set_Omit_Max_Tokens;
 
+   procedure Set_Allow_OpenAI_Extras
+     (P : in out Provider; Enabled : Boolean)
+   is
+   begin
+      P.OpenAI_Extras := Enabled;
+   end Set_Allow_OpenAI_Extras;
+
    procedure Set_Store_Enabled (P : in out Provider; Enabled : Boolean) is
    begin
       P.Store_Enabled := Enabled;
@@ -671,7 +678,7 @@ package body LLM.Providers.OpenAI_Responses is
    begin
       Request.Set_Field ("model", Model_Id);
       Request.Set_Field ("stream", P.Use_Streaming);
-      if not P.Store_Enabled then
+      if P.OpenAI_Extras and then not P.Store_Enabled then
          Request.Set_Field ("store", False);
       end if;
       if not P.Omit_Max_Tokens then
@@ -687,9 +694,11 @@ package body LLM.Providers.OpenAI_Responses is
          Request.Set_Field ("instructions", System_Prompt);
       end if;
 
-      GNATCOLL.JSON.Append
-        (Include, GNATCOLL.JSON.Create ("reasoning.encrypted_content"));
-      Request.Set_Field ("include", Include);
+      if P.OpenAI_Extras then
+         GNATCOLL.JSON.Append
+           (Include, GNATCOLL.JSON.Create ("reasoning.encrypted_content"));
+         Request.Set_Field ("include", Include);
+      end if;
 
       for J in Messages.First_Index .. Messages.Last_Index loop
          declare
@@ -1381,8 +1390,12 @@ package body LLM.Providers.OpenAI_Responses is
             Headers : LLM.HTTP.Header_List;
          begin
             LLM.HTTP.Add_Header (Headers, "Content-Type", "application/json");
-            LLM.HTTP.Add_Header
-              (Headers, "Authorization", "Bearer " & To_String (P.Api_Key));
+            --  Keyless local servers (Ollama on localhost) receive no
+            --  Authorization header at all rather than an empty bearer.
+            if Length (P.Api_Key) > 0 then
+               LLM.HTTP.Add_Header
+                 (Headers, "Authorization", "Bearer " & To_String (P.Api_Key));
+            end if;
 
             for Header of P.Extra_Headers loop
                LLM.HTTP.Add_Header

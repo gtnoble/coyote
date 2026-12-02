@@ -1371,26 +1371,31 @@ records shall not be flushed during shutdown. The process shall exit cleanly.
 **REQ-CORE-150** (D)
 The agent shall support Ollama Cloud as an LLM provider, identified by the
 provider name `"ollama"`. When selected, the agent shall communicate with the
-Ollama API using the OpenAI-compatible `/v1/chat/completions` endpoint
+Ollama API using the OpenAI-compatible `/v1/responses` endpoint
 described in REQ-CORE-154.
 **REQ-CORE-151** (I)
 The Ollama provider base URL shall be configurable. The cloud default is
 `https://ollama.com/v1/`. When a `baseUrl` key is present in the
 `~/.coyote/models.json` entry for the `"ollama"` provider, that value shall
 be used instead, permitting use with a locally-running Ollama instance (e.g.
-`http://localhost:11434`).
+`http://localhost:11434`). The `COYOTE_OLLAMA_BASE_URL` environment
+variable shall override the models.json value when set. The configured
+value may be either an API root (e.g. `http://localhost:11434`) or an
+OpenAI-compatible base carrying a `/v1` suffix; both normalize to the same
+API root from which `/v1/responses` and `/api/tags` derive.
 
 **REQ-CORE-152** (D)
 Ollama API authentication shall use a bearer token in the `Authorization:
 Bearer <token>` HTTP header. The token shall be resolved using the standard
 API key resolution order (REQ-CORE-073), with the provider-standard
-environment variable `OLLAMA_API_KEY`. When no API key is configured and
-the effective base URL is a localhost address, the `Authorization` header
-shall be omitted.
+environment variable `OLLAMA_API_KEY`. When no API key resolves, the
+`Authorization` header shall be omitted entirely, permitting keyless local
+Ollama servers.
 
 **REQ-CORE-153** (D)
 The Ollama provider shall populate the model registry at startup by issuing
-`GET /api/tags` against the configured base URL and then enriching each
+`GET /api/tags` against the API root derived from the configured base URL
+and then enriching each
 model entry via `POST /api/show` to extract capabilities (thinking, vision,
 tools), context length, and model family. Each entry's `name` field becomes
 the model identifier in the registry. When no API key is configured and the
@@ -1399,23 +1404,26 @@ localhost address, registry population shall be skipped.
 
 **REQ-CORE-154** (I)
 **REQ-CORE-154** (I)
-Ollama requests shall be sent to `POST /v1/chat/completions` (the OpenAI-
-compatible endpoint) using the standard OpenAI chat-completions wire format.
-The JSON request body shall include `model`, `messages`, `tools`, `stream`
-(set to `true`), and — for thinking-capable models when a non-zero thinking
-level is requested — a `reasoning_effort` field mapping to `"low"`,
-`"medium"`, or `"high"`. The streaming response shall be parsed as standard
-OpenAI SSE (Server-Sent Events): each event contains a JSON delta within a
-`data:` line.
+Ollama requests shall be sent to `POST /v1/responses` (the OpenAI-compatible
+Responses endpoint, added in Ollama v0.13.3) using the non-stateful OpenAI
+Responses wire format. The JSON request body shall include `model`, `input`,
+`instructions`, `tools`, `stream` (set to `true`), `max_output_tokens`, and —
+for thinking-capable models when a non-zero thinking level is requested — a
+`reasoning` object with an `effort` field mapping to `"minimal"`, `"low"`,
+`"medium"`, `"high"`, or `"xhigh"`. Fields outside Ollama's documented
+request subset (`store`, `include`, `prompt_cache_breakpoint`,
+`previous_response_id`, `conversation`, `truncation`) shall not be sent. The
+streaming response shall be parsed as Responses SSE (Server-Sent Events).
 
 **REQ-CORE-155** (I)
-The Ollama wire format shall be designated `"openai-completions"` in the
+The Ollama wire format shall be designated `"openai-responses"` in the
 model registry `Wire_Format` field. Tool definitions sent to Ollama models
-shall use the standard OpenAI `{type: "function", function: ...}` format.
+shall use the Responses flat function shape
+`{type: "function", name: ..., parameters: ...}`.
 
 **REQ-CORE-156** (D)
-Token usage for Ollama responses shall be extracted from the final SSE
-`usage` event, using the standard `prompt_tokens` and `completion_tokens`
+Token usage for Ollama responses shall be extracted from the terminal
+Responses `usage` object, using the `input_tokens` and `output_tokens`
 fields. Cache token counts are not reported by the Ollama compat API and
 shall be recorded as zero.
 Cache token counts are not reported by the Ollama API and shall be recorded as zero.
@@ -1867,8 +1875,8 @@ server-sent event (SSE) streaming over HTTPS, implemented via libcurl.
 **REQ-CORE-201** (I)
 The OpenAI Chat Completions wire format (`POST /chat/completions`,
 `Wire_Format` value `"openai-completions"`) shall be used for:
-GitHub Copilot (for OpenAI-compatible models), OpenCode Go (for
-OpenAI-compatible models), and Ollama. Completions remains a
+GitHub Copilot (for OpenAI-compatible models) and OpenCode Go (for
+OpenAI-compatible models). Completions remains a
 supported compatibility wire; it shall not be removed while any
 configured provider still requires it.
 
@@ -1886,11 +1894,12 @@ inside `role=tool` messages. This requirement does not apply to the
 OpenAI Responses wire format (see REQ-CORE-208).
 
 **REQ-CORE-204** (I)
-Ollama Cloud and locally-configured Ollama models shall use the OpenAI
-compatible chat-completions wire format (`"openai-completions"`). This
-format is identical to the one used by other OpenAI-compat Completions
-providers: the chat endpoint is `POST /v1/chat/completions` and the
-response stream is standard server-sent events (SSE).
+Ollama Cloud and locally-configured Ollama models shall use the
+non-stateful OpenAI Responses wire format (`"openai-responses"`). The
+endpoint is `POST /v1/responses` and the response stream is standard
+server-sent events (SSE). The request shall carry only Ollama's documented
+subset of the Responses schema (see REQ-CORE-154); stateful Responses
+(`previous_response_id`, `conversation`) shall not be used.
 
 **REQ-CORE-205** (I)
 The OpenAI Responses wire format shall be implemented as a sibling
