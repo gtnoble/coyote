@@ -1569,6 +1569,17 @@ package body LLM.Agent is
         Effective_Model_Spec (Model_Spec, Subagent);
       Settings_Value : constant LLM.Settings.Settings :=
         LLM.Settings.Load_Settings;
+
+      function Can_Delegate return Boolean is
+      begin
+         return not No_Tools
+           and then Coyote_Utils.Current_Recursion_Depth
+                    < Settings_Value.Max_Recursion_Depth;
+      exception
+         when Coyote_Utils.Bad_Arg_Error =>
+            --  Embedded sessions may not have gone through CLI validation.
+            return False;
+      end Can_Delegate;
    begin
       --  Apply persistent defaults before catalogue or provider HTTP calls.
       --  Every frontend and each subagent process creates its session here.
@@ -1611,7 +1622,7 @@ package body LLM.Agent is
                    LLM.Memory.Load_Memory_Index (To_String (S.Cwd)) & ASCII.LF
                    & LLM.Memory.Format_Memory_Taxonomy_For_Prompt
                  else ""),
-              Coordinator_Mode  => not No_Tools));
+              Coordinator_Mode  => Can_Delegate));
       S.Session_UUID            := Null_Unbounded_String;
       S.OpenRouter_Session_UUID := Null_Unbounded_String;
       S.History.Clear;

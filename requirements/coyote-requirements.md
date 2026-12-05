@@ -195,8 +195,8 @@ standard input (until EOF) and send it as the first user prompt.
 
 **REQ-CORE-019** (D)
 The executable shall accept an `--one-shot` flag. When set, the executable
-shall exit automatically after the first complete agent turn and print a
-JSON result summary to standard output.
+shall exit automatically after the first complete agent turn and print the
+REQ-CORE-121 JSON result contract to standard output.
 
 **REQ-CORE-020** (D)
 The executable shall accept a `--subagent` flag. When set, the executable
@@ -1362,8 +1362,12 @@ The Plain frontend shall write assistant text, tool summaries, and notices
 to standard output as plain text with no ANSI escape codes.
 
 **REQ-CORE-121** (D)
-In `--one-shot` mode, the Plain frontend shall write a JSON result summary
-to standard output after the first complete agent turn and then exit.
+In `--one-shot` mode, the Plain frontend shall write the JSON result
+contract of REQ-CORE-191 to standard output after the first complete agent
+turn and then exit: a single JSON object with exactly one of `output` or
+`error`, `session_id` when a session is available, no guaranteed usage
+metadata, and an empty final response reported as an error rather than
+success.
 
 ---
 
@@ -1572,21 +1576,34 @@ memories.
 #### 3.1.19 Coordinator Subagent Orchestration
 
 **REQ-CORE-190** (D)
-When subagent spawning is available, the system prompt shall include a
-coordinator-mode instruction section requiring the agent to: launch
-independent subagents in parallel when possible; never delegate
-understanding — the coordinator shall read all worker results and
-synthesize them before writing follow-up prompts; write worker prompts
-with specific file paths and line numbers rather than vague "based on
-your findings" directives.
+When tool execution is enabled and the process recursion depth is below
+the configured `maxRecursionDepth`, the system prompt shall render exactly
+one coordinator orchestration block. Otherwise it shall omit all built-in
+subagent launch guidance. For substantial work with an independent workstream,
+the block shall make early default delegation of one or two bounded
+independent tasks the expected behaviour, rather than inline-only work or
+late delegation. Worker assignments shall be concrete and scoped:
+read-only by default, with non-overlapping write ownership when writes are
+required, and exact file paths and line numbers rather than vague "based
+on your findings" directives. The block shall require synthesis and
+verification of all worker results before follow-up prompts, and shall
+never delegate understanding — the coordinator shall read all worker
+results and synthesize them itself. Independent shell calls shall follow
+the exact parallel batch rule: independent calls in one batch run in
+parallel only when they share the same positive `run_group`, and any
+ungrouped (or zero) call makes the whole batch sequential in the original
+call order. The prompt shall instruct the coordinator to leave worker model
+selection to Coyote's configured subagent model resolution and not select,
+override, or substitute a worker model.
 
 **REQ-CORE-191** (D)
-Subagent results reported to the main agent shall include a structured
-summary block distinguishing: task status (completed, failed, killed),
-a human-readable summary, the agent's final text response, and usage
-statistics (token count, tool-use count, duration). This structured
-format shall help the coordinator distinguish worker completion
-notifications from user messages.
+When a subagent reaches normal one-shot result reporting, its standard
+output shall contain a single JSON result object carrying exactly one of
+`output` (the final response) or `error` (a failure or abort description),
+together with `session_id` when a session is available. An empty final
+response shall be reported as an error rather than success. The coordinator
+prompt shall describe this contract without promising usage metadata and
+shall not interpret missing result JSON as success.
 
 **REQ-CORE-192** (I)
 The coordinator prompt shall prohibit the coordinator from fabricating
@@ -2416,9 +2433,9 @@ STP §4.6.
 | REQ-CORE-181 | Four-type memory taxonomy in system prompt | D | TC-181 |
 | REQ-CORE-182 | Memory save/retrieval behaviour guidance | I | TC-182 |
 | REQ-CORE-183 | Memory search and content caps | D | TC-183 |
-| REQ-CORE-190 | Coordinator prompt for subagent orchestration | D | TC-190 |
-| REQ-CORE-191 | Structured subagent result reporting | D | TC-191 |
-| REQ-CORE-192 | Synthesis-before-delegation instruction | I | TC-192 |
+| REQ-CORE-190 | Single coordinator block: early bounded delegation, scoped assignments, synthesis/verification, and exact parallel batch rule | D | TC-190 |
+| REQ-CORE-191 | One-shot subagent JSON results and missing-result handling | D | TC-191 |
+| REQ-CORE-192 | Prohibition on fabricating in-flight subagent results | I | TC-192 |
 | REQ-CORE-200..208, REQ-CORE-215..219 | Provider API interfaces | I/T | TC-200..208, TC-215..219 |
 | REQ-CORE-210..212 | Retired Acme 9P VFS interface (historical) | I | TC-210..212 |
 | REQ-CORE-220..221 | GTK3 interface | I | TC-220..221 |

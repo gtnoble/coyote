@@ -3997,6 +3997,190 @@ package body LLM_Agent_Tests is
          raise;
    end Test_Memory_Disabled_By_Default;
 
+   --  Coordinator guidance is gated on No_Tools and on the process
+   --  COYOTE_RECURSION_DEPTH staying strictly below the settings
+   --  maxRecursionDepth limit. An absent depth counts as 0; malformed
+   --  values, including an empty value, fail closed. Limit is ignored
+   --  when Limit_Set is False and the settings default applies. The
+   --  fixture uses the cached model catalogue without network access.
+   procedure Run_Coordinator_Gate_Case
+     (Case_Name      : String;
+      Depth_Set      : Boolean;
+      Depth_Value    : String;
+      Limit_Set      : Boolean;
+      Limit          : Natural;
+      No_Tools       : Boolean;
+      Expect_Present : Boolean)
+   is
+      Home        : constant String :=
+        "/tmp/coyote_llm_agent_coord_" & Case_Name;
+      Limit_Field : constant String  :=
+        (if Limit_Set then
+           ",""maxRecursionDepth"":" & Natural_Image (Limit)
+         else "");
+
+      Agent_Session : LLM.Agent.Session;
+
+      Home_Was_Set    : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home        : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Depth_Was_Set   : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_RECURSION_DEPTH");
+      Old_Depth       : constant String   :=
+        Ada.Environment_Variables.Value ("COYOTE_RECURSION_DEPTH", "");
+      Refresh_Was_Set : constant Boolean  :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH");
+      Old_Refresh     : constant String   :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "");
+
+      procedure Restore_Fixture is
+      begin
+         Restore_Env
+           ("COYOTE_TEST_NO_CATALOGUE_REFRESH", Refresh_Was_Set, Old_Refresh);
+         Restore_Env ("COYOTE_RECURSION_DEPTH", Depth_Was_Set, Old_Depth);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+      end Restore_Fixture;
+   begin
+      Prepare_Test_Home (Home);
+      Write_File
+        (Home & "/.coyote/settings.json",
+         "{""defaultProvider"":""openrouter"","
+         & """defaultModel"":""test/default-model"""
+         & Limit_Field & "}");
+      Write_OpenRouter_Models_File (Home, "settings-key");
+      Write_Minimal_OpenRouter_Cache
+        (Home => Home, Model_Id => "test/default-model");
+
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "1");
+      if Depth_Set then
+         Ada.Environment_Variables.Set ("COYOTE_RECURSION_DEPTH", Depth_Value);
+      else
+         Ada.Environment_Variables.Clear ("COYOTE_RECURSION_DEPTH");
+      end if;
+
+      LLM.Agent.Create
+        (S => Agent_Session, Model_Spec => "", No_Tools => No_Tools);
+
+      declare
+         Prompt : constant String :=
+           LLM.Agent.Testing.System_Prompt (Agent_Session);
+      begin
+         if Expect_Present then
+            Assert
+              (Ada.Strings.Fixed.Index
+                 (Prompt, "# Coordinator Subagent Orchestration")
+               > 0,
+               Case_Name & ": coordinator guidance should be rendered");
+         else
+            Assert
+              (Ada.Strings.Fixed.Index
+                 (Prompt, "# Coordinator Subagent Orchestration")
+               = 0,
+               Case_Name & ": coordinator guidance should be absent");
+            Assert
+              (Ada.Strings.Fixed.Index (Prompt, "--subagent") = 0,
+               Case_Name & ": rendered subagent command should be absent");
+         end if;
+      end;
+
+      Restore_Fixture;
+   exception
+      when others =>
+         Restore_Fixture;
+         raise;
+   end Run_Coordinator_Gate_Case;
+
+   procedure Test_Coordinator_Guidance_Top_Level_Default (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Coordinator_Gate_Case
+        (Case_Name      => "top_level_default",
+         Depth_Set      => False,
+         Depth_Value    => "",
+         Limit_Set      => False,
+         Limit          => 0,
+         No_Tools       => False,
+         Expect_Present => True);
+   end Test_Coordinator_Guidance_Top_Level_Default;
+
+   procedure Test_Coordinator_Guidance_Limit_Zero (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Coordinator_Gate_Case
+        (Case_Name      => "limit_zero",
+         Depth_Set      => False,
+         Depth_Value    => "",
+         Limit_Set      => True,
+         Limit          => 0,
+         No_Tools       => False,
+         Expect_Present => False);
+   end Test_Coordinator_Guidance_Limit_Zero;
+
+   procedure Test_Coordinator_Guidance_Worker_At_Cap (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Coordinator_Gate_Case
+        (Case_Name      => "worker_at_cap",
+         Depth_Set      => True,
+         Depth_Value    => "1",
+         Limit_Set      => False,
+         Limit          => 0,
+         No_Tools       => False,
+         Expect_Present => False);
+   end Test_Coordinator_Guidance_Worker_At_Cap;
+
+   procedure Test_Coordinator_Guidance_Nested_Allowed (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Coordinator_Gate_Case
+        (Case_Name      => "nested_allowed",
+         Depth_Set      => True,
+         Depth_Value    => "1",
+         Limit_Set      => True,
+         Limit          => 2,
+         No_Tools       => False,
+         Expect_Present => True);
+   end Test_Coordinator_Guidance_Nested_Allowed;
+
+   procedure Test_Coordinator_Guidance_No_Tools (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Coordinator_Gate_Case
+        (Case_Name      => "no_tools",
+         Depth_Set      => True,
+         Depth_Value    => "1",
+         Limit_Set      => True,
+         Limit          => 2,
+         No_Tools       => True,
+         Expect_Present => False);
+   end Test_Coordinator_Guidance_No_Tools;
+
+   procedure Test_Coordinator_Guidance_Malformed_Depth (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Coordinator_Gate_Case
+        (Case_Name      => "malformed_text",
+         Depth_Set      => True,
+         Depth_Value    => "bad",
+         Limit_Set      => True,
+         Limit          => 2,
+         No_Tools       => False,
+         Expect_Present => False);
+      Run_Coordinator_Gate_Case
+        (Case_Name      => "malformed_empty",
+         Depth_Set      => True,
+         Depth_Value    => "",
+         Limit_Set      => True,
+         Limit          => 2,
+         No_Tools       => False,
+         Expect_Present => False);
+   end Test_Coordinator_Guidance_Malformed_Depth;
+
    procedure Test_Multi_Turn_Same_Session_Carries_History (T : in out Test) is
       pragma Unreferenced (T);
 
@@ -9088,6 +9272,32 @@ package body LLM_Agent_Tests is
         (LLM_Agent_Caller.Create
            ("LLM.Agent memory disabled by default (env var unset)",
             LLM_Agent_Tests.Test_Memory_Disabled_By_Default'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent renders coordinator guidance at top level",
+            LLM_Agent_Tests.Test_Coordinator_Guidance_Top_Level_Default'
+              Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent omits coordinator guidance at recursion limit zero",
+            LLM_Agent_Tests.Test_Coordinator_Guidance_Limit_Zero'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent omits coordinator guidance for a worker at the cap",
+            LLM_Agent_Tests.Test_Coordinator_Guidance_Worker_At_Cap'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent renders coordinator guidance when nested is allowed",
+            LLM_Agent_Tests.Test_Coordinator_Guidance_Nested_Allowed'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent omits coordinator guidance for No_Tools sessions",
+            LLM_Agent_Tests.Test_Coordinator_Guidance_No_Tools'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent fails closed on malformed COYOTE_RECURSION_DEPTH",
+            LLM_Agent_Tests.Test_Coordinator_Guidance_Malformed_Depth'
+              Access));
       Result.Add_Test
         (LLM_Agent_Caller.Create
            ("LLM.Agent reuses history across multiple turns in one session",

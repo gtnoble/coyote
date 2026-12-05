@@ -5,11 +5,46 @@
 
 with Ada.Command_Line;
 with Ada.Directories;
+with Ada.Environment_Variables;
+with Ada.Exceptions;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Streams.Stream_IO;
 with GNAT.OS_Lib;
 
 package body Coyote_Utils is
+
+   function Current_Recursion_Depth return Natural is
+      Text : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_RECURSION_DEPTH", "0");
+      Value : Natural := 0;
+   begin
+      if Text'Length = 0 then
+         raise Constraint_Error with "empty recursion depth";
+      end if;
+
+      for Character_Value of Text loop
+         declare
+            Digit : Natural;
+         begin
+            if Character_Value not in '0' .. '9' then
+               raise Constraint_Error
+                 with "recursion depth is not a nonnegative integer";
+            end if;
+            Digit := Character'Pos (Character_Value) - Character'Pos ('0');
+            if Value > (Natural'Last - Digit) / 10 then
+               raise Constraint_Error with "recursion depth is too large";
+            end if;
+            Value := Value * 10 + Digit;
+         end;
+      end loop;
+
+      return Value;
+   exception
+      when E : Constraint_Error =>
+         raise Bad_Arg_Error
+           with "invalid COYOTE_RECURSION_DEPTH: " & Text & " ("
+           & Ada.Exceptions.Exception_Message (E) & ")";
+   end Current_Recursion_Depth;
 
    --  Read the entire file at Path using Stream_IO chunk-based reading.
    --  Unlike Text_IO.Get_Line, this handles files with very long lines

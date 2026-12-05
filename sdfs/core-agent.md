@@ -2012,6 +2012,23 @@ containment PASS, `check-http-timeout-lifecycle.py` PASS. Evidence:
 `/v1/responses` (no Completions fallback); live Ollama behaviour is not
 qualified and this is not an acceptance.
 
+## 2026-12-04 — Earlier, correctly grouped subagent delegation (PCR-165)
+
+`share/coyote/system-prompt.md` uses a single conditional coordinator block.
+It defaults to early, bounded parallel delegation for substantial independent
+work. It specifies worker scope, edit ownership and evidence, the exact shell
+`stdin` and `run_group` pattern, and result handling and synthesis.
+
+`LLM.Agent.Create` enables the block only when tools are enabled and the
+current process depth is below `maxRecursionDepth`. The CLI and agent share
+`Coyote_Utils.Current_Recursion_Depth`; CLI diagnostics are preserved and
+invalid depth disables the guidance for embedded sessions. Neither scheduler
+behavior nor the recursion default changed.
+
+Full development suite: 1191/1191. Evidence, including the limited matched
+prompt pilot and the increased latency/token use on its two delegated tasks,
+is in `plan/evidence/subagent-delegation-2026-12-04/`.
+
 ## 2026-12-05 — Shared text steering for active agent runs
 
 `LLM.Steering` gives the GUI main agent and headless RPC workers the same

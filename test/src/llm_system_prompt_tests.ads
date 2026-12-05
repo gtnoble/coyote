@@ -30,6 +30,14 @@ package LLM_System_Prompt_Tests is
    procedure Test_Terminal_Tool_Policy_Rendered (T : in out Test);
    procedure Test_Coordinator_Section_Rendered (T : in out Test);
 
+   --  Launch guidance is absent when No_Tools is set or Coordinator_Mode
+   --  is False (the Build_System_Prompt default).
+   procedure Test_Coordinator_Launch_Guidance_Absent (T : in out Test);
+
+   --  All launch guidance stays inside the single coordinator block.
+   procedure Test_Coordinator_Block_Contains_All_Launch_Guidance
+     (T : in out Test);
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite;
 
 end LLM_System_Prompt_Tests;

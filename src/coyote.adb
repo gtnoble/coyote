@@ -60,55 +60,12 @@ procedure Coyote is
    Opts : Coyote_App.Options;
    I    : Positive := 1;
 
-   function Parse_Natural (Text : String) return Natural is
-      Value : Long_Long_Integer := 0;
-   begin
-      if Text'Length = 0 then
-         raise Constraint_Error with "empty recursion depth";
-      end if;
-
-      for Character_Value of Text loop
-         declare
-            Digit : Long_Long_Integer;
-         begin
-            if Character_Value not in '0' .. '9' then
-               raise Constraint_Error
-                 with "recursion depth is not a nonnegative integer";
-            end if;
-            Digit :=
-              Long_Long_Integer
-                (Character'Pos (Character_Value) - Character'Pos ('0'));
-            if Value > (Long_Long_Integer (Natural'Last) - Digit) / 10 then
-               raise Constraint_Error with "recursion depth is too large";
-            end if;
-            Value := Value * 10 + Digit;
-         end;
-      end loop;
-
-      return Natural (Value);
-   end Parse_Natural;
-
    procedure Initialize_Recursion_Depth is
-      Depth_Is_Set   : constant Boolean               :=
-        Ada.Environment_Variables.Exists ("COYOTE_RECURSION_DEPTH");
-      Current_Text   : constant String                :=
-        Ada.Environment_Variables.Value ("COYOTE_RECURSION_DEPTH", "");
-      Current_Depth  : Natural                        := 0;
-      Next_Depth     : Natural                        := 0;
+      Current_Depth  : constant Natural := Coyote_Utils.Current_Recursion_Depth;
+      Next_Depth     : Natural;
       Settings_Value : constant LLM.Settings.Settings :=
         LLM.Settings.Load_Settings;
    begin
-      if Depth_Is_Set then
-         begin
-            Current_Depth := Parse_Natural (Current_Text);
-         exception
-            when E : Constraint_Error =>
-               raise Coyote_Utils.Bad_Arg_Error
-                 with "invalid COYOTE_RECURSION_DEPTH: " & Current_Text & " ("
-                 & Ada.Exceptions.Exception_Message (E) & ")";
-         end;
-      end if;
-
       if Opts.Subagent then
          if Current_Depth = Natural'Last then
             raise Coyote_Utils.Bad_Arg_Error

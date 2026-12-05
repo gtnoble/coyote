@@ -2544,10 +2544,20 @@ Concatenates:
    with save/retrieval guidance (REQ-CORE-180..183).
 6. **Skills_Block** — formatted `<available_skills>` XML from
    `LLM.Skills.Format_Skills_For_Prompt`.
-7. **Coordinator guidance** — when `Coordinator_Mode` is true and subagent
-   spawning is available: parallel-launch instruction, synthesis-before-
-   delegation requirement, structured-result format specification,
-   prohibition on fabricating in-flight results (REQ-CORE-190..192).
+7. **Coordinator guidance** — one conditional template block contains all
+   built-in launch instructions. At session creation, `LLM.Agent` enables
+   it only with tools enabled and the current process depth below
+   `maxRecursionDepth`. `Coyote_Utils.Current_Recursion_Depth` applies the
+   same decimal validation as CLI startup: absent means zero; invalid depth
+   suppresses guidance in embedded sessions. The block covers early
+   delegation of one or two bounded independent tasks for substantial work;
+   scoped assignments with read-only defaults and non-overlapping writes;
+   the §5.5 `Run_Prompt` grouping rule; user-controlled worker model
+   selection (the coordinator must not pass `--model` or set an override;
+   manual CLI precedence is unchanged); synthesis and verification of
+   results; the one-shot JSON result (`output` or `error`, with `session_id`
+   when available, no guaranteed usage metadata); and the prohibition on
+   fabricating results (REQ-CORE-190..192).
 8. **Subagent command** — the active executable image path is shell-quoted and
    reused in the delegation invocation and example; the path may be injected
    for deterministic testing.
@@ -2612,6 +2622,15 @@ points > 255 cannot appear as character literals.
   whitespace-only query matches every row.
 - `Format_Model_Picker_Count (Visible, Filtered) → String` — status text for
   the Change Model filter label (`N models` unfiltered, `N matches` filtered).
+- `Format_SI_Count (N : Natural) → String` — abbreviates a token count for the
+  status `Context used` meter (`950`, `24.3k`, `400k`).
+- `Context_Percentage (Context_Tokens, Context_Window : Natural) → Natural` —
+  truncated prompt-occupancy percentage, returning 0 when either operand is 0.
+  The multiplication runs in 64-bit arithmetic so a large history estimate
+  cannot overflow; a value beyond `Natural'Last` saturates there. The function
+  itself does not cap at 100, so the meter text can report more than 100% for
+  an over-window estimate while the progress-bar `Fraction` remains clamped
+  to [0, 1].
 
 ---
 
@@ -2622,15 +2641,6 @@ Unicode-glyph-prefixed text in the acme window body.
 
 **State:** Holds a `Nine_P.Client.Fs` connection (opened from `Agent_Task`).
 Tracks `Current_Tool_Name` for the `End_Tool` label.
-- `Format_SI_Count (N : Natural) → String` — abbreviates a token count for the
-  status `Context used` meter (`950`, `24.3k`, `400k`).
-- `Context_Percentage (Context_Tokens, Context_Window : Natural) → Natural` —
-  truncated prompt-occupancy percentage, returning 0 when either operand is 0.
-  The multiplication runs in 64-bit arithmetic so a large history estimate
-  cannot overflow; a value beyond `Natural'Last` saturates there. The function
-  itself does not cap at 100, so the meter text can report more than 100% for
-  an over-window estimate while the progress-bar `Fraction` remains clamped
-  to [0, 1].
 
 **Key rendering choices:**
 - `Append_Text` — writes tokens directly to `/winid/data` via 9P append.
@@ -3017,6 +3027,15 @@ skips the interactive prompt loop for one-shot runs. Otherwise, Plain
 `Read_Prompt` reads another line from standard input; EOF returns an empty
 string and ends the loop.
 
+**One-shot result:** `Coyote_App.Headless` records the single JSON result
+object that is the run's only standard-output record (REQ-CORE-121,
+REQ-CORE-191): exactly one of `output` (the final response) or `error`
+(failure text, `aborted`, or `No response from agent` when the final
+response is empty and no error was recorded), plus `session_id` when the
+agent session is ready. No usage metadata is guaranteed. The missing-prompt
+one-shot path and the runner exception path emit `error` objects under the
+same contract.
+
 **Shutdown (PCR-126):** Plain has no asynchronous control channel, so its
 control monitor may never receive Start. The monitor's initial selective
 accept permits either Start or Shutdown; cleanup can therefore stop an
@@ -3047,6 +3066,13 @@ enumeration and the `Update` discriminated record.
 payload fields appropriate to that kind. `Set_Stats` carries a typed
 `Session_Stats_Record` containing session/model identity, last-turn values,
 and cumulative token/cost totals; `Clear_Stats` carries no payload.
+`Set_Status_Snapshot` carries the one-line lifecycle text plus a typed
+`Status_Snapshot` record of current model, thinking level, sandbox profile,
+working directory, session identifier, and tool completed/running counts;
+context occupancy is deliberately excluded and travels as the separate
+`Set_Context_Progress` update carrying `Context_Tokens` and `Context_Window`.
+`Set_Subagent_Model_Readout` carries the effective subagent model string in
+`Text` and sets `Enabled` while the ephemeral override is active.
 
 ---
 
@@ -3066,13 +3092,6 @@ never silently dropped while the queue is open.
 **GLib idle handler:** Registered on demand by `Enqueue_Update` when the
 queue transitions from empty to non-empty.  On each idle callback, it
 drains exactly one item from the queue and dispatches it to the selected
-`Set_Status_Snapshot` carries the one-line lifecycle text plus a typed
-`Status_Snapshot` record of current model, thinking level, sandbox profile,
-working directory, session identifier, and tool completed/running counts;
-context occupancy is deliberately excluded and travels as the separate
-`Set_Context_Progress` update carrying `Context_Tokens` and `Context_Window`.
-`Set_Subagent_Model_Readout` carries the effective subagent model string in
-`Text` and sets `Enabled` while the ephemeral override is active.
 conversation renderer. The callback returns `False` when the
 queue is empty, removing the source and allowing the GTK main loop to block
 when there is no work.  Processing one item per invocation yields control to
@@ -3739,6 +3758,7 @@ planned qualification; no end-to-end qualification or product acceptance is clai
 | REQ-CORE-070–076 | `LLM.Agent`, `LLM.Settings`, `LLM.Model_Registry`, all providers |
 | REQ-CORE-080–089 | `LLM.Session_Store`, `LLM.Agent`, `Coyote_App`, `Session_Lister` |
 | REQ-CORE-113f–113i | `Coyote_App.Frontend.GUI`, `Coyote_GUI.Sandbox_Profile_Window`, `Coyote_GUI.Prompt_Queue`, `LLM.Tools.Sandbox` |
+| REQ-CORE-143 | `Coyote_App.Frontend.GUI` (status area and `Subagent model` readout), `Coyote_GUI.Prompt_Queue`, `Coyote_App` (`Subagent_Model_Override_State`), `LLM.Agent` (`Effective_Subagent_Model`) |
 | REQ-CORE-235 | `LLM.Tools.Sandbox`, `LLM.Settings`, `LLM.Tools.Shell` |
 | REQ-CORE-260–262, 270–271 (planned) | `Coyote_GUI.Canvas`, `Coyote_Canvas.Document`, `Images`, `Store`; SDD-CANVAS §§4–5 |
 | REQ-CORE-261 (PCR-135 live Eraser) | Transient ink-only preview; atomic release/cancel semantics | `Coyote_GUI.Canvas`, Canvas composition; SDD-CORE §5.51 and SDD-CANVAS §§4.2, 5.1 |
@@ -3758,18 +3778,17 @@ session-header rules synchronously.
 
 | REQ-CORE-090, 090a–094 | `LLM.Skills`, `LLM.Settings`, `LLM.System_Prompt` |
 | REQ-CORE-100–107 | Historical retired Acme frontend requirements; see PCR-090 |
-| REQ-CORE-143 | `Coyote_App.Frontend.GUI` (status area and `Subagent model` readout), `Coyote_GUI.Prompt_Queue`, `Coyote_App` (`Subagent_Model_Override_State`), `LLM.Agent` (`Effective_Subagent_Model`) |
 | REQ-CORE-108–108b | `Coyote_App`, `Coyote_App.Dispatch`, `Coyote_App.Utils`, `Session_Lister` |
 | REQ-CORE-109 | Historical retired Acme frontend requirement; see PCR-090 |
 | REQ-CORE-110, 112–119, 125, 129, 132, 230 | `Coyote_App.Frontend.GUI`, `Coyote_GUI.Conversation_Stack`, `Coyote_GUI.Prompt_Queue`, `Coyote_GUI.Zoom`, `Coyote_Cmark`, `Coyote_Renderer.Markup`, `Coyote_App.Utils`, `LLM.Settings` |
 | REQ-CORE-111 | `Coyote_Renderer.Markup`, `Coyote_Renderer.Tables`, `Coyote_Renderer.Math`, `Coyote_GUI.Conversation_Stack`, `Coyote_GUI.Math_Element`, `Math_Syntax`, `Math_Layout`, `Math_Metrics`, `Math_Painter`, `Coyote_Math_Resources` |
 | REQ-CORE-124 | `Coyote_Renderer.Math`, `Coyote_GUI.Conversation_Stack`, `Coyote_GUI.Math_Element`, `Math_Syntax`, `Math_Layout`, `Math_Metrics`, `Math_Painter`, `Coyote_Math_Resources` |
-| REQ-CORE-120–121 | `Coyote_App.Frontend.Plain` |
+| REQ-CORE-120–121 | `Coyote_App.Frontend.Plain`, `Coyote_App.Headless` |
 | REQ-CORE-130–131, 137 | `Coyote_App.History`, `Coyote_GUI.Conversation_Stack`, `Coyote_Renderer.Markup`, `Coyote_Renderer.Session_View` |
 | REQ-CORE-140–142 | `LLM.Agent`, `Coyote_App.Dispatch`, all frontends |
 | REQ-CORE-170–174 | `LLM.System_Prompt`, `LLM.Agent`, `share/coyote/system-prompt.md` |
 | REQ-CORE-180–183 | `LLM.Memory`, `LLM.System_Prompt` |
-| REQ-CORE-190–192 | `LLM.System_Prompt`, `LLM.Agent`, `LLM.Tools.Shell` |
+| REQ-CORE-190–192 | `LLM.System_Prompt`, `LLM.Agent`, `LLM.Tools.Shell`, `Coyote_App.Headless`, `share/coyote/system-prompt.md` |
 | REQ-CORE-144–148, REQ-CORE-200–208, REQ-CORE-215–219 | `LLM.Providers.*`, `LLM.HTTP`, `LLM.SSE`, `LLM.Auth.Codex`, `LLM.Model_Registry` |
 | REQ-CORE-149 | `LLM.Credential_Locks`, `LLM.Auth`, `LLM.Auth.Codex`, `LLM.Auth.Codex.Login` |
 | REQ-CORE-210–212 | Historical retired Acme 9P VFS requirements; see PCR-090 |

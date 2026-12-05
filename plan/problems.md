@@ -5523,6 +5523,27 @@ are historical, not current-source qualification.
 - **Status:** implemented and developer-verified 2026-12-02; no
   qualification or acceptance implied; no release/commit.
 
+## PCR-165 — Earlier, correctly grouped subagent delegation (2026-12-04)
+
+- **Category:** Requirements, Design, Code, Test.
+- **Problem:** the coordinator prompt encouraged parallel workers without
+  showing the `run_group` rule, included a broken launch example, and described
+  the wrong result format. Launch guidance also appeared when tools or the
+  recursion budget were unavailable.
+- **Action:** consolidated the prompt into one conditional block, with early
+  bounded delegation for substantial independent work, scoped assignments,
+  an executable launch pattern, and result synthesis and verification. Session
+  creation and CLI startup share strict recursion-depth parsing; the configured
+  limit and scheduler are unchanged. REQ-CORE-190–191 and design §5.30 document
+  the availability gate and actual contract; REQ-CORE-192 remains unchanged.
+- **Verification:** development builds, focused prompt/depth tests, full Xvfb
+  suite 1191/1191, GTK interaction and containment checks, and offline Plain/RPC
+  lifecycle check passed. See `plan/evidence/subagent-delegation-2026-12-04/`.
+- **Open limits:** a matched single-model pilot changed early/grouped delegation
+  on both synthetic audits, but increased latency and token use without improving
+  the answer-marker score. Broader effectiveness and cost are not established.
+- **Status:** implemented and developer-verified; no release or acceptance.
+
 ## PCR-166 — Preserve the shell timeout notice through truncation (2026-12-05)
 
 - **Category:** Code, Requirements, Design, Test.

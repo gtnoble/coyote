@@ -26,6 +26,17 @@ package LLM_Agent_Tests is
    procedure Test_Subagent_Model_Env_Override (T : in out Test);
    procedure Test_Memory_Enabled_By_Env_Var (T : in out Test);
    procedure Test_Memory_Disabled_By_Default (T : in out Test);
+
+   --  Coordinator guidance is gated on No_Tools and on the process
+   --  COYOTE_RECURSION_DEPTH staying strictly below the settings
+   --  maxRecursionDepth limit: an absent depth counts as 0 and malformed
+   --  values, including an empty value, fail closed.
+   procedure Test_Coordinator_Guidance_Top_Level_Default (T : in out Test);
+   procedure Test_Coordinator_Guidance_Limit_Zero (T : in out Test);
+   procedure Test_Coordinator_Guidance_Worker_At_Cap (T : in out Test);
+   procedure Test_Coordinator_Guidance_Nested_Allowed (T : in out Test);
+   procedure Test_Coordinator_Guidance_No_Tools (T : in out Test);
+   procedure Test_Coordinator_Guidance_Malformed_Depth (T : in out Test);
    procedure Test_Multi_Turn_Same_Session_Carries_History (T : in out Test);
    procedure Test_Event_Sequence_Agent_Start_Through_Session_Stats
      (T : in out Test);

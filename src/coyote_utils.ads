@@ -29,9 +29,12 @@ package Coyote_Utils is
    --  Quote a value for use as one POSIX shell word.
    function Shell_Quote (Value : String) return String;
 
-   --  Raised by Resolve_Text_Arg when the argument begins with '@' but
-   --  the referenced file cannot be found or read.
+   --  Raised for invalid command-line arguments or process environment.
    Bad_Arg_Error : exception;
+
+   --  Read COYOTE_RECURSION_DEPTH as a decimal Natural (absent means 0).
+   --  Raise Bad_Arg_Error for an empty, malformed, or out-of-range value.
+   function Current_Recursion_Depth return Natural;
 
    --  Resolve a CLI text argument that may be either a file reference or
    --  inline text.

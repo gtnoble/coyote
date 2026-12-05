@@ -121,9 +121,6 @@ package body LLM_System_Prompt_Tests is
       Assert
         (Ada.Strings.Fixed.Index (P, "shell") > 0,
          "default prompt should mention the shell tool");
-      Assert
-        (Ada.Strings.Fixed.Index (P, "--subagent --prompt -") > 0,
-         "default prompt should explain the subagent shell pattern");
    end Test_Default_Prompt_Lists_Tools;
 
    procedure Test_Prompt_Uses_Injected_Executable_Path (T : in out Test) is
@@ -132,7 +129,9 @@ package body LLM_System_Prompt_Tests is
       Path    : constant String := "/opt/coyote/bin/coyote";
       Prompt  : constant String :=
         LLM.System_Prompt.Build_System_Prompt
-          (Cwd => Test_Cwd, Executable_Path => Path);
+          (Cwd              => Test_Cwd,
+           Executable_Path  => Path,
+           Coordinator_Mode => True);
       Command : constant String := "'/opt/coyote/bin/coyote' --subagent";
    begin
       Assert
@@ -148,7 +147,9 @@ package body LLM_System_Prompt_Tests is
 
       Prompt : constant String :=
         LLM.System_Prompt.Build_System_Prompt
-          (Cwd => Test_Cwd, Executable_Path => "/tmp/coyote agent/bin/coyote");
+          (Cwd              => Test_Cwd,
+           Executable_Path  => "/tmp/coyote agent/bin/coyote",
+           Coordinator_Mode => True);
    begin
       Assert
         (Ada.Strings.Fixed.Index
@@ -389,7 +390,9 @@ package body LLM_System_Prompt_Tests is
 
       P : constant String :=
         LLM.System_Prompt.Build_System_Prompt
-          (Cwd => Test_Cwd, Executable_Path => "/opt/coyote/bin/coyote");
+          (Cwd              => Test_Cwd,
+           Executable_Path  => "/opt/coyote/bin/coyote",
+           Coordinator_Mode => True);
    begin
       Assert
         (Ada.Strings.Fixed.Index (P, "{{") = 0,
@@ -449,6 +452,7 @@ package body LLM_System_Prompt_Tests is
           (Cwd               => Test_Cwd,
            No_Tools          => False,
            Has_Editing_Tools => True,
+           Executable_Path   => "/opt/coyote/bin/coyote",
            Coordinator_Mode  => True);
    begin
       Assert
@@ -459,21 +463,112 @@ package body LLM_System_Prompt_Tests is
         (Ada.Strings.Fixed.Index (P, "Never delegate understanding") > 0,
          "coordinator section should retain synthesis guidance");
       Assert
-        (Ada.Strings.Fixed.Index
-           (P, "For coordinator-launched ")
-         > 0,
-         "coordinator section should prohibit delegated-task timeouts");
+        (Ada.Strings.Fixed.Index (P, "Use the configured subagent model") > 0
+         and then Ada.Strings.Fixed.Index (P, "never pass `--model`") > 0
+         and then Ada.Strings.Fixed.Index (P, "do not pick a replacement")
+           > 0,
+         "worker model selection belongs to configuration");
+      Assert
+        (Ada.Strings.Fixed.Index (P, "omit the `timeout` field") > 0,
+         "coordinator section should anchor the subagent timeout rule");
+      Assert
+        (Ada.Strings.Fixed.Index (P, "`run_group`") > 0
+         and then Ada.Strings.Fixed.Index (P, "`stdin`") > 0
+         and then Ada.Strings.Fixed.Index (P, "`output`") > 0
+         and then Ada.Strings.Fixed.Index (P, "`error`") > 0
+         and then Ada.Strings.Fixed.Index (P, "`session_id`") > 0,
+         "coordinator section should document invocation and result fields");
       Assert
         (Ada.Strings.Fixed.Index
-           (P, "calls, omit the shell-tool")
+           (P,
+            "'/opt/coyote/bin/coyote' --subagent"
+            & " --name scan-callers --prompt -")
          > 0,
-         "coordinator section should scope the no-timeout rule to subagents");
+         "coordinator section should render the example JSON command");
       Assert
         (Ada.Strings.Fixed.Index
-           (P, "Coyote subagents have no implicit execution timeout")
-         > 0,
-         "coordinator section should explain the no-timeout default");
+           (P, "'/opt/coyote/bin/coyote' --subagent --prompt -") > 0,
+         "coordinator section should render the launcher prose command");
+      Assert
+        (Ada.Strings.Fixed.Index (P, "--subagent --subagent") = 0,
+         "rendered commands must not duplicate the subagent flag");
+      Assert
+        (Ada.Strings.Fixed.Index (P, "@~/") = 0,
+         "skill examples must not use unexpanded home-relative paths");
    end Test_Coordinator_Section_Rendered;
+
+   procedure Test_Coordinator_Launch_Guidance_Absent (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Command : constant String := "'/opt/coyote/bin/coyote' --subagent";
+
+      procedure Assert_Absent (Prompt, Case_Name : String) is
+      begin
+         Assert
+           (Ada.Strings.Fixed.Index
+              (Prompt, "# Coordinator Subagent Orchestration")
+            = 0,
+            Case_Name & ": coordinator block should be absent");
+         Assert
+           (Count_Substring (Prompt, Command) = 0,
+            Case_Name & ": rendered subagent command should be absent");
+      end Assert_Absent;
+
+      --  Coordinator_Mode defaults to False: a default build must not
+      --  render launch guidance.
+      Default_Prompt : constant String :=
+        LLM.System_Prompt.Build_System_Prompt
+          (Cwd             => Test_Cwd,
+           Executable_Path => "/opt/coyote/bin/coyote");
+
+      --  No_Tools suppresses the block even with Coordinator_Mode set.
+      No_Tools_Prompt : constant String :=
+        LLM.System_Prompt.Build_System_Prompt
+          (Cwd              => Test_Cwd,
+           No_Tools         => True,
+           Executable_Path  => "/opt/coyote/bin/coyote",
+           Coordinator_Mode => True);
+   begin
+      Assert_Absent (Default_Prompt, "default Coordinator_Mode False");
+      Assert_Absent (No_Tools_Prompt, "No_Tools True");
+   end Test_Coordinator_Launch_Guidance_Absent;
+
+   procedure Test_Coordinator_Block_Contains_All_Launch_Guidance
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+
+      Command : constant String := "'/opt/coyote/bin/coyote' --subagent";
+      P       : constant String :=
+        LLM.System_Prompt.Build_System_Prompt
+          (Cwd              => Test_Cwd,
+           Executable_Path  => "/opt/coyote/bin/coyote",
+           Coordinator_Mode => True);
+      Head    : constant Natural :=
+        Ada.Strings.Fixed.Index (P, "# Coordinator Subagent Orchestration");
+      Stop    : constant Natural :=
+        Ada.Strings.Fixed.Index (P, "# Editing Discipline");
+   begin
+      Assert
+        (Count_Substring (P, "# Coordinator Subagent Orchestration") = 1,
+         "launch guidance should live in one coordinator block");
+      Assert
+        (Head > 1 and then Stop > Head,
+         "coordinator block should precede the editing-discipline section");
+      declare
+         Outside : constant String :=
+           P (P'First .. Head - 1) & P (Stop .. P'Last);
+      begin
+         Assert
+           (Count_Substring (Outside, "--subagent") = 0
+            and then Count_Substring (Outside, "--prompt -") = 0
+            and then Count_Substring (Outside, "scan-callers") = 0,
+           "all launch guidance should stay inside the coordinator block");
+      end;
+      Assert
+        (Count_Substring (P, Command) = 2,
+         "both rendered commands should appear inside the block");
+   end Test_Coordinator_Block_Contains_All_Launch_Guidance;
 
    package LLM_Sys_Prompt_Caller is new AUnit.Test_Caller
      (LLM_System_Prompt_Tests.Test);
@@ -583,6 +678,18 @@ package body LLM_System_Prompt_Tests is
         (LLM_Sys_Prompt_Caller.Create
            ("LLM.System_Prompt renders coordinator section",
             LLM_System_Prompt_Tests.Test_Coordinator_Section_Rendered'Access));
+      Result.Add_Test
+        (LLM_Sys_Prompt_Caller.Create
+           ("LLM.System_Prompt omits coordinator launch guidance when"
+            & " disabled",
+            LLM_System_Prompt_Tests.Test_Coordinator_Launch_Guidance_Absent'
+              Access));
+      Result.Add_Test
+        (LLM_Sys_Prompt_Caller.Create
+           ("LLM.System_Prompt keeps launch guidance in one coordinator"
+            & " block",
+            LLM_System_Prompt_Tests
+              .Test_Coordinator_Block_Contains_All_Launch_Guidance'Access));
 
       return Result;
    end Suite;
