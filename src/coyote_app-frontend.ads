@@ -8,6 +8,7 @@
 --  For revision history, see the project version-control log.
 
 with Ada.Strings.Unbounded;
+with Coyote_GUI;
 with LLM.Steering;
 with LLM.Types;
 package Coyote_App.Frontend is
@@ -51,6 +52,18 @@ package Coyote_App.Frontend is
    --  Update the persistent one-line status display in the GUI.  Text is
    --  already formatted by Coyote_App.Dispatch.Format_Status.
    procedure Set_Status (F : in out Instance; Text : String) is abstract;
+   --  Publish a lifecycle status together with the typed data that produced
+   --  it.  Text is the lowercase lifecycle word (for example "running" or
+   --  "ready"); Snapshot carries model, thinking, sandbox, working
+   --  directory, session identity, and tool counters.  Plain_Text is the
+   --  formatted legacy status line.  The default implementation preserves
+   --  non-GUI behaviour by rendering Plain_Text through Set_Status.
+   procedure Set_Status_Snapshot
+     (F          : in out Instance;
+      Text       :        String;
+      Snapshot   :        Coyote_GUI.Status_Snapshot;
+      Plain_Text :        String);
+
    --  Update the context-window fill indicator.  Headless frontends do not
    --  need to render this optional GUI-only value.
    procedure Set_Context_Progress

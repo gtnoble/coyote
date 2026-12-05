@@ -9,6 +9,7 @@ with GNATCOLL.JSON;
 with Coyote_App.Agent_RPC;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Utils;
+with Coyote_GUI;
 
 package body Coyote_App.Frontend.RPC is
 
@@ -358,6 +359,29 @@ package body Coyote_App.Frontend.RPC is
       Data.Set_Field ("text", Text);
       Emit (F, Status, Data);
    end Set_Status;
+
+   overriding procedure Set_Status_Snapshot
+     (F          : in out Instance;
+      Text       :        String;
+      Snapshot   :        Coyote_GUI.Status_Snapshot;
+      Plain_Text :        String)
+   is
+      pragma Unreferenced (Plain_Text);
+      Data   : constant JSON_Value := Object;
+      Nested : constant JSON_Value := Object;
+   begin
+      Nested.Set_Field ("currentModel", To_String (Snapshot.Current_Model));
+      Nested.Set_Field ("thinking", To_String (Snapshot.Thinking));
+      Nested.Set_Field ("sandbox", To_String (Snapshot.Sandbox));
+      Nested.Set_Field
+        ("workingDirectory", To_String (Snapshot.Working_Directory));
+      Nested.Set_Field ("sessionId", To_String (Snapshot.Session_Id));
+      Nested.Set_Field ("toolsRunning", Integer (Snapshot.Tools_Running));
+      Nested.Set_Field ("toolsDone", Integer (Snapshot.Tools_Done));
+      Data.Set_Field ("text", Text);
+      Data.Set_Field ("snapshot", Nested);
+      Emit (F, Status, Data);
+   end Set_Status_Snapshot;
 
    overriding procedure Set_Context_Progress
      (F              : in out Instance;

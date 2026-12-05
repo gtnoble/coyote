@@ -177,6 +177,15 @@ package LLM.Agent is
    --  Return the normalised active model specification.
    function Current_Model_Spec (S : Session) return String;
 
+   --  Return the model specification that a subagent created now would
+   --  resolve to when no explicit --model is supplied.  Uses the same
+   --  precedence as Effective_Model_Spec (ephemeral COYOTE_SUBAGENT_MODEL
+   --  override, persistent subagent default, ordinary default, then the
+   --  first catalogue entry).  Returns "" when no model is configured;
+   --  unlike Create it does not raise for a missing model. This read-only
+   --  frontend helper does not change model resolution behaviour.
+   function Effective_Subagent_Model return String;
+
    --  Return the active model's context-window size.
    function Context_Window (S : Session) return Natural;
 

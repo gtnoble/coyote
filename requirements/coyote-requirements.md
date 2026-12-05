@@ -12,6 +12,14 @@ finger-editing specification, without changing the scoped local-image contract
 or PCR-116 evidence. The native-math checkpoint status and open gaps are
 recorded in `plan/native-math-parity-test-report.md`.
 
+**Status footer amendment (2026-12-05):** REQ-CORE-110 now specifies the
+organized, persistent, read-only GTK status footer with its activity, model
+and settings, and session groups, and REQ-CORE-143 now requires the
+always-present effective `Subagent model` field with `(Override)` marking in
+addition to the ephemeral override. Implementation and Help updates are
+recorded as developer work; no test, build, qualification, or acceptance
+claim is made here.
+
 **Project Plan:** `plan/project-plan.md`
 **Approved native-math target amendment (2026-10-24, PCR-125):**
 `requirements/native-math-compatibility.md` v1.0 extends REQ-CORE-111/124 with
@@ -814,18 +822,40 @@ sessions inherit the current configuration as their default.
 The GUI frontend shall open a GTK3 application window containing a
 conversation view, a prompt input area, a menu bar, and a status bar.  The
 status bar shall remain persistent at the bottom of the window and shall
-contain lifecycle status text plus a context-window fill indicator.  The
-indicator shall use the active model context window as its denominator and
-canonical prompt-context occupancy as its numerator.  Generated output and
-reasoning tokens shall not contribute to occupancy; provider-reported cache
-components shall not be double-counted.  The indicator shall clamp its
-displayed fraction to [0, 1], display an empty fraction when the context
-window is unavailable, and refresh after completed model messages, tool-result
-batches, compaction, and session replay.  The main menu bar shall use the top-level
-order `File`, `Edit`, `View`, custom agent controls, `Options`, and `Help`;
-`Help` shall be the rightmost menu.  The window title shall identify the
-application and optional instance label, shall use spaces around the colon
-separator, and shall not contain transient lifecycle status.
+present organized information in three groups whose text fields are
+read-only, selectable, and copyable: (a) activity — a bounded, vertically
+scrollable non-critical lifecycle message list whose newest entry is the
+current lifecycle state, a tool count reporting tools completed and tools
+running, and a context-window fill indicator captioned `Context used` that
+displays prompt tokens used against the active model context limit and the
+used percentage, or `Unavailable` when the limit is unknown; (b) model and
+settings — the current model, the subagent model that a newly launched
+subagent without an explicit `--model` would resolve to (marked `(Override)`
+while the ephemeral coordinator override is active), thinking level, and
+sandbox profile; and (c) session — the working directory and the full
+session identifier.  Fields shall remain present when their value is
+unavailable; they shall report `Unavailable`, or the applicable empty state
+such as `None` or `Default`, rather than being omitted.  At narrower window
+widths the status bar may wrap whole fields onto additional lines while
+keeping each field intact.  The indicator shall use the active model context
+window as its denominator and canonical prompt-context occupancy as its
+numerator.  Generated output and reasoning tokens shall not contribute to
+occupancy; provider-reported cache components shall not be double-counted.
+The indicator shall clamp its displayed fraction to [0, 1], display an empty
+fraction when the context window is unavailable, and refresh after
+completed model messages, tool-result batches, compaction, and session
+replay.  Status text, activity history, tool counts, and context occupancy
+shall reflect the selected agent and shall be carried outside the replayable
+transcript: replaying or clearing a conversation shall not overwrite them
+from historical updates.  Session resume may seed the restored session's
+context occupancy, and selecting an agent shall present that agent's own
+live status.  The status bar and its fields shall remain contextual Help
+targets for the Status Area topic, and the overview Help topic shall be
+retained.  The main menu bar shall use the top-level order `File`, `Edit`,
+`View`, custom agent controls, `Options`, and `Help`; `Help` shall be the
+rightmost menu.  The window title shall identify the application and
+optional instance label, shall use spaces around the colon separator, and
+shall not contain transient lifecycle status.
 
 **REQ-CORE-111** (D)
 Completed assistant response blocks in the GTK conversation shall be rendered
@@ -1310,10 +1340,16 @@ shall publish the override to child processes as `COYOTE_SUBAGENT_MODEL`,
 which descendants inherit; an explicit `--model` on a subagent invocation
 shall outrank it, and non-subagent sessions shall ignore it. The picker
 shall open with the current override selected, or the `Use default model`
-row when unset. While an override is active the status bar shall display a
-persistent `sub provider/model-id` segment, and a change shall be confirmed
-with an informational notice. Physical windows shall clear the variable so
-they do not inherit coordinator-only subagent policy.
+row when unset. The status bar's `Subagent model` field shall always report
+the model that a newly launched subagent without an explicit `--model` would
+resolve to, in precedence order: the ephemeral coordinator override, then
+the persistent subagent preference when configured, then the ordinary
+normal-launch model fallback. While the ephemeral override is active the
+field shall be labeled `(Override)`; that label shall not appear when the
+value comes from the persistent preference or the normal-launch fallback. A
+change shall be confirmed with an informational notice. Physical windows
+shall clear the variable so they do not inherit coordinator-only subagent
+policy.
 
 ---
 
@@ -2272,7 +2308,7 @@ STP §4.6.
 | REQ-CORE-012 | Warning on missing CWD | D | TC-012 |
 | REQ-CORE-013 | --model overrides default | T | TC-013 |
 | REQ-CORE-070a | Subagent default model and fallback precedence | T | TC-070a |
-| REQ-CORE-143 | Ephemeral GUI subagent model override, COYOTE_SUBAGENT_MODEL propagation, status indicator | D/T/I | Prompt-queue and agent-precedence tests; DEM-033 |
+| REQ-CORE-143 | Ephemeral GUI subagent model override, COYOTE_SUBAGENT_MODEL propagation, and the always-present effective `Subagent model` status field with `(Override)` marking | D/T/I | Prompt-queue and agent-precedence tests; DEM-033 |
 | REQ-CORE-014 | --agent TEXT appended to prompt | T | TC-014 |
 | REQ-CORE-015 | --no-tools disables tools | T | TC-015 |
 | REQ-CORE-016 | --no-session suppresses file creation | T | TC-016 |
@@ -2352,7 +2388,7 @@ STP §4.6.
 | REQ-CORE-100..107 | Retired Acme frontend commands (historical) | D | TC-100..107 |
 | REQ-CORE-108..108b | Retired Acme fork-token interface (historical) | D | TC-108..108b |
 | REQ-CORE-109 | Retired Acme SetDefault command (historical) | D | TC-109 |
-| REQ-CORE-110..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, and Change Model search | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; DEM-033, DEM-042..044 |
+| REQ-CORE-110..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, and the organized per-agent status footer with activity list, tool counts, `Context used` meter, model/settings fields, and session fields | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; DEM-033, DEM-042..044 |
 | REQ-CORE-117 | Persistent HTTP low-speed timeout, new-session application, retry and cancellation policy | D/T/I | Settings/queue/HTTP tests; PCR-126 agent wiring, timeout and cancellation cases; offline Plain/RPC lifecycle harness; `plan/evidence/http-timeout-2026-11-07/`; DEM-033 remains interactive qualification |
 | REQ-CORE-115, 115a, 115c | Virtual-agent tree, selected-agent routing, headless subagent RPC, and session-scoped reset/review semantics | D/T/I | DEM-050..053; frontend GUI and RPC service/transport reset tests; source inspection |
 | REQ-CORE-113a..113c | GUI Help menu, Yelp topics, Edit menu, Product Information dialog, menu taxonomy, title, dialog, support-window, lifecycle-status, and desktop interaction conventions | D/T/I | DEM-036..039; Coyote_Help tests; Mallard validation; source inspection |

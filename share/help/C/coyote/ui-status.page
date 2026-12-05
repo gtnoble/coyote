@@ -5,6 +5,24 @@
     <desc>Interpret the coyote status area.</desc>
   </info>
   <title>Status Area</title>
-  <p>The status area reports live lifecycle state, active model information, and non-critical session information. Errors and warnings are also reported visibly in the conversation.</p>
-  <p>Step and turn summary rows inside the conversation are historical metadata for completed assistant or tool steps. They are not live progress indicators; use the status area and tool cards for current activity.</p>
+  <p>The status area is the persistent strip at the bottom of the main window. It reports live state for the selected agent and organizes its information into three groups. Its text values are read-only; select one with the mouse or keyboard to copy it, and hover over it to see the complete value when the field is narrow.</p>
+  <section id="activity">
+    <title>Activity</title>
+    <p><gui>Activity</gui> collects non-critical lifecycle messages in a short, vertically scrollable list. The newest message is first, and the current state is normally the top line. This list is a convenience record, not the conversation transcript; errors and warnings still appear in the conversation.</p>
+    <p>The <gui>Tools</gui> value reports how many tool calls have completed and how many are running. The <gui>Context used</gui> meter reports prompt-context tokens used against the active model's context limit and the percentage used. When the limit is not known it shows <gui>Unavailable</gui> with an empty meter. Generated output and reasoning tokens do not count toward this occupancy.</p>
+  </section>
+  <section id="model">
+    <title>Model and Settings</title>
+    <p><gui>Current model</gui> is the model serving the selected agent's conversation. <gui>Subagent model</gui> is the model that a newly launched subagent would use when no explicit <cmd>--model</cmd> is supplied: the ephemeral <gui>Agent</gui> → <gui>Subagent Model</gui> override while one is set, otherwise the persistent Preferences subagent default, otherwise the ordinary normal-launch model fallback. An override is marked <gui>(Override)</gui>.</p>
+    <p><gui>Thinking</gui> shows the reasoning level and <gui>Sandbox</gui> shows the sandbox profile. A field that does not apply shows its empty state, such as <gui>Default</gui> or <gui>None</gui>, rather than disappearing.</p>
+  </section>
+  <section id="session">
+    <title>Session</title>
+    <p><gui>Working directory</gui> is the directory the session operates in. <gui>Session</gui> is the full session identifier; copy it to resume or inspect the session.</p>
+  </section>
+  <section id="scope">
+    <title>Selected agent and wrapping</title>
+    <p>Status, activity, tool counts, and context occupancy belong to the selected agent. Selecting another agent in the <gui>Agents Window</gui> shows that agent's live status. Replaying or clearing a conversation does not replace the selected agent's status.</p>
+    <p>In a narrow window the groups wrap onto additional lines so that fields stay visible. Step and turn summary rows inside the conversation are historical metadata for completed assistant or tool steps; they are not live progress indicators.</p>
+  </section>
 </page>

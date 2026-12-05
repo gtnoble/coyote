@@ -462,8 +462,8 @@ package body LLM.Agent is
       return To_String (Info.Provider) & "/" & To_String (Info.Model_Id);
    end Normalized_Model_Spec;
 
-   function Effective_Model_Spec
-     (Requested : String; Subagent : Boolean := False) return String
+   function Effective_Model_Spec_Or_Empty
+     (Requested : String; Subagent : Boolean) return String
    is
       Settings_Value : constant LLM.Settings.Settings                        :=
         LLM.Settings.Load_Settings;
@@ -478,12 +478,15 @@ package body LLM.Agent is
       --  COYOTE_SUBAGENT_MODEL for subsequently launched subagents; it
       --  outranks the persistent subagent default but never an explicit
       --  child --model argument.
-      if Subagent
-        and then
-          Ada.Environment_Variables.Value ("COYOTE_SUBAGENT_MODEL", "")'Length
-          > 0
-      then
-         return Ada.Environment_Variables.Value ("COYOTE_SUBAGENT_MODEL");
+      if Subagent then
+         declare
+            Override_Spec : constant String :=
+              Ada.Environment_Variables.Value ("COYOTE_SUBAGENT_MODEL", "");
+         begin
+            if Override_Spec'Length > 0 then
+               return Override_Spec;
+            end if;
+         end;
       end if;
 
       if Subagent
@@ -516,9 +519,30 @@ package body LLM.Agent is
          return Normalized_Model_Spec (Available.First_Element);
       end if;
 
-      raise Constraint_Error
-        with "No model configured; pass --model or set ~/.coyote/settings.json";
+      --  No configured or catalogue fallback exists.  Callers that require
+      --  a model (Create) convert this into an error; publication callers
+      --  treat it as "not resolved".
+      return "";
+   end Effective_Model_Spec_Or_Empty;
+
+   function Effective_Model_Spec
+     (Requested : String; Subagent : Boolean := False) return String
+   is
+      Result : constant String :=
+        Effective_Model_Spec_Or_Empty (Requested, Subagent);
+   begin
+      if Result'Length = 0 then
+         raise Constraint_Error
+           with
+             "No model configured; pass --model or set ~/.coyote/settings.json";
+      end if;
+      return Result;
    end Effective_Model_Spec;
+
+   function Effective_Subagent_Model return String is
+   begin
+      return Effective_Model_Spec_Or_Empty ("", True);
+   end Effective_Subagent_Model;
 
    function Resolved_Model_Info
      (Spec : String) return LLM.Model_Registry.Model_Info

@@ -656,6 +656,21 @@ package body Coyote_App is
                   Emit_Session_Info;
                end Emit_Bootstrap;
 
+               --  Publish the subagent model that a newly launched worker
+               --  would resolve to.  Called only at bootstrap and at the
+               --  few settings/catalogue/override boundaries that can change
+               --  the result, never per presentation event.
+               procedure Publish_Effective_Subagent_Model is
+                  Spec : constant String :=
+                    LLM.Agent.Effective_Subagent_Model;
+               begin
+                  My_Frontend.Publish_Subagent_Model
+                    (Spec       => Spec,
+                     Overridden =>
+                       Ada.Environment_Variables.Value
+                         ("COYOTE_SUBAGENT_MODEL", "")'Length > 0);
+               end Publish_Effective_Subagent_Model;
+
                procedure Append_Task_Warning (Message : String) is
                begin
                   Ada.Text_IO.Put_Line
@@ -923,6 +938,10 @@ package body Coyote_App is
                if Length (Opts.Work_Dir_Warning) > 0 then
                   Append_Task_Warning (To_String (Opts.Work_Dir_Warning));
                end if;
+               --  Initial publication: Create above has refreshed the
+               --  catalogue and resolved settings, and bootstrap has not
+               --  yet emitted the ready status.
+               Publish_Effective_Subagent_Model;
                Emit_Bootstrap;
 
                --  If an initial prompt was supplied via --prompt, run it now.
@@ -1131,6 +1150,10 @@ package body Coyote_App is
                               My_Frontend.Reset_Agents;
                               Reset_Session_State;
                               My_Frontend.Clear_Stats;
+                              --  Fresh sessions re-read persistent defaults;
+                              --  republish the effective worker model and do
+                              --  not clear any runtime override.
+                              Publish_Effective_Subagent_Model;
                               Emit_Bootstrap;
                               My_Frontend.Append_Notice
                                 (Coyote_App.Frontend.Info,
@@ -1165,12 +1188,14 @@ package body Coyote_App is
                               LLM.Model_Registry.Refresh_All (Force_Live => True);
                               My_Frontend.Publish_Model_Registry
                                 (LLM.Model_Registry.Available_Models);
-                              My_Frontend.Set_Status (Format_Status
-                                (State, Status_Label));
+                              Publish_Effective_Subagent_Model;
+                              Publish_Status
+                                (My_Frontend, State, Status_Label);
                            exception
                               when Ex : others =>
                                  My_Frontend.Publish_Model_Registry
                                    (LLM.Model_Registry.Available_Models);
+                                 Publish_Effective_Subagent_Model;
                                  Append_Task_Warning
                                    ("model catalogue refresh failed: "
                                     & Ada.Exceptions.Exception_Message (Ex));
@@ -1185,6 +1210,10 @@ package body Coyote_App is
                               Subagent_Model_Override_State.Set (Spec);
                               Ada.Environment_Variables.Set
                                 ("COYOTE_SUBAGENT_MODEL", Spec);
+                              --  Set or clear changes the effective worker
+                              --  model immediately; publish after the
+                              --  environment update so precedence is intact.
+                              Publish_Effective_Subagent_Model;
                               My_Frontend.Append_Notice
                                 (Coyote_App.Frontend.Info,
                                  (if
@@ -1209,8 +1238,8 @@ package body Coyote_App is
                               Ada.Environment_Variables.Set
                                 ("COYOTE_THINKING_LEVEL",
                                  To_String (Current_Thinking));
-                              My_Frontend.Set_Status
-                                (Format_Status (State, Status_Label));
+                              Publish_Status
+                                (My_Frontend, State, Status_Label);
                            exception
                               when Ex : others =>
                                  Append_Task_Warning
@@ -1228,8 +1257,8 @@ package body Coyote_App is
                               Ada.Environment_Variables.Set
                                 ("COYOTE_SANDBOX_PROFILE",
                                  To_String (Current_Sandbox));
-                              My_Frontend.Set_Status
-                                (Format_Status (State, Status_Label));
+                              Publish_Status
+                                (My_Frontend, State, Status_Label);
                            exception
                               when Ex : others =>
                                  Append_Task_Warning
@@ -1350,6 +1379,10 @@ package body Coyote_App is
                                 (It.Preferences.Termination_Grace_Seconds);
                               My_Frontend.Set_Completion_Notifications
                                 (It.Preferences.Completion_Notifications);
+                              --  The saved subagent default (and recursion
+                              --  limit) changes new workers; republish only
+                              --  after a successful save.
+                              Publish_Effective_Subagent_Model;
                               My_Frontend.Append_Notice
                                 (Coyote_App.Frontend.Info,
                                  "Preferences saved for new sessions");

@@ -10,16 +10,67 @@ with Gtk.Box;
 with Gtk.Button;
 with Gtk.Check_Menu_Item;
 with Gtk.Dialog;
+with Gtk.Event_Box;
+with Gtk.Flow_Box;
 with Gtk.Image;
 with Gtk.Menu_Item;
 with Gtk.Progress_Bar;
+with Gtk.Scrolled_Window;
 with Gtk.Separator;
+with Gtk.Text_View;
 with Gtk.Tree_View;
 with Gtk.Window;
 
 package Coyote_App.Frontend.GUI.Testing is
 
    function Status_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   --  Retained activity/status messages for the selected agent, rendered
+   --  newest first with a capitalised leading letter.
+   function Status_Buffer_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   --  Native status widgets are presentation-only; these report whether
+   --  the history view and every typed footer entry reject user edits.
+   function Status_View_Editable
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
+   function Status_Fields_Read_Only
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
+   --  Every typed footer field and caption is mapped, including the model
+   --  and session groups that remain visible for every selected agent.
+   function Status_Fields_Visible
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
+
+   --  Typed status snapshot readouts for the selected agent.
+   function Tool_Counts_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Current_Model_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Subagent_Model_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Thinking_Level_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Sandbox_Profile_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Working_Directory_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Session_Identifier_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   --  Context meter text and tooltip for the selected agent.
+   function Context_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Context_Tooltip_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 
    function Main_Window
@@ -45,6 +96,28 @@ package Coyote_App.Frontend.GUI.Testing is
 
    function Status_Content_Box
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Box.Gtk_Box;
+
+   --  The status area is a vertical box whose sole child is the help
+   --  EventBox; the content box lives inside that EventBox.
+   function Status_Event_Box
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Event_Box.Gtk_Event_Box;
+
+   --  Content-box groups, in packing order: Activity, separator, Models,
+   --  Session.
+   function Status_Activity_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
+   function Status_Models_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
+   function Status_Session_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
+
+   --  Activity history viewport.
+   function Status_View
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Text_View.Gtk_Text_View;
+   function Status_Scroll
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Scrolled_Window.Gtk_Scrolled_Window;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)

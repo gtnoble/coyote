@@ -47,8 +47,9 @@ with Gtk.Button;
 with Gtk.Check_Button;
 with Gtk.Dialog;
 with Gtk.Image;
+with Gtk.GEntry;
 with Gtk.Label;
-with Gtk.Menu_Bar;
+with Gtk.Scrolled_Window;with Gtk.Menu_Bar;
 with Gtk.Progress_Bar;
 with Gtk.Menu_Item;
 with Gtk.Check_Menu_Item;
@@ -87,7 +88,15 @@ package Coyote_App.Frontend.GUI is
      (F : in out Instance; Directory : String);
 
    overriding procedure Set_Status (F : in out Instance; Text : String);
-   overriding procedure Set_Context_Progress
+   overriding procedure Set_Status_Snapshot
+     (F          : in out Instance;
+      Text       :        String;
+      Snapshot   :        Coyote_GUI.Status_Snapshot;
+      Plain_Text :        String);
+
+   --  Publish the coordinator's default for new subagent launches.
+   procedure Publish_Subagent_Model
+     (F : in out Instance; Spec : String; Overridden : Boolean);   overriding procedure Set_Context_Progress
      (F              : in out Instance;
       Context_Tokens :        Natural;
       Context_Window :        Natural);
@@ -292,11 +301,24 @@ private
    package History_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => History_Entry);
 
+   package Status_Messages is new Ada.Containers.Vectors
+     (Index_Type => Positive, Element_Type => Unbounded_String);
+
    type Agent_Status_Entry is record
-      Runtime_Id : Unbounded_String;
-      Text       : Unbounded_String;
+      Runtime_Id     : Unbounded_String;
+      Text           : Unbounded_String;
+      Messages       : Status_Messages.Vector;
+      Snapshot       : Coyote_GUI.Status_Snapshot;
+      Has_Snapshot   : Boolean := False;
+      Context_Tokens : Natural := 0;
+      Context_Window : Natural := 0;
    end record;
 
+   type Status_Field is
+     (Tool_Counts, Current_Model, Subagent_Model, Thinking_Level,
+      Sandbox_Profile, Working_Directory, Session_Identifier);
+   type Status_Fields is array (Status_Field) of Gtk.GEntry.Gtk_Entry;
+   type Status_Captions is array (Status_Field) of Gtk.Label.Gtk_Label;
    package Agent_Status_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => Agent_Status_Entry);
 
@@ -370,7 +392,13 @@ private
       Prompt_Buf              : Gtk.Text_Buffer.Gtk_Text_Buffer;
       Send_Btn                : Gtk.Button.Gtk_Button;
       Stop_Btn                : Gtk.Button.Gtk_Button;
-      Status_Bar              : Gtk.Label.Gtk_Label;
+      Status_View             : Gtk.Text_View.Gtk_Text_View;
+      Status_Scroll           : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+      Status_Buffer           : Gtk.Text_Buffer.Gtk_Text_Buffer;
+      Displayed_Status        : Unbounded_String;
+      Footer_Fields           : Status_Fields;
+      Footer_Captions         : Status_Captions;
+      Context_Caption         : Gtk.Label.Gtk_Label;
       Status_Content_Box      : Gtk.Box.Gtk_Box;
       Context_Progress        : Gtk.Progress_Bar.Gtk_Progress_Bar;
       Prompt_Box              : Gtk.Box.Gtk_Box;

@@ -156,6 +156,9 @@ package Coyote_GUI is
    --                        Text2 = action kind ("fork");
    --                        Text3 = action data JSON (uuid, turn, step, pid)
    --    Set_Status         Text = status bar text
+   --    Set_Status_Snapshot Text = lifecycle status text;
+   --                       Snapshot = typed model/thinking/sandbox/cwd/
+   --                       session/tool data (context stays separate)
    --    Set_Context_Progress Context_Tokens = current context usage;
    --                         Context_Window = active model context window
    --    Set_Mode           Mode = new mode
@@ -185,6 +188,19 @@ package Coyote_GUI is
    --    Rpc_Frame            Text = encoded coyote-agent-rpc frame
    --    Shutdown           (no extra fields)
 
+   --  Typed status data transported alongside the one-line status text.
+   --  Context-window occupancy is deliberately excluded and remains on the
+   --  separate Set_Context_Progress update.
+   type Status_Snapshot is record
+      Current_Model     : Ada.Strings.Unbounded.Unbounded_String;
+      Thinking          : Ada.Strings.Unbounded.Unbounded_String;
+      Sandbox           : Ada.Strings.Unbounded.Unbounded_String;
+      Working_Directory : Ada.Strings.Unbounded.Unbounded_String;
+      Session_Id        : Ada.Strings.Unbounded.Unbounded_String;
+      Tools_Running     : Natural := 0;
+      Tools_Done        : Natural := 0;
+   end record;
+
    type Update_Kind is
      (Begin_Request,
       Complete_Request,
@@ -203,6 +219,7 @@ package Coyote_GUI is
       Append_Action_Strip,
       Set_Source_Directory,
       Set_Status,
+      Set_Status_Snapshot,
       Set_Context_Progress,
       Set_Mode,
       Set_Stats,
@@ -217,7 +234,7 @@ package Coyote_GUI is
       Completion_Notification,
       Show_Detail,
       Model_Registry_Refreshed,
-      Rpc_Frame,
+      Set_Subagent_Model_Readout,      Rpc_Frame,
       Steering_Result,
       Shutdown);
 
@@ -243,6 +260,7 @@ package Coyote_GUI is
       Context_Tokens   : Natural           := 0;
       Context_Window   : Natural           := 0;
       Stats            : Session_Stats_Record;
+      Snapshot         : Status_Snapshot;
       Models           : LLM.Model_Registry.Model_Info_Vectors.Vector;
       T_Status         : Tool_Status       := Queued;
       Mode             : Run_Mode          := Idle;

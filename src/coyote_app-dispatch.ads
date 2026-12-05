@@ -2,7 +2,8 @@
 --
 --  Dispatch_Event maps incoming native LLM events to frontend mutations
 --  through the abstract Coyote_App.Frontend.Instance'Class interface.
---  Format_Status builds the status string used by supported frontends.
+--  Format_Status builds the legacy status string; Publish_Status carries
+--  that text together with a typed Coyote_GUI.Status_Snapshot.
 --
 --  Project: coyote
 --  For revision history, see the project version-control log.
@@ -18,6 +19,18 @@ package Coyote_App.Dispatch is
    --  unit and appended when non-empty.
    function Format_Status
      (State : App_State; Extra : String := "ready") return String;
+
+   --  Publish a frontend status update.  Extra is the lifecycle word shown
+   --  in the one-line status text ("ready", "running", "paused", and so
+   --  on); the same text is supplied to GUI/RPC consumers that prefer it.
+   --  The typed snapshot carries the current model, thinking level,
+   --  sandbox, working directory, session identity, and tool counters.
+   --  Context-window occupancy is not part of the snapshot and continues to
+   --  travel through Set_Context_Progress.
+   procedure Publish_Status
+     (Frontend : in out Coyote_App.Frontend.Instance'Class;
+      State    : App_State;
+      Extra    : String := "ready");
 
    --  Append the live end-of-turn footer using the current values in State,
    --  and increment State.Turn_Count.

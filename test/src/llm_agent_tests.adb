@@ -3851,6 +3851,9 @@ package body LLM_Agent_Tests is
         (LLM.Agent.Current_Model_Spec (Sub_Session)
          = "openrouter/test/ephemeral-model",
          "ephemeral override should outrank the persistent subagent default");
+      Assert
+        (LLM.Agent.Effective_Subagent_Model = "openrouter/test/ephemeral-model",
+         "status readout resolves the same ephemeral override as launch");
 
       --  An explicit model still outranks the override.
       LLM.Agent.Create
@@ -3871,6 +3874,16 @@ package body LLM_Agent_Tests is
         (LLM.Agent.Current_Model_Spec (Sub_Clear)
          = "openrouter/test/subagent-model",
          "empty override should fall back to the persistent default");
+      Assert
+        (LLM.Agent.Effective_Subagent_Model = "openrouter/test/subagent-model",
+         "clearing the override exposes the saved default to the status bar");
+      Write_Settings_File
+        (Home             => Home,
+         Default_Provider => "openrouter",
+         Default_Model    => "test/default-model");
+      Assert
+        (LLM.Agent.Effective_Subagent_Model = "openrouter/test/default-model",
+         "without a dedicated default, the status bar uses the primary one");
 
       --  Ordinary (non-subagent) sessions ignore the override.
       Ada.Environment_Variables.Set

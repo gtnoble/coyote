@@ -3253,3 +3253,65 @@ Send, Send through a live RPC connection, and draft retention on terminal
 transition. GTK interactions passed 9/9; the runner fault-containment
 self-test passed with its deliberate crash and timeout cases. The installed
 binary was not updated.
+
+## 2026-12-05 — Organized persistent GTK status footer with effective subagent model
+
+The GTK status bar is now an organized, persistent footer built from three
+`Gtk.Flow_Box` groups with a thin separator after the activity group. Each
+group keeps whole fields together and wraps onto another line at narrow
+widths instead of clipping. Every text-field value is a fixed, read-only,
+selectable and copyable `GtkEntry` with a mnemonic caption and a full-value
+tooltip, and fields are never removed when a value is unavailable.
+
+The **Activity** group holds a 150-pixel-wide, vertically scrolling
+non-editable wrapping `Gtk.Text_View` of recent non-critical lifecycle
+messages (newest first, at most 60 retained, scroll returned to the top on
+selection and reset rebuilds), the `Tools` field (`N completed, M running`),
+and a `Context used` progress meter that shows SI token counts against the
+limit and a percentage, or `Unavailable` with an empty fraction when the
+limit is unknown. The **Model and settings** group holds `Current model`,
+`Subagent model`, `Thinking`, and `Sandbox`. The **Session** group holds
+`Working directory` and the full `Session` identifier.
+
+`Coyote_App.Dispatch.Publish_Status` now sends one typed
+`Coyote_GUI.Set_Status_Snapshot` (model, thinking, sandbox, working
+directory, session id, tools completed/running) alongside the
+`Format_Status` line used by the base frontend default for Plain output.
+`Set_Context_Progress` stays a separate update. The GUI frontend caches these
+snapshots and the bounded lifecycle message list per runtime agent, so status,
+activity, tool counts, and context occupancy follow the selected agent and
+are not built from retained conversation history; replay and clear cannot
+overwrite them with historical status text. A session resume still seeds the
+restored session's context occupancy, and switching agents re-renders that
+agent's cache. RPC workers publish the same snapshot fields and the GTK RPC
+decoder rebuilds the typed snapshot.
+
+The `Subagent model` field now always reports the model a newly launched
+subagent would resolve to without an explicit `--model`, not only while an
+override is active. The agent task publishes
+`LLM.Agent.Effective_Subagent_Model` (read-only, never raising, empty when
+nothing resolves) as `Set_Subagent_Model_Readout` at bootstrap and after
+override, New Session, settings-save, and catalogue-refresh boundaries. The
+resolution order is the ephemeral `COYOTE_SUBAGENT_MODEL` override, then the
+persistent subagent preference, then the ordinary normal-launch fallback
+(default provider/model, then a slash-qualified `defaultModel`, then the
+first catalogue entry). The GTK drain appends `(Override)` only when the
+environment override is non-empty, so a preference-derived or fallback value
+is never mislabeled. `Current model` still comes from the selected agent's
+snapshot.
+
+Status-area contextual Help still resolves to the Status Area topic, every
+field participates in Click for Help, and the Overview topic is retained. The
+Status Area and Agent Controls Help pages were updated to describe the
+groups, the meter's unavailable state, field empty states, selected-agent
+scope, wrapping, and the effective subagent model with its `(Override)`
+label.
+
+Both development builds passed. The final AUnit run under Xvfb with GTK
+criticals fatal passed 1,199/1,199, including selected-agent snapshot and
+context isolation, terminal worker updates, visible scrollback at 560 pixels,
+and model override/default/fallback precedence. GTK interactions passed
+9/9 and the runner's fault-containment self-test passed. The Help harness
+passed its AUnit, Mallard validation/link and CLI checks. No live-provider
+run or interactive desktop acceptance was performed; the installed binary
+was not updated.

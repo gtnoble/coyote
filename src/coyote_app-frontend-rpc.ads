@@ -10,6 +10,7 @@
 with Ada.Strings.Unbounded;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Frontend;
+with Coyote_GUI;
 with LLM.Steering;
 
 package Coyote_App.Frontend.RPC is
@@ -26,6 +27,17 @@ package Coyote_App.Frontend.RPC is
    overriding procedure Set_Source_Directory
      (F : in out Instance; Directory : String);
    overriding procedure Set_Status (F : in out Instance; Text : String);
+   --  Publish a lifecycle status with typed data.  The RPC Status event
+   --  carries the lifecycle word at payload key "text" and a nested
+   --  "snapshot" object with keys currentModel, thinking, sandbox,
+   --  workingDirectory, sessionId, toolsRunning, and toolsDone.
+   --  Plain_Text is unused: non-GUI consumers read the lifecycle text.
+   overriding procedure Set_Status_Snapshot
+     (F          : in out Instance;
+      Text       :        String;
+      Snapshot   :        Coyote_GUI.Status_Snapshot;
+      Plain_Text :        String);
+
    overriding procedure Set_Context_Progress
      (F              : in out Instance;
       Context_Tokens :        Natural;

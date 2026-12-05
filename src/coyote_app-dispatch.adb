@@ -9,6 +9,7 @@ with LLM.Types;
 with LLM.Compaction;
 with Coyote_App.Frontend;
 with Coyote_App.Utils;      use Coyote_App.Utils;
+with Coyote_GUI;
 
 package body Coyote_App.Dispatch is
 
@@ -96,6 +97,26 @@ package body Coyote_App.Dispatch is
         UC_BULLET & " " & Extra & Model_Part & Think_Part & Sandbox_Part
         & Cwd_Part & Subagent_Part & Context_Part & Tool_Part & Session_Part;
    end Format_Status;
+
+   procedure Publish_Status
+     (Frontend : in out Coyote_App.Frontend.Instance'Class;
+      State    : App_State;
+      Extra    : String := "ready")
+   is
+      Snapshot : constant Coyote_GUI.Status_Snapshot :=
+        (Current_Model     => To_Unbounded_String (State.Current_Model),
+         Thinking          => To_Unbounded_String (State.Current_Thinking),
+         Sandbox           => To_Unbounded_String (State.Current_Sandbox),
+         Working_Directory => To_Unbounded_String (State.Working_Directory),
+         Session_Id        => To_Unbounded_String (State.Session_Id),
+         Tools_Running     => State.Tools_Running,
+         Tools_Done        => State.Tools_Done);
+   begin
+      Frontend.Set_Status_Snapshot
+        (Text       => Extra,
+         Snapshot   => Snapshot,
+         Plain_Text => Format_Status (State, Extra));
+   end Publish_Status;
 
    --  Append a live turn footer and advance the turn counter.
    procedure Append_Live_Turn_Footer
@@ -193,7 +214,7 @@ package body Coyote_App.Dispatch is
          State.Set_Last_Stop_Reason ("");
          State.Set_Last_Error_Message ("");
          Section := No_Section;
-         Frontend.Set_Status (Format_Status (State, "running"));
+         Publish_Status (Frontend, State, "running");
          Frontend.Set_Mode (Coyote_App.Frontend.Running);
 
          --  ── agent_end ─────────────────────────────────────────────────────
@@ -250,7 +271,7 @@ package body Coyote_App.Dispatch is
          then
             State.Set_Pending_Stats (True);
          end if;
-         Frontend.Set_Status (Format_Status (State, "ready"));
+         Publish_Status (Frontend, State, "ready");
          Frontend.Set_Mode (Coyote_App.Frontend.Idle);
 
       elsif Event in LLM.Events.Message_Update_Event then
@@ -293,7 +314,7 @@ package body Coyote_App.Dispatch is
          State.Set_Has_Tool_In_Turn (True);
          State.Increment_Tool_Call;
          State.Increment_Tools_Running;
-         Frontend.Set_Status (Format_Status (State, "running"));
+         Publish_Status (Frontend, State, "running");
          declare
             Ev      : constant LLM.Events.Tool_Execution_Start_Event :=
               LLM.Events.Tool_Execution_Start_Event (Event);
@@ -370,7 +391,7 @@ package body Coyote_App.Dispatch is
             end if;
          end if;
 
-         Frontend.Set_Status (Format_Status (State, "running"));
+         Publish_Status (Frontend, State, "running");
       elsif Event in LLM.Events.Message_End_Event then
          declare
             Ev           : constant LLM.Events.Message_End_Event :=
@@ -417,7 +438,7 @@ package body Coyote_App.Dispatch is
                ASCII.LF & UC_RETRY & " Retry " & Natural_Image (Attempt) & "/"
                & Natural_Image (Max_Att) & " in " & Delay_S_Str & ": "
                & Err_Msg & ASCII.LF);
-            Frontend.Set_Status (Format_Status (State, "retrying"));
+            Publish_Status (Frontend, State, "retrying");
          end;
 
          --  ── auto_retry_end ────────────────────────────────────────────────
@@ -461,7 +482,7 @@ package body Coyote_App.Dispatch is
               (Coyote_App.Frontend.Info,
                ASCII.LF & UC_GEAR & " " & Label & ASCII.LF);
          end;
-         Frontend.Set_Status (Format_Status (State, "compacting"));
+         Publish_Status (Frontend, State, "compacting");
 
          --  ── auto_compaction_end ───────────────────────────────────────────
       elsif Event in LLM.Events.Auto_Compaction_End_Event then
@@ -492,9 +513,9 @@ package body Coyote_App.Dispatch is
                   ASCII.LF & UC_CHECK & " Context compacted." & ASCII.LF);
             end if;
          end;
-         Frontend.Set_Status
-           (Format_Status
-              (State, (if State.Is_Streaming then "running" else "ready")));
+         Publish_Status
+           (Frontend, State,
+            (if State.Is_Streaming then "running" else "ready"));
 
          --  ── model_select ──────────────────────────────────────────────────
       elsif Event in LLM.Events.Context_Update_Event then
@@ -510,9 +531,9 @@ package body Coyote_App.Dispatch is
               (Context_Tokens => Ev.Context_Tokens,
                Context_Window => State.Context_Window);
          end;
-         Frontend.Set_Status
-           (Format_Status
-              (State, (if State.Is_Streaming then "running" else "ready")));
+         Publish_Status
+           (Frontend, State,
+            (if State.Is_Streaming then "running" else "ready"));
 
          --  ── model_select ──────────────────────────────────────────────────
       elsif Event in LLM.Events.Model_Select_Event then
@@ -534,9 +555,9 @@ package body Coyote_App.Dispatch is
               (Context_Tokens => State.Context_Tokens,
                Context_Window => State.Context_Window);
          end;
-         Frontend.Set_Status
-           (Format_Status
-              (State, (if State.Is_Streaming then "running" else "ready")));
+         Publish_Status
+           (Frontend, State,
+            (if State.Is_Streaming then "running" else "ready"));
 
          --  ── session_info ──────────────────────────────────────────────────
       elsif Event in LLM.Events.Session_Info_Event then
@@ -564,7 +585,7 @@ package body Coyote_App.Dispatch is
                State.Set_Sandbox (Sandbox);
             end;
          end;
-         Frontend.Set_Status (Format_Status (State, "ready"));
+         Publish_Status (Frontend, State, "ready");
 
          --  ── session_stats ─────────────────────────────────────────────────
       elsif Event in LLM.Events.Session_Stats_Event then
@@ -589,19 +610,19 @@ package body Coyote_App.Dispatch is
             Append_Live_Turn_Footer (Frontend => Frontend, State => State);
             Frontend.Complete_Request (Coyote_App.Frontend.Completed);
          end if;
-         Frontend.Set_Status (Format_Status (State, "ready"));
+         Publish_Status (Frontend, State, "ready");
 
          --  ── agent_paused ──────────────────────────────────────────────────
       elsif Event in LLM.Events.Agent_Paused_Event then
          State.Set_Paused (True);
          State.Set_Pause_Armed (False);
-         Frontend.Set_Status (Format_Status (State, "paused"));
+         Publish_Status (Frontend, State, "paused");
          Frontend.Set_Mode (Coyote_App.Frontend.Paused);
 
          --  ── agent_resumed ─────────────────────────────────────────────────
       elsif Event in LLM.Events.Agent_Resumed_Event then
          State.Set_Paused (False);
-         Frontend.Set_Status (Format_Status (State, "running"));
+         Publish_Status (Frontend, State, "running");
          Frontend.Set_Mode (Coyote_App.Frontend.Running);
 
       end if;

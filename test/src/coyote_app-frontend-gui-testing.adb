@@ -13,20 +13,127 @@ with Coyote_App.Agent_RPC.Service;
 with Coyote_GUI;
 with Coyote_GUI.Conversation_Stack.Testing;
 with GNAT.OS_Lib;
+with Glib;
 with Glib.Values;
 with Gtk.Text_Buffer;
 with Gtk.Text_Iter;
+with Gtk.Widget;
 
 package body Coyote_App.Frontend.GUI.Testing is
    use type Coyote_App.Agent_Registry.Lifecycle_Status;
    use type Gtk.Tree_Model.Gtk_Tree_Iter;
+   use type Gtk.Widget.Gtk_Widget;
 
    function Status_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String
    is
    begin
-      return F.Status_Bar.Get_Text;
+      return To_String (F.Displayed_Status);
    end Status_Text;
+
+   function Status_Buffer_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String
+   is
+      Start_Iter : Gtk.Text_Iter.Gtk_Text_Iter;
+      End_Iter   : Gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      F.Status_Buffer.Get_Start_Iter (Start_Iter);
+      F.Status_Buffer.Get_End_Iter (End_Iter);
+      return F.Status_Buffer.Get_Text (Start_Iter, End_Iter);
+   end Status_Buffer_Text;
+
+   function Status_View_Editable
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean is
+   begin
+      return F.Status_View.Get_Editable;
+   end Status_View_Editable;
+
+   function Status_Fields_Read_Only
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean
+   is
+   begin
+      for Id in Coyote_App.Frontend.GUI.Status_Field loop
+         if F.Footer_Fields (Id).Get_Editable then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Status_Fields_Read_Only;
+
+   function Status_Fields_Visible
+     (F : Coyote_App.Frontend.GUI.Instance) return Boolean
+   is
+   begin
+      for Id in Coyote_App.Frontend.GUI.Status_Field loop
+         if not F.Footer_Fields (Id).Get_Visible
+           or else not F.Footer_Captions (Id).Get_Visible
+         then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Status_Fields_Visible;
+
+   function Field_Text
+     (F : Coyote_App.Frontend.GUI.Instance;
+      Id : Coyote_App.Frontend.GUI.Status_Field) return String is
+   begin
+      return F.Footer_Fields (Id).Get_Text;
+   end Field_Text;
+
+   function Tool_Counts_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Tool_Counts);
+   end Tool_Counts_Text;
+
+   function Current_Model_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Current_Model);
+   end Current_Model_Text;
+
+   function Subagent_Model_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Subagent_Model);
+   end Subagent_Model_Text;
+
+   function Thinking_Level_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Thinking_Level);
+   end Thinking_Level_Text;
+
+   function Sandbox_Profile_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Sandbox_Profile);
+   end Sandbox_Profile_Text;
+
+   function Working_Directory_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Working_Directory);
+   end Working_Directory_Text;
+
+   function Session_Identifier_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Session_Identifier);
+   end Session_Identifier_Text;
+
+   function Context_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return F.Context_Progress.Get_Text;
+   end Context_Text;
+
+   function Context_Tooltip_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return F.Context_Progress.Get_Tooltip_Text;
+   end Context_Tooltip_Text;
 
    function Main_Window
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Window.Gtk_Window
@@ -77,6 +184,90 @@ package body Coyote_App.Frontend.GUI.Testing is
    begin
       return F.Status_Content_Box;
    end Status_Content_Box;
+
+   function Status_Event_Box
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Event_Box.Gtk_Event_Box
+   is
+      Parent : constant Gtk.Widget.Gtk_Widget :=
+        F.Status_Content_Box.Get_Parent;
+   begin
+      return Gtk.Event_Box.Gtk_Event_Box (Parent);
+   end Status_Event_Box;
+
+   procedure Status_Groups
+     (F       :     Coyote_App.Frontend.GUI.Instance;
+      Activity : out Gtk.Flow_Box.Gtk_Flow_Box;
+      Models   : out Gtk.Flow_Box.Gtk_Flow_Box;
+      Session  : out Gtk.Flow_Box.Gtk_Flow_Box)
+   is
+      Box    : constant Gtk.Box.Gtk_Box := F.Status_Content_Box;
+      Child  : Gtk.Widget.Gtk_Widget;
+      Groups : Natural := 0;
+   begin
+      Activity := null;
+      Models   := null;
+      Session  := null;
+      for Index in 0 .. 7 loop
+         Child := Gtk.Box.Get_Child (Box, Glib.Gint (Index));
+         exit when Child = null;
+         if Child.all in Gtk.Flow_Box.Gtk_Flow_Box_Record'Class then
+            Groups := Groups + 1;
+            case Groups is
+               when 1 =>
+                  Activity := Gtk.Flow_Box.Gtk_Flow_Box (Child);
+               when 2 =>
+                  Models := Gtk.Flow_Box.Gtk_Flow_Box (Child);
+               when 3 =>
+                  Session := Gtk.Flow_Box.Gtk_Flow_Box (Child);
+               when others =>
+                  null;
+            end case;
+         end if;
+      end loop;
+   end Status_Groups;
+
+   function Status_Activity_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box
+   is
+      Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
+   begin
+      Status_Groups (F, Activity, Models, Session);
+      return Activity;
+   end Status_Activity_Group;
+
+   function Status_Models_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box
+   is
+      Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
+   begin
+      Status_Groups (F, Activity, Models, Session);
+      return Models;
+   end Status_Models_Group;
+
+   function Status_Session_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box
+   is
+      Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
+   begin
+      Status_Groups (F, Activity, Models, Session);
+      return Session;
+   end Status_Session_Group;
+
+   function Status_View
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Text_View.Gtk_Text_View
+   is
+   begin
+      return F.Status_View;
+   end Status_View;
+
+   function Status_Scroll
+     (F : Coyote_App.Frontend.GUI.Instance)
+      return Gtk.Scrolled_Window.Gtk_Scrolled_Window is
+   begin
+      return F.Status_Scroll;
+   end Status_Scroll;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)

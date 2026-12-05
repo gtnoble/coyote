@@ -40,6 +40,16 @@ Canvas-aware forks and deletion, scoped shell import, and typed native-size
 attachment submission and replay (§5.51). Desktop and live-provider
 qualification remain pending.
 
+**Status footer amendment (2026-12-05):** The status bar is now an organized,
+persistent GTK footer in three groups. Section 5.34 records the activity list,
+tool counts, the `Context used` meter and its unavailable state, read-only
+copyable fields with empty-state values, per-agent caching independent of
+transcript replay, and the always-present effective `Subagent model` readout
+with `(Override)` marking. Sections 5.3, 5.4, 5.32, and 5.38 record the
+supporting typed status publication, optional primitives, helpers, and update
+payloads. This is a developer implementation record; no test, build,
+qualification, parity, or acceptance claim is made.
+
 **Native-math port (PCR-125):** SRS-MATH v1.0 and D01–D15 remain authoritative; this design does not change their scope. The coordinator-owned report §11, “Current implementation and qualification reconciliation — 2026-11-06”, is the current checkpoint; §10 and earlier sections are historical. Runtime Pango shaping and Unicode fallback are available, but system font-family resolution remains unpinned. Current evidence is recorded, not freshly reverified: 2,930 coverage rows comprise 2,929 partial, one approved deviation, zero qualified and zero missing; this source crosswalk does not show all behaviors complete. Recorded image comparison is 28/29 with `utilde-long` 0.9851 against the unchanged 0.99 threshold. Inline formulas still render through the GTK-main-task path; do not infer off-thread inline painting. Cooperative polling does not preempt native C calls or guarantee queue-inclusive 250 ms completion; the 50 ms representative warm p95 and separate 50 ms GTK work-slice targets remain open. The shared 64 MiB `Math_Raster_Budget` accounts for retained leases, not whole-job 256 MiB or process-wide memory. Full width/origin/options equivalence, complete-corpus readiness and human visual/accessibility acceptance remain open. No acceptance is implied.
 
 ---
@@ -998,6 +1008,19 @@ to any window or dialog.
 | `Agent_Paused_Event` | `Set_Mode (Paused)` |
 | `Agent_Resumed_Event` | `Set_Mode (Running)` |
 
+**Status publication:** `Coyote_App.Dispatch.Publish_Status` builds one
+`Coyote_GUI.Status_Snapshot` from `App_State` (current model, thinking level,
+sandbox profile, working directory, session identifier, tools completed and
+tools running) and calls `Set_Status_Snapshot` with the lifecycle word
+instead of the former string-only `Set_Status`. The dispatch site also passes
+the same text through `Format_Status` as `Plain_Text`; the base frontend's
+`Set_Status_Snapshot` default ignores the typed payload and dispatches that
+line to the concrete `Set_Status`, so Plain output is unchanged. GUI status
+therefore reaches the frontend as typed per-agent state, while context
+occupancy continues to arrive separately as `Set_Context_Progress` from
+`Context_Update_Event`. `Set_Status` remains the primitive for notices that
+carry no snapshot.
+
 **Tool-batch boundaries:** After the last tool result in a `toolUse` batch, the
 GUI step is finalized. Successful batches receive `Append_Turn_Footer` and
 `Append_Fork_Action`; cancelled batches receive `End_Step` only, preserving a
@@ -1070,6 +1093,14 @@ frontend implementations.
 `Begin_Thinking`, `Append_Thinking`, `End_Thinking`, `Begin_Tool`, `End_Tool`,
 `Append_Turn_Footer`, `Append_Notice`, `Show_Detail`, `Read_Prompt`,
 `Shutdown`.
+
+**Status and optional primitives:** `Set_Status_Snapshot` has a concrete
+non-abstract default that ignores the typed payload and redispatches its
+`Plain_Text` argument to `Set_Status`, so non-GUI frontends need no change.
+`Set_Context_Progress` is GUI-only and defaults to a null operation. The
+`Publish_Subagent_Model` readout is declared by the GUI frontend rather than
+this abstract interface, because it publishes coordinator-wide settings
+rather than an agent event.
 
 **Design constraint:** All primitives are called from a single task
 (Agent_Task). Implementations need not be internally re-entrant with respect
@@ -2587,6 +2618,15 @@ Unicode-glyph-prefixed text in the acme window body.
 
 **State:** Holds a `Nine_P.Client.Fs` connection (opened from `Agent_Task`).
 Tracks `Current_Tool_Name` for the `End_Tool` label.
+- `Format_SI_Count (N : Natural) → String` — abbreviates a token count for the
+  status `Context used` meter (`950`, `24.3k`, `400k`).
+- `Context_Percentage (Context_Tokens, Context_Window : Natural) → Natural` —
+  truncated prompt-occupancy percentage, returning 0 when either operand is 0.
+  The multiplication runs in 64-bit arithmetic so a large history estimate
+  cannot overflow; a value beyond `Natural'Last` saturates there. The function
+  itself does not cap at 100, so the meter text can report more than 100% for
+  an over-window estimate while the progress-bar `Fraction` remains clamped
+  to [0, 1].
 
 **Key rendering choices:**
 - `Append_Text` — writes tokens directly to `/winid/data` via 9P append.
@@ -2618,15 +2658,47 @@ startup and is the sole GTK conversation presentation (see §5.15).
 **Key rendering choices:**
 - The main window uses one vertical `Gtk.Box` with the expanding conversation
   scroller first, followed by a horizontal `Gtk.Separator`, a padded prompt
-  control area, a second horizontal `Gtk.Separator`, and a padded status area.
-  The status area contains an inner horizontal box with the lifecycle label
-  and a fixed-width context-window progress indicator.  Context updates are
-  typed `Coyote_GUI.Update` values applied only by the GTK main-task drain;
-  the conversation footer remains independent.  This makes the work area,
-  control area, and status area explicit without adding nested scrolling
-  regions or changing the conversation's expansion policy. The arrangement
-  follows the IRIX guidance for a work area above a control area and a status
-  area along the bottom.
+  control area, a second horizontal `Gtk.Separator`, and a padded persistent
+  status area. The status area is a vertical box of `Gtk.Flow_Box` groups
+  with a thin `Gtk.Separator` between the activity group and the remaining
+  groups. Each group sets `Gtk.Flow_Box.Set_Min_Children_Per_Line (1)` and a
+  group-specific maximum (three, four, and two children), so a narrow window
+  wraps whole fields onto additional lines rather than clipping or dropping
+  them. Every text field value is a read-only, selectable and copyable
+  `GtkEntry` with a mnemonic caption and a full-value tooltip; the field set
+  is fixed, and an unavailable value is never removed.
+  - **Activity** carries a 150-pixel-wide `Gtk.Scrolled_Window` with an
+    always-visible vertical scrollbar and no horizontal scrolling. Inside it
+    a non-editable wrapping `Gtk.Text_View` lists recent non-critical
+    lifecycle messages, newest first, retaining at most 60 entries; that cap
+    bounds the list length. The current lifecycle state is the newest entry.
+    The adjustment returns to the top when the footer is rebuilt for a
+    selection or reset, not on every appended message. The group also carries
+    the tool count field (`N completed, M running`) and the `Context used`
+    `Gtk.Progress_Bar`. The meter shows `used of limit tokens (P%)` using SI
+    counts, fills from `min(tokens, limit) / limit`, and shows `Unavailable`
+    with an empty fraction when the context limit is unknown.
+  - **Model and settings** carries `Current model`, `Subagent model`,
+    `Thinking`, and `Sandbox`.
+  - **Session** carries `Working directory` and the full `Session`.
+
+  Context and status updates are typed `Coyote_GUI.Update` values applied only
+  by the GTK main-task drain; the conversation footer remains independent.
+  `Set_Status_Snapshot` replaces the typed model/thinking/sandbox/cwd/session/
+  tool snapshot for one runtime agent, and `Set_Context_Progress` remains a
+  separate update. Live status, its bounded message history, the tool counts
+  and the context occupancy are cached per runtime agent and are not built
+  from retained conversation history, so replay and clear cannot overwrite
+  them with historical status text; session resume still emits one fresh
+  context update for the restored session. The selected agent's cache is
+  re-rendered when the agent tree selection changes. This makes the work
+  area, control area, and status area explicit without changing the
+  conversation's expansion policy. The arrangement follows the IRIX guidance
+  for a work area above a control area and a status area along the bottom.
+  **Help targeting:** The status container and every footer field carry the
+  `coyote-help-status` widget name and a button-press handler, so Click for
+  Help resolves to the Status Area topic from anywhere in the footer. The
+  existing Help menu entries, including Overview, are unchanged.
 - The agents panel is a modeless `coyote : Agents` independent top-level
   companion window associated with the main coyote window, but not transient
   for it. It contains a narrow, resizable tree view whose root row
@@ -2686,7 +2758,7 @@ startup and is the sole GTK conversation presentation (see §5.15).
   windows other than the Agents Window use application-prefixed titles and are
   transient for the main window; the Agents Window is an independent
   top-level companion so a tiling window manager may tile it. The status area
-  carries lifecycle state.
+  carries the selected agent's lifecycle state as the newest activity entry.
 - **Help menu:** Click for Help, Overview, task topics, Index, and Keys &
   Shortcuts launch the corresponding Mallard topic in Yelp. Product
   Information is an in-process dialog built from
@@ -2759,12 +2831,28 @@ startup and is the sole GTK conversation presentation (see §5.15).
   The picker returns a typed selection and never changes agent state or saves
   settings. Its optional `Use default model` row is used by the subagent
   preference and by `Agent → Subagent Model...`. The caller separately
-  enqueues `Set_Model`, `Set_Subagent_Model` (runtime-only ephemeral override
-  for subsequently launched subagents; the agent task stores it in the
-  package-level `Subagent_Model_Override_State` protected object, publishes
-  `COYOTE_SUBAGENT_MODEL`, confirms with a notice, and the status bar gains a
-  persistent `sub provider/model-id` segment while active), or
-  `Set_Preferences`.
+  enqueues `Set_Model`, `Set_Subagent_Model`, or `Set_Preferences`.
+  **Subagent model readout:** `Agent → Subagent Model...` sets a runtime-only
+  ephemeral override for subsequently launched subagents. The agent task
+  stores it in the package-level `Subagent_Model_Override_State` protected
+  object, sets and clears `COYOTE_SUBAGENT_MODEL` in the process environment,
+  and confirms the change with a notice. After each override change and at
+  bootstrap, New Session, settings-save, and catalogue-refresh boundaries
+  that can alter the result, the agent task calls
+  `LLM.Agent.Effective_Subagent_Model`
+  (`Effective_Model_Spec_Or_Empty ("", True)`) and publishes it as a
+  `Set_Subagent_Model_Readout` update. That resolution is read-only and
+  follows the child precedence: `COYOTE_SUBAGENT_MODEL`, then the persistent
+  `defaultSubagentProvider`/`defaultSubagentModel` pair, then the ordinary
+  default provider/model, then a slash-qualified `defaultModel`, then the
+  first catalogue entry; it returns `""` rather than raising when
+  nothing resolves. The GTK drain applies the readout to the `Subagent model`
+  field regardless of the selected agent, appending ` (Override)` only while
+  `COYOTE_SUBAGENT_MODEL` is non-empty. Because the value describes the model
+  a *new* launch would use, the field is independent of the currently
+  selected agent's own model; `Current model` continues to come from that
+  agent's status snapshot. The field therefore always reports the effective
+  worker model, not only while an override is set.
   Typeahead is disabled; a count label shows `N models` or `N matches`; Escape
   clears a non-empty query, then cancels the dialog. The search row also contains
   the IRIX-compliant `_Refresh` pushbutton. It queues `Refresh_Models`, leaving
@@ -2945,7 +3033,11 @@ enumeration and the `Update` discriminated record.
 `Begin_Thinking`, `End_Thinking`, `Begin_Tool`, `End_Tool`, `Append_Notice`,
 `Append_Turn_Footer`, `Set_Tool_Status`, `Set_Mode`, `Set_Stats`,
 `Clear_Stats`, `Clear_Conversation`, `Set_Completion_Notifications`,
-`Completion_Notification`, `Show_Detail`, and `Shutdown`.
+`Completion_Notification`, `Show_Detail`, `Append_Action_Strip`,
+`Set_Source_Directory`, `Set_Status`, `Set_Status_Snapshot`,
+`Set_Context_Progress`, `Reset_Agents`, `Set_Session_Identity`, `Resume_Canvas`,
+`Canvas_Prompt_Result`, `Canvas_Model`, `Model_Registry_Refreshed`,
+`Set_Subagent_Model_Readout`, `Rpc_Frame`, `Steering_Result`, and `Shutdown`.
 
 **`Update` record:** Discriminant is `Update_Kind`. Each variant carries the
 payload fields appropriate to that kind. `Set_Stats` carries a typed
@@ -2970,6 +3062,13 @@ never silently dropped while the queue is open.
 **GLib idle handler:** Registered on demand by `Enqueue_Update` when the
 queue transitions from empty to non-empty.  On each idle callback, it
 drains exactly one item from the queue and dispatches it to the selected
+`Set_Status_Snapshot` carries the one-line lifecycle text plus a typed
+`Status_Snapshot` record of current model, thinking level, sandbox profile,
+working directory, session identifier, and tool completed/running counts;
+context occupancy is deliberately excluded and travels as the separate
+`Set_Context_Progress` update carrying `Context_Tokens` and `Context_Window`.
+`Set_Subagent_Model_Readout` carries the effective subagent model string in
+`Text` and sets `Enabled` while the ephemeral override is active.
 conversation renderer. The callback returns `False` when the
 queue is empty, removing the source and allowing the GTK main loop to block
 when there is no work.  Processing one item per invocation yields control to
@@ -3655,6 +3754,7 @@ session-header rules synchronously.
 
 | REQ-CORE-090, 090a–094 | `LLM.Skills`, `LLM.Settings`, `LLM.System_Prompt` |
 | REQ-CORE-100–107 | Historical retired Acme frontend requirements; see PCR-090 |
+| REQ-CORE-143 | `Coyote_App.Frontend.GUI` (status area and `Subagent model` readout), `Coyote_GUI.Prompt_Queue`, `Coyote_App` (`Subagent_Model_Override_State`), `LLM.Agent` (`Effective_Subagent_Model`) |
 | REQ-CORE-108–108b | `Coyote_App`, `Coyote_App.Dispatch`, `Coyote_App.Utils`, `Session_Lister` |
 | REQ-CORE-109 | Historical retired Acme frontend requirement; see PCR-090 |
 | REQ-CORE-110, 112–119, 125, 129, 132, 230 | `Coyote_App.Frontend.GUI`, `Coyote_GUI.Conversation_Stack`, `Coyote_GUI.Prompt_Queue`, `Coyote_GUI.Zoom`, `Coyote_Cmark`, `Coyote_Renderer.Markup`, `Coyote_App.Utils`, `LLM.Settings` |

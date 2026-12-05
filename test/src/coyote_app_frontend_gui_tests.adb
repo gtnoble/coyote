@@ -75,6 +75,8 @@ with Interfaces.C.Strings;
 with Gtk.Container;
 with Gtk.Dialog;
 with Gtk.Enums;
+with Gtk.Event_Box;
+with Gtk.Flow_Box;
 with Gtk.Image;
 with Gtk.Icon_Theme;
 with Gtk.Main;
@@ -109,6 +111,9 @@ package body Coyote_App_Frontend_GUI_Tests is
    use type Gtk.Progress_Bar.Gtk_Progress_Bar;
    use type GNAT.Strings.String_Access;
    use type Gtk.Separator.Gtk_Separator;
+   use type Gtk.Flow_Box.Gtk_Flow_Box;
+   use type Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+   use type Gtk.Text_View.Gtk_Text_View;
    use type Gtk.Tree_View.Gtk_Tree_View;
    use type Gtk.Tree_Model.Gtk_Tree_Model;
    use type Gtk.Window.Gtk_Window;
@@ -156,6 +161,10 @@ package body Coyote_App_Frontend_GUI_Tests is
       Prompt               : Gtk.Box.Gtk_Box;
       Status               : Gtk.Box.Gtk_Box;
       Status_Content       : Gtk.Box.Gtk_Box;
+      Status_Help          : Gtk.Event_Box.Gtk_Event_Box;
+      Activity             : Gtk.Flow_Box.Gtk_Flow_Box;
+      Models               : Gtk.Flow_Box.Gtk_Flow_Box;
+      Session_Group        : Gtk.Flow_Box.Gtk_Flow_Box;
       Progress             : Gtk.Progress_Bar.Gtk_Progress_Bar;
       Conv_Prompt          : Gtk.Separator.Gtk_Separator;
       Prompt_Status        : Gtk.Separator.Gtk_Separator;
@@ -172,6 +181,10 @@ package body Coyote_App_Frontend_GUI_Tests is
       Prompt               := Prompt_Box (Frontend);
       Status               := Status_Box (Frontend);
       Status_Content       := Status_Content_Box (Frontend);
+      Status_Help          := Status_Event_Box (Frontend);
+      Activity             := Status_Activity_Group (Frontend);
+      Models               := Status_Models_Group (Frontend);
+      Session_Group        := Status_Session_Group (Frontend);
       Progress             := Context_Progress (Frontend);
       Conv_Prompt          := Conversation_Prompt_Separator (Frontend);
       Prompt_Status        := Prompt_Status_Separator (Frontend);
@@ -229,17 +242,66 @@ package body Coyote_App_Frontend_GUI_Tests is
       Assert (Status_Content /= null, "status area creates an inner box");
       Assert (Progress /= null, "status area creates a context progress bar");
       Assert
-        (Status.Get_Child (0) = Gtk.Widget.Gtk_Widget (Status_Content),
-         "status area contains the inner status box");
+        (Status.Get_Orientation = Gtk.Enums.Orientation_Vertical,
+         "status area stacks the help EventBox vertically");
       Assert
-        (Status_Content.Get_Orientation = Gtk.Enums.Orientation_Horizontal,
-         "inner status box is horizontal");
+        (Status.Get_Child (0) = Gtk.Widget.Gtk_Widget (Status_Help),
+         "status area's sole child is the help EventBox");
       Assert
-        (Status_Content.Get_Child (1) = Gtk.Widget.Gtk_Widget (Progress),
-         "inner status box contains the progress bar");
+        (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Status_Help))
+           = Gtk.Widget.Gtk_Widget (Status_Content),
+         "the help EventBox wraps the status content box");
       Assert
-        (Progress.Get_Fraction = 0.0,
-         "context progress starts empty");
+        (Status_Content.Get_Orientation = Gtk.Enums.Orientation_Vertical,
+         "status content box stacks its groups vertically");
+      Assert
+        (Status_Content.Get_Child (0) = Gtk.Widget.Gtk_Widget (Activity),
+         "activity group is the first content-box child");
+      Assert
+        (Status_Content.Get_Child (1) /= null
+         and then Status_Content.Get_Child (1).all
+           in Gtk.Separator.Gtk_Separator_Record'Class,
+         "a separator divides the activity and model groups");
+      Assert
+        (Status_Content.Get_Child (2) = Gtk.Widget.Gtk_Widget (Models),
+         "model group follows the separator");
+      Assert
+        (Status_Content.Get_Child (3) = Gtk.Widget.Gtk_Widget (Session_Group),
+         "session group is the last content-box child");
+      Assert (Activity /= null, "activity group is a flow box");
+      Assert
+        (Models /= null and then Session_Group /= null,
+         "model and session groups are flow boxes");
+      Assert
+        (Activity /= null
+         and then Gtk.Widget.Is_Ancestor
+           (Gtk.Widget.Gtk_Widget (Progress),
+            Gtk.Widget.Gtk_Widget (Activity)),
+         "the context meter sits in the activity group");
+      Assert
+        (Activity /= null
+         and then Status_View (Frontend) /= null
+         and then Gtk.Widget.Is_Ancestor
+           (Gtk.Widget.Gtk_Widget (Status_View (Frontend)),
+            Gtk.Widget.Gtk_Widget (Activity)),
+         "the scrolled activity history sits in the activity group");
+      Assert
+        (Activity /= null
+         and then Status_Scroll (Frontend) /= null
+         and then Gtk.Widget.Is_Ancestor
+           (Gtk.Widget.Gtk_Widget (Status_Scroll (Frontend)),
+            Gtk.Widget.Gtk_Widget (Activity)),
+         "the activity history viewport sits in the activity group");
+      Assert
+        (Activity.Get_Max_Children_Per_Line = 3
+         and then Models.Get_Max_Children_Per_Line = 4
+         and then Session_Group.Get_Max_Children_Per_Line = 2,
+         "each status group keeps its column count");
+      Assert
+        (Progress.Get_Fraction = 0.0
+         and then Progress.Get_Text = "Unavailable"
+         and then Progress.Get_Tooltip_Text = "Context limit unavailable",
+         "context meter starts empty and reports an unavailable limit");
 
       Assert
         (Outer.Get_Child (3) = Gtk.Widget.Gtk_Widget (Conv_Prompt),
@@ -522,33 +584,285 @@ package body Coyote_App_Frontend_GUI_Tests is
 
       Coyote_App.Frontend.GUI.Create
         (Frontend, "coyote selected agent status test", Pop_Under => True);
+
+      --  Construction selects the root and publishes no typed snapshot, so
+      --  only the lifecycle word and unavailable readouts are visible.
+      Assert (Status_Text (Frontend) = "starting",
+              "a freshly created root shows its lifecycle status");
+      Assert
+        (Current_Model_Text (Frontend) = "Unavailable"
+         and then Thinking_Level_Text (Frontend) = "Unavailable"
+         and then Sandbox_Profile_Text (Frontend) = "Unavailable",
+         "model readouts start unavailable without a snapshot");
+      Assert
+        (Context_Text (Frontend) = "Unavailable"
+         and then Context_Tooltip_Text (Frontend)
+           = "Context limit unavailable",
+         "the context meter starts unavailable");
+      Assert (Subagent_Model_Text (Frontend) = "Unavailable",
+              "the subagent model readout starts unavailable");
+
+      --  A typed Status event carries the nested snapshot object.
       Apply_Event
-        (Frontend, "root", 1, Status, "{""text"":""root status""}");
-      Apply_Handshake (Frontend, "worker", "root", "worker");
+        (Frontend, "root", 1, Status,
+         "{""text"":""root status"","
+         & """snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """thinking"":""high"","
+         & """sandbox"":""workspace"","
+         & """workingDirectory"":""/work/root"","
+         & """sessionId"":""sess-root-1"","
+         & """toolsRunning"":2,"
+         & """toolsDone"":7}}");
       Apply_Event
-        (Frontend, "worker", 1, Status, "{""text"":""worker status""}");
+        (Frontend, "root", 2, Context_Update,
+         "{""contextTokens"":1000,""contextWindow"":100000}");
+
       Assert (Status_Text (Frontend) = "root status",
+              "a root status event replaces the lifecycle word");
+      Assert (Current_Model_Text (Frontend) = "test/model-a",
+              "the typed current model reaches the footer");
+      Assert (Thinking_Level_Text (Frontend) = "high",
+              "the typed thinking level reaches the footer");
+      Assert (Sandbox_Profile_Text (Frontend) = "workspace",
+              "the typed sandbox profile reaches the footer");
+      Assert (Working_Directory_Text (Frontend) = "/work/root",
+              "the typed working directory reaches the footer");
+      Assert (Session_Identifier_Text (Frontend) = "sess-root-1",
+              "the typed session identifier reaches the footer");
+      Assert (Tool_Counts_Text (Frontend) = "7 completed, 2 running",
+              "the typed tool counters reach the footer");
+      Assert (Context_Text (Frontend) = "1k of 100k tokens (1%)",
+              "the typed context usage reaches the meter");
+      Assert
+        (Context_Tooltip_Text (Frontend)
+           = "Context used: 1000 of 100000 tokens",
+         "the context meter tooltip carries the exact counts");
+
+      --  A later status without a snapshot keeps the typed readout.
+      Apply_Event (Frontend, "root", 3, Status, "{""text"":""updated root""}");
+      Assert (Status_Text (Frontend) = "updated root",
+              "a snapshot-less status still updates the lifecycle text");
+      Assert (Current_Model_Text (Frontend) = "test/model-a"
+              and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
+              "the previous snapshot and context survive a text-only status");
+
+      --  A newly registered worker has no status and no context of its own.
+      Apply_Handshake (Frontend, "worker", "root", "worker");
+      Select_Agent (Frontend, "worker");
+      Assert (Status_Text (Frontend) = "starting",
+              "a new worker starts from its lifecycle fallback");
+      Assert
+        (Current_Model_Text (Frontend) = "Unavailable"
+         and then Thinking_Level_Text (Frontend) = "Unavailable"
+         and then Sandbox_Profile_Text (Frontend) = "Unavailable"
+         and then Working_Directory_Text (Frontend) = "Unavailable"
+         and then Session_Identifier_Text (Frontend) = "Unavailable"
+         and then Tool_Counts_Text (Frontend) = "Unavailable"
+         and then Context_Text (Frontend) = "Unavailable",
+         "a worker without a snapshot renders unavailable readouts");
+      Assert (Status_Buffer_Text (Frontend) = "Starting",
+              "the activity history starts from the worker fallback");
+      Assert (Status_Fields_Visible (Frontend),
+              "the model and session groups stay visible for any agent");
+
+      Select_Agent (Frontend, "root");
+      Apply_Event
+        (Frontend, "worker", 1, Status,
+         "{""text"":""worker status"","
+         & """snapshot"":{"
+         & """currentModel"":""test/model-b"","
+         & """thinking"":""low"","
+         & """sandbox"":""read-only"","
+         & """workingDirectory"":""/work/worker"","
+         & """sessionId"":""sess-worker-1"","
+         & """toolsRunning"":1,"
+         & """toolsDone"":3}}");
+      Apply_Event
+        (Frontend, "worker", 2, Context_Update,
+         "{""contextTokens"":5000,""contextWindow"":200000}");
+      Assert (Status_Text (Frontend) = "updated root",
               "background worker status does not replace selected root");
+      Assert (Current_Model_Text (Frontend) = "test/model-a"
+              and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
+              "background worker readouts do not leak into the root view");
 
       Select_Agent (Frontend, "worker");
       Assert (Status_Text (Frontend) = "worker status",
-              "selecting worker displays its latest status");
+              "selecting the worker displays its latest status");
+      Assert (Status_Buffer_Text (Frontend) = "Worker status",
+              "the worker activity history is replayed on selection");
+      Assert (Current_Model_Text (Frontend) = "test/model-b"
+              and then Thinking_Level_Text (Frontend) = "low"
+              and then Sandbox_Profile_Text (Frontend) = "read-only"
+              and then Working_Directory_Text (Frontend) = "/work/worker"
+              and then Session_Identifier_Text (Frontend) = "sess-worker-1"
+              and then Tool_Counts_Text (Frontend) = "3 completed, 1 running",
+              "the worker typed snapshot is shown while it is selected");
+      Assert (Context_Text (Frontend) = "5k of 200k tokens (2%)",
+              "the worker context usage is isolated from the root");
+      Assert (Status_View_Editable (Frontend) = False
+              and then Status_Fields_Read_Only (Frontend),
+              "the status history and typed readouts are read-only");
+
       Apply_Event
-        (Frontend, "root", 2, Status, "{""text"":""updated root""}");
+        (Frontend, "root", 4, Status, "{""text"":""another root""}");
       Assert (Status_Text (Frontend) = "worker status",
               "background root status does not replace selected worker");
 
       Select_Agent (Frontend, "root");
-      Assert (Status_Text (Frontend) = "updated root",
+      Assert (Status_Text (Frontend) = "another root",
               "selecting root restores its latest status");
+      Assert (Current_Model_Text (Frontend) = "test/model-a"
+              and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
+              "selecting root restores its typed snapshot and context");
+      Assert
+        (Status_Buffer_Text (Frontend)
+           = "Another root" & ASCII.LF & "Updated root" & ASCII.LF
+             & "Root status",
+         "selecting root restores its retained activity scrollback");
+
+      --  The coordinator's subagent default is a global readout: an
+      --  override is marked, a plain default is not, and clearing it
+      --  returns the field to unavailable regardless of selection.
+      Coyote_App.Frontend.GUI.Publish_Subagent_Model
+        (Frontend, "test/subagent", False);
+      Drain_Events;
+      Assert (Subagent_Model_Text (Frontend) = "test/subagent",
+              "the default subagent model is rendered without a marker");
+      Coyote_App.Frontend.GUI.Publish_Subagent_Model
+        (Frontend, "test/subagent", True);
+      Drain_Events;
+      Assert (Subagent_Model_Text (Frontend) = "test/subagent (Override)",
+              "an overridden subagent model is marked");
+      Select_Agent (Frontend, "worker");
+      Coyote_App.Frontend.GUI.Publish_Subagent_Model
+        (Frontend, "", False);
+      Drain_Events;
+      Assert (Subagent_Model_Text (Frontend) = "Unavailable",
+              "clearing the subagent default renders unavailable for any "
+              & "selected agent");
+
+      Apply_Terminal
+        (Frontend, RPC_Generation (Frontend), "worker", Completed);
+      Assert (Status_Text (Frontend) = "completed"
+              and then Tool_Counts_Text (Frontend) = "3 completed, 0 running"
+              and then Context_Text (Frontend) = "5k of 200k tokens (2%)",
+              "terminal status stops showing live tools but keeps readouts");
+
+      Select_Agent (Frontend, "root");
       Reset_Agents_From_Task (Frontend);
       Drain_Events;
       Assert (Status_Text (Frontend) = "ready",
               "reset clears cached status and shows root lifecycle fallback");
+      Assert (Status_Buffer_Text (Frontend) = "Ready"
+              and then Selected_Agent (Frontend) = "root"
+              and then Registry_Count (Frontend) = 1,
+              "reset clears the scrollback and reselects the root");
+      Assert (Current_Model_Text (Frontend) = "Unavailable"
+              and then Context_Text (Frontend) = "Unavailable",
+              "reset clears the typed snapshot and context readouts");
 
       Frontend.Request_Shutdown;
       Main_Window (Frontend).Destroy;
    end Test_Selected_Agent_Status;
+
+   procedure Test_Status_Activity_Scrollback (T : in out Test) is
+      use Coyote_App.Agent_RPC;
+      use Coyote_App.Frontend.GUI.Testing;
+      use type Gtk.Enums.Gtk_Policy_Type;
+      Frontend  : Coyote_App.Frontend.GUI.Instance;
+      View      : Gtk.Text_View.Gtk_Text_View;
+      Scroll    : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+      H_Policy  : Gtk.Enums.Gtk_Policy_Type;
+      V_Policy  : Gtk.Enums.Gtk_Policy_Type;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote status scrollback test", Pop_Under => True);
+      View   := Status_View (Frontend);
+      Scroll := Status_Scroll (Frontend);
+
+      Assert (View /= null and then Scroll /= null,
+              "the activity group owns a scrolled history view");
+      Assert (View.Get_Editable = False
+              and then View.Get_Cursor_Visible = False,
+              "the native activity view rejects edits and hides the caret");
+      Assert (Status_Fields_Read_Only (Frontend),
+              "every typed footer entry is read-only");
+      Assert (Status_Fields_Visible (Frontend),
+              "the model and session readouts are always rendered");
+
+      Scroll.Get_Policy (H_Policy, V_Policy);
+      Assert (H_Policy = Gtk.Enums.Policy_Never
+              and then V_Policy = Gtk.Enums.Policy_Always,
+              "the activity viewport hides horizontal scrolling and keeps "
+              & "a vertical scrollbar");
+
+      Apply_Event (Frontend, "root", 1, Status, "{""text"":""one""}");
+      Apply_Event (Frontend, "root", 2, Status, "{""text"":""two""}");
+      Apply_Event (Frontend, "root", 3, Status, "{""text"":""three""}");
+      Assert (Status_Text (Frontend) = "three",
+              "the latest status replaces the selected-agent text");
+      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
+                & "Two" & ASCII.LF & "One",
+              "the activity history shows every earlier message newest first");
+
+      --  A repeated identical status is not appended twice.
+      Apply_Event (Frontend, "root", 4, Status, "{""text"":""three""}");
+      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
+                & "Two" & ASCII.LF & "One",
+              "an unchanged status does not duplicate the activity entry");
+
+      --  Background worker status stays out of the root's scrollback.
+      Apply_Handshake (Frontend, "worker", "root", "worker");
+      Apply_Event
+        (Frontend, "worker", 1, Status, "{""text"":""worker""}");
+      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
+                & "Two" & ASCII.LF & "One",
+              "a background worker status does not alter the root history");
+
+      declare
+         use Ada.Real_Time;
+         Win : constant Gtk.Window.Gtk_Window := Main_Window (Frontend);
+         Adjustment : constant Gtk.Adjustment.Gtk_Adjustment :=
+           Scroll.Get_Vadjustment;
+         Models : constant Gtk.Flow_Box.Gtk_Flow_Box :=
+           Status_Models_Group (Frontend);
+         Deadline : constant Time := Clock + Seconds (2);
+         Target_Width : constant Glib.Gint := 560;
+      begin
+         for I in 5 .. 16 loop
+            Apply_Event
+              (Frontend, "root", I, Status,
+               "{""text"":""Activity" & Natural'Image (I) & """}");
+         end loop;
+         Win.Resize (Target_Width, 700);
+         loop
+            Drain_Events;
+            exit when Win.Get_Allocated_Width = Target_Width
+              and then Adjustment.Get_Upper > Adjustment.Get_Page_Size;
+            exit when Clock >= Deadline;
+            delay 0.01;
+         end loop;
+         Assert (Win.Get_Allocated_Width = Target_Width,
+                 "readouts do not force a wide minimum window size");
+         Assert (Models.Get_Allocated_Height >
+                   Models.Get_Child_At_Index (0).Get_Allocated_Height,
+                 "at narrow widths model fields wrap as whole units");
+         Assert (Adjustment.Get_Upper > Adjustment.Get_Page_Size,
+                 "older messages overflow into the vertical scrollback");
+         Adjustment.Set_Value (Adjustment.Get_Upper);
+         Assert (Adjustment.Get_Value > 0.0,
+                 "scrolling reaches earlier activity messages");
+      end;
+
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   end Test_Status_Activity_Scrollback;
 
    procedure Test_Reset_Agents_Rejects_Old_Generation
      (T : in out Test)
@@ -6521,9 +6835,14 @@ package body Coyote_App_Frontend_GUI_Tests is
               .Test_RPC_Tool_Stopwatch_Terminal'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
-           ("Coyote.GUI selected agent status",
+           ("Coyote.GUI selected agent status and typed snapshot",
             Coyote_App_Frontend_GUI_Tests
               .Test_Selected_Agent_Status'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI status activity scrollback",
+            Coyote_App_Frontend_GUI_Tests
+              .Test_Status_Activity_Scrollback'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI agent reset rejects old RPC generation",

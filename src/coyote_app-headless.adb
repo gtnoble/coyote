@@ -183,7 +183,7 @@ package body Coyote_App.Headless is
                Ada.Environment_Variables.Set
                  ("COYOTE_SANDBOX_PROFILE",
                   To_String (Command.Sandbox_Profile));
-               Frontend.Set_Status (Format_Status (State, "ready"));
+               Publish_Status (Frontend, State, "ready");
          end case;
       exception
          when others =>
