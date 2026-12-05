@@ -1,4 +1,5 @@
 with AUnit.Assertions;
+with Ada.Directories;
 with Ada.Real_Time;
 with Ada.Strings.Fixed;
 with AUnit.Test_Caller;
@@ -596,6 +597,10 @@ package body LLM_Tools_Tests is
       Assert
         (Status = LLM.Tools.Shell.Timed_Out,
          "structured shell status identifies a timeout");
+      Assert
+        (To_String (Result)
+         = "[command timed out after 1 seconds -- no output]",
+         "a silent timeout must explicitly report no output");
    end Test_Shell_Timeout_Status;
 
    procedure Test_Shell_Timeout_Zero (T : in out Test) is
@@ -736,15 +741,59 @@ package body LLM_Tools_Tests is
             "stdout emitted before the timeout should be preserved, got: "
             & Result_Text);
          Assert
-           (Contains (Result_Text, "timed out after 1 seconds"),
-            "timeout notice must be present");
-         Assert
-           (Ada.Strings.Fixed.Index (Result_Text, "hello")
-            < Ada.Strings.Fixed.Index (Result_Text, "timed out"),
-            "stdout must appear before the timeout notice, got: "
-            & Result_Text);
+           (Ada.Strings.Fixed.Index
+              (Result_Text, "[command timed out after 1 seconds]" & ASCII.LF
+               & "hello") = 1,
+            "the timeout notice must precede stdout, got: " & Result_Text);
       end;
    end Test_Shell_Timeout_Preserves_Stdout;
+
+   procedure Test_Timeout_Notice_Survives_Truncation (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Notice     : constant String := "[command timed out after 1 seconds]";
+      Saved_To   : constant String := "; full output saved to ";
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+      Status     : LLM.Tools.Shell.Execution_Status;
+   begin
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json  => "{""command"":""yes partial-output | head -c 8192; "
+                       & "sleep 10"",""timeout"":1}",
+         Result     => Result,
+         Media_Type => Media_Type,
+         Is_Error   => Is_Error,
+         Status     => Status);
+      Assert (Is_Error and then Status = LLM.Tools.Shell.Timed_Out,
+              "expected the command to time out");
+      Assert (Length (Media_Type) = 0, "expected a plain-text result");
+
+      declare
+         Threshold : constant Positive :=
+           LLM.Tools.Temp_File.Result_Threshold (8_000);
+         Excerpt   : constant String := LLM.Tools.Temp_File.Truncated
+           (Text      => To_String (Result),
+            Threshold => Threshold,
+            Tool_Name => "shell");
+         Path_Tag  : constant Natural :=
+           Ada.Strings.Fixed.Index (Excerpt, Saved_To);
+         Path_From : constant Positive := Path_Tag + Saved_To'Length;
+         Path_End  : constant Natural :=
+           Ada.Strings.Fixed.Index (Excerpt, "; total bytes ");
+      begin
+         Assert (Path_Tag > 0 and then Path_End > Path_From,
+                 "expected the full output to spill to a file");
+         Ada.Directories.Delete_File (Excerpt (Path_From .. Path_End - 1));
+
+         Assert (Ada.Strings.Fixed.Index (Excerpt, "[output truncated") > 0,
+                 "expected a truncation notice");
+         Assert (Ada.Strings.Fixed.Index
+                   (Excerpt, Notice & ASCII.LF & "partial-output") = 1,
+                 "the truncated result must start with the timeout notice"
+                 & " and retain captured output");
+      end;
+   end Test_Timeout_Notice_Survives_Truncation;
 
    procedure Test_Shell_Abort_Preserves_Stdout (T : in out Test) is
       pragma Unreferenced (T);
@@ -905,9 +954,11 @@ package body LLM_Tools_Tests is
 
       Assert (Is_Error and then Status = LLM.Tools.Shell.Timed_Out,
               "expected a timeout, got: " & To_String (Result));
-      Assert (Ada.Strings.Fixed.Index (To_String (Result), "ready") in
-                1 .. Ada.Strings.Fixed.Index (To_String (Result), "timed out"),
-              "partial output must precede the timeout notice");
+      Assert
+        (Ada.Strings.Fixed.Index
+           (To_String (Result), "[command timed out after 1 seconds]"
+            & ASCII.LF & "ready") = 1,
+         "the timeout notice must precede the captured output");
       Assert (not Contains (To_String (Result), "late"),
               "a detached writer must not keep capture open");
       Assert (To_Duration (Clock - Start) < 4.0,
@@ -1127,6 +1178,10 @@ package body LLM_Tools_Tests is
         (LLM_Tools_Caller.Create
            ("LLM.Tools.Shell timeout preserves stdout emitted before kill",
             LLM_Tools_Tests.Test_Shell_Timeout_Preserves_Stdout'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell timeout notice survives truncation",
+            Test_Timeout_Notice_Survives_Truncation'Access));
       Result.Add_Test
         (LLM_Tools_Caller.Create
            ("LLM.Tools.Shell timeout allows TERM-aware exit during grace",

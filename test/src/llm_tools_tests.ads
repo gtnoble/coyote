@@ -117,7 +117,7 @@ package LLM_Tools_Tests is
    procedure Test_Shell_Timeout_Triggers_Elapsed (T : in out Test);
 
    --  Commands that produce output before timing out preserve that stdout
-   --  ahead of the timeout notice.
+   --  after the timeout notice.
    procedure Test_Shell_Timeout_Preserves_Stdout (T : in out Test);
 
    --  Commands that produce output before being aborted preserve that

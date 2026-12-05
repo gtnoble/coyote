@@ -36,7 +36,8 @@ package LLM.Tools.Shell is
    --  exit. At expiry the tool sends SIGTERM, waits the configured grace
    --  period if still active, then sends SIGKILL. Timeout and manual abort
    --  return the output captured so far with a termination notice, without
-   --  requiring detached output writers to close the pipe.
+   --  requiring detached output writers to close the pipe. A timeout notice
+   --  precedes captured output so it survives the agent's result-size cap.
    --  A timeout of 0 or a missing / non-integer "timeout" field disables
    --  the timer (the default: no per-command time limit).
    --

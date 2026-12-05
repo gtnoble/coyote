@@ -5522,3 +5522,21 @@ are historical, not current-source qualification.
   mock-server wire tests cover the request shape. No acceptance implied.
 - **Status:** implemented and developer-verified 2026-12-02; no
   qualification or acceptance implied; no release/commit.
+
+## PCR-166 — Preserve the shell timeout notice through truncation (2026-12-05)
+
+- **Category:** Code, Requirements, Design, Test.
+- **Priority:** 3-Moderate.
+- **Problem:** the shell appended the timeout notice to captured output. If
+  the output exceeded the result-size cap, the model saw only a truncation
+  notice. Coyote still recorded `timed_out`, and the model could recover
+  the notice by reading the full-output file.
+- **Action:** put the timeout notice before captured output so the prefix
+  retained by the existing cap contains the notice. Leave manual abort,
+  silent timeouts, structured statuses, and full-output spill intact.
+- **Verification:** the new regression failed against the old code because
+  the excerpt omitted the notice, then passed with the fix. Both development
+  builds, focused tools (46/46), agent cancellation (1/1), and the full Xvfb
+  suite (1,200/1,200, zero failures or errors) passed. GTK interactions,
+  runner containment, and the offline HTTP lifecycle check also passed.
+- **Status:** implemented and developer-verified; no release or acceptance.

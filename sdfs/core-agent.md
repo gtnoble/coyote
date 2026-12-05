@@ -2027,3 +2027,14 @@ or errors). Focused AUnit checks cover tool-batch ordering, pause/Resume,
 Stop, and Fork boundaries. `test/tools/check-subagent-steering.py` passed
 against the development binary with a loopback-only model stub. This is
 developer verification, not live-provider qualification.
+
+## 2026-12-05 — Shell timeout feedback survives truncation (PCR-166)
+
+The shell prefixes nonempty timed-out results with the timeout notice. The
+agent's existing prefix-based result cap retains it alongside partial output;
+the full result still spills to a file. No-output timeouts, manual abort, and
+structured termination statuses are unchanged.
+
+The regression test failed before the fix and passed afterward. Both
+development builds, the full Xvfb suite (1,200/1,200), GTK interaction and
+containment checks, and the offline HTTP lifecycle check passed.

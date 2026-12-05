@@ -1438,9 +1438,13 @@ a delayed response; connect-timeout has no separate timing-specific AUnit test.
 5. Poll the parent-side pipes and transfer stdin and stdout/stderr in
    nonblocking chunks. The child-facing descriptors remain blocking.
 6. If `media_type` non-empty: base64-encode the raw bytes; set `Media_Type`.
-7. If result exceeds `LLM.Tools.Temp_File.Result_Threshold`: call
-   `LLM.Tools.Temp_File.Truncated` before returning.
-8. Set `Is_Error := exit_code /= 0`; unregister the group on every cleanup path.
+7. Set `Is_Error` on failure, timeout, or cancellation; unregister the group
+   on every cleanup path.
+
+The agent worker applies `LLM.Tools.Temp_File.Truncated` to plain-text results
+using `Result_Threshold` for the current model. The shell puts the timeout
+notice before captured output, where the prefix-based cap retains it. The
+spill file still contains the complete result.
 
 The I/O loop checks a positive monotonic `timeout` and the abort flag between
 bounded polls and chunks. It observes child exit without reaping and treats

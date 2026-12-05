@@ -476,8 +476,10 @@ When the shell tool receives a positive `timeout` value, it shall send SIGTERM
 to the command process group when the timeout expires, allow the configured
 `shellTerminationGraceSeconds` interval for clean termination, and send SIGKILL
 if the process group remains active. The result shall remain an error with the
-existing timeout notice and collected partial output. A zero, negative, absent,
-or non-integer timeout shall remain unlimited.
+existing timeout notice and collected partial output, subject to the result-size
+cap. The timeout notice shall remain in the result sent to the model even if
+captured output is truncated. A zero, negative, absent, or non-integer timeout
+shall remain unlimited.
 
 **REQ-CORE-056** (I)
 The shell tool shall accept an optional integer `run_group` argument. When

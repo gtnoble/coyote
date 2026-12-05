@@ -266,9 +266,9 @@ package body LLM.Tools.Shell is
         ("description",
          "Optional wall-clock timeout in seconds. When positive the"
          & " command is sent SIGTERM after that many seconds, then SIGKILL"
-         & " after the configured grace period if needed. Output captured"
-         & " so far is returned with a"
-         & " timeout notice appended. Omit, or use 0, for no time limit.");
+         & " after the configured grace period if needed. The result starts"
+         & " with a timeout notice, followed by any captured output."
+         & " Omit, or use 0, for no time limit.");
       Props.Set_Field ("command", Command);
       Props.Set_Field ("description", Desc_P);
       Props.Set_Field ("stdin", Stdin_P);
@@ -744,12 +744,16 @@ package body LLM.Tools.Shell is
                begin
                   Is_Error := True;
                   Status := Terminated_By;
-                  if Length (Output) > 0 then
-                     Append (Output, ASCII.LF & "[" & Notice & "]");
-                     Result := Output;
-                  else
+                  if Length (Output) = 0 then
                      Result := To_Unbounded_String
                        ("[" & Notice & " -- no output]");
+                  elsif Terminated_By = Timed_Out then
+                     --  Keep the notice inside the prefix retained by the
+                     --  agent's result-size cap.
+                     Result := "[" & Notice & "]" & ASCII.LF & Output;
+                  else
+                     Append (Output, ASCII.LF & "[" & Notice & "]");
+                     Result := Output;
                   end if;
                end;
                Cleanup;
