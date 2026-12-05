@@ -14,6 +14,8 @@ with Coyote_GUI;
 with Coyote_GUI.Conversation_Stack.Testing;
 with GNAT.OS_Lib;
 with Glib.Values;
+with Gtk.Text_Buffer;
+with Gtk.Text_Iter;
 
 package body Coyote_App.Frontend.GUI.Testing is
    use type Coyote_App.Agent_Registry.Lifecycle_Status;
@@ -591,5 +593,19 @@ package body Coyote_App.Frontend.GUI.Testing is
    begin
       return Coyote_GUI.Conversation_Stack.Following (F.Stack);
    end Conversation_Following;
+
+   procedure Set_Prompt (F : in out Instance; Text : String) is
+   begin
+      F.Prompt_Buf.Set_Text (Text);
+   end Set_Prompt;
+
+   function Prompt_Text (F : Instance) return String is
+      Start_Iter : Gtk.Text_Iter.Gtk_Text_Iter;
+      End_Iter   : Gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      F.Prompt_Buf.Get_Start_Iter (Start_Iter);
+      F.Prompt_Buf.Get_End_Iter (End_Iter);
+      return F.Prompt_Buf.Get_Text (Start_Iter, End_Iter);
+   end Prompt_Text;
 
 end Coyote_App.Frontend.GUI.Testing;

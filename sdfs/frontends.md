@@ -3237,3 +3237,19 @@ strips, late tool thumbnails and tool image fallback after the removal of
 the whole-transcript `Show_All`; the focused
 `Coyote.GUI.Conversation_Stack` pass is 63/63. Developer self-evaluation;
 no qualification or acceptance implied.
+
+## 2026-12-05 — Prompt-box steering for the selected live agent
+
+Send submits text locally for an active main run or via `Steer` over local
+RPC for an active subagent. An idle main agent still starts a new turn.
+Command IDs associate queued, applied, or rejected delivery results with
+pending drafts. Late results do not clear newer or differently targeted
+text; rejected input remains in the composer or is recoverable from the
+target conversation. Completed and disconnected subagents remain available
+for review but cannot receive new messages.
+
+The full Xvfb suite passed 1,198/1,198, including the GTK tests for local
+Send, Send through a live RPC connection, and draft retention on terminal
+transition. GTK interactions passed 9/9; the runner fault-containment
+self-test passed with its deliberate crash and timeout cases. The installed
+binary was not updated.

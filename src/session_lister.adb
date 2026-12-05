@@ -16,6 +16,7 @@ with Ada.Strings.Unbounded.Hash;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Fixed;
 with Ada.Text_IO;
+with Coyote_App.Utils;
 with Coyote_Canvas.Revisions.Recovery;
 with Coyote_Canvas.Store.Workspaces;
 with Coyote_Process_Control;
@@ -863,7 +864,18 @@ package body Session_Lister is
                            Msg_Role : constant String :=
                              Get_String (Msg, "role");
                         begin
-                           if Msg_Role = "user" then
+                           if Msg_Role = "user" and then
+                             Coyote_App.Utils.Get_Boolean (Msg, "steering")
+                           then
+                              --  Keep steering within its enclosing turn.
+                              --  A step fork still ends before the next input.
+                              if Step_Triggered
+                                and then Step_Turns_Done = Turns_Complete
+                              then
+                                 Cut_Index := I - 1;
+                                 exit;
+                              end if;
+                           elsif Msg_Role = "user" then
                               --  When Step_Triggered is active, a new user
                               --  message means we've passed our target step
                               --  without a matching assistant; exit.
@@ -903,10 +915,16 @@ package body Session_Lister is
                                     exit;
                                  end if;
 
-                                 Asst_In_Turn := Asst_In_Turn + 1;
+                                 if Get_String (Msg, "stopReason")
+                                   not in "stop" | "length"
+                                 then
+                                    Asst_In_Turn := Asst_In_Turn + 1;
+                                 end if;
 
                                  --  Check for step-level cut.
                                  if After_Step > 0
+                                   and then Get_String (Msg, "stopReason")
+                                     not in "stop" | "length"
                                    and then Turns_Complete + 1 = After_Turn
                                    and then Asst_In_Turn = After_Step
                                  then

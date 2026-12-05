@@ -15,7 +15,8 @@ with LLM.Compaction;
 with LLM.Events;
 with LLM.Model_Registry;
 with LLM.Providers;
-with LLM.Tools;
+with LLM.Steering;
+with LLM.Steering;with LLM.Tools;
 with LLM.Types;
 
 package LLM.Agent is
@@ -57,13 +58,23 @@ package LLM.Agent is
    procedure Run_Prompt
      (S        : in out Session;
       Prompt   :        String;
-      On_Event : not null access procedure (E : LLM.Events.Agent_Event'Class));
+      On_Event    : not null access procedure (E : LLM.Events.Agent_Event'Class);
+      Steering    : access LLM.Steering.Inbox := null;
+      On_Steering : access procedure
+        (Item   : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String) := null);
 
    procedure Run_Image_Prompt
      (S        : in out Session;
       Prompt   : String;
       Images   : LLM.Types.User_Images.Vector;
-      On_Event : not null access procedure (E : LLM.Events.Agent_Event'Class));
+      On_Event    : not null access procedure (E : LLM.Events.Agent_Event'Class);
+      Steering    : access LLM.Steering.Inbox := null;
+      On_Steering : access procedure
+        (Item   : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String) := null);
    function Supports_User_Images (Info : LLM.Model_Registry.Model_Info)
       return Boolean;
    function Supports_User_Images (S : Session) return Boolean;

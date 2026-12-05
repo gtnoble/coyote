@@ -10,6 +10,7 @@
 with Ada.Strings.Unbounded;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Frontend;
+with LLM.Steering;
 
 package Coyote_App.Frontend.RPC is
 
@@ -90,6 +91,13 @@ package Coyote_App.Frontend.RPC is
      (F       : in out Instance;
       Command :    out Coyote_App.Frontend.Control_Command)
       return Boolean;
+   overriding function Steering_Inbox (F : in out Instance)
+      return access LLM.Steering.Inbox;
+   overriding procedure Report_Steering
+     (F          : in out Instance;
+      Request_Id : String;
+      Status     : LLM.Steering.Delivery_Status;
+      Reason     : String := "");
    overriding procedure Shutdown (F : in out Instance);
 
 private
@@ -155,13 +163,15 @@ private
       Channel_Guard : Channel_Lock;
       Prompts       : Prompt_Mailbox;
       Controls      : Control_Mailbox;
+      Steering      : aliased LLM.Steering.Inbox;
+      Agent_Id      : Ada.Strings.Unbounded.Unbounded_String;
+      Next_Sequence : Natural := 1;
    end record;
 
    type Instance is new Coyote_App.Frontend.Instance with record
       State          : Reader_State_Access := null;
       Reader         : Reader_Task_Access := null;
       Agent_Id       : Ada.Strings.Unbounded.Unbounded_String;
-      Next_Sequence  : Natural                              := 1;
       Is_Terminated  : Boolean                              := False;
       Terminal_State : Coyote_App.Agent_RPC.Terminal_Status :=
         Coyote_App.Agent_RPC.Completed;

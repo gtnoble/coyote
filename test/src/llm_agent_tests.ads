@@ -98,6 +98,22 @@ package LLM_Agent_Tests is
    --  persist a partial assistant record.
    procedure Test_Abort_During_Thinking (T : in out Test);
 
+   --  ── Steering checkpoint ──────────────────────────────────────────────
+
+   --  Steering submitted from a tool-execution callback stays queued until
+   --  the whole batch is in history, then appears FIFO after every result
+   --  in the next request exactly once with a single Agent_End.
+   procedure Test_Steering_FIFO_After_Tool_Batch (T : in out Test);
+
+   --  Steering submitted while paused at a turn boundary is applied to the
+   --  next request FIFO and reported Applied exactly once.
+   procedure Test_Steering_Applied_After_Pause (T : in out Test);
+
+   --  Steering still queued when Stop arrives is rejected once with the
+   --  stop reason and never enters history.
+   procedure Test_Steering_Rejected_When_Stopped_While_Queued
+     (T : in out Test);
+
    --  ── Sandbox ──────────────────────────────────────────────────────────
 
    --  Set_Sandbox_Profile stores the profile; Current_Sandbox returns it.

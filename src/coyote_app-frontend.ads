@@ -8,8 +8,8 @@
 --  For revision history, see the project version-control log.
 
 with Ada.Strings.Unbounded;
+with LLM.Steering;
 with LLM.Types;
-
 package Coyote_App.Frontend is
 
    type Instance is abstract tagged limited null record;
@@ -34,8 +34,16 @@ package Coyote_App.Frontend is
      (F : in out Instance; Command : out Control_Command) return Boolean is
      (False);
 
-   type Instance_Access is access all Instance'Class;
+   --  Optional text steering path for an active agent run.
+   function Steering_Inbox (F : in out Instance)
+      return access LLM.Steering.Inbox is (null);
+   procedure Report_Steering
+     (F          : in out Instance;
+      Request_Id : String;
+      Status     : LLM.Steering.Delivery_Status;
+      Reason     : String := "") is null;
 
+   type Instance_Access is access all Instance'Class;
    --  Update the source directory used to resolve relative Markdown images.
    procedure Set_Source_Directory
      (F : in out Instance; Directory : String) is null;

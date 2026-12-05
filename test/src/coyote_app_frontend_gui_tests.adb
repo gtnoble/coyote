@@ -13,6 +13,7 @@ with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with AUnit.Assertions;
 with Coyote_App.Agent_RPC;
+with Coyote_App.Utils;
 with Coyote_App.History;
 with Session_Fixture;
 with Coyote_Canvas.Store;
@@ -24,6 +25,7 @@ with Coyote_Canvas.Document;
 with Coyote_Canvas.Import_Service;
 with Coyote_Utils;
 with GNATCOLL.JSON;
+with LLM.Steering;
 with LLM.Tools.Shell;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Frontend.GUI.Testing;
@@ -1012,6 +1014,509 @@ package body Coyote_App_Frontend_GUI_Tests is
       Frontend.Request_Shutdown;
       Main_Window (Frontend).Destroy;
    end Test_Stop_During_Thinking_Ends_Stream;
+
+   --  Poll the GTK idle queue briefly so steering and draft updates
+   --  that arrive through the update queue can settle before draining.
+   procedure Settle_GUI is
+   begin
+      delay 0.05;
+      Drain_Events;
+   end Settle_GUI;
+
+   --  Collect the first steering request for an open root run.  Send
+   --  enqueues its inbox submission inside the GTK callback, so the
+   --  drain waits for the asynchronously delivered message.
+   procedure Await_Steering
+     (Run      : access LLM.Steering.Inbox;
+      Messages : out LLM.Steering.Message_List;
+      Timeout  :        Duration := 1.0)
+   is
+      use type Ada.Real_Time.Time;
+      Deadline : constant Ada.Real_Time.Time :=
+        Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (Timeout);
+   begin
+      loop
+         Drain_Events;
+         Run.Drain (Messages);
+         exit when not Messages.Is_Empty
+           or else Ada.Real_Time.Clock >= Deadline;
+         delay 0.01;
+      end loop;
+   end Await_Steering;
+
+   --  Wait until the prompt draft holds the expected text.
+   procedure Await_Draft
+     (F       : in out Coyote_App.Frontend.GUI.Instance;
+      Text    :        String;
+      Timeout :        Duration := 1.0)
+   is
+      use Coyote_App.Frontend.GUI.Testing;
+      use type Ada.Real_Time.Time;
+      Deadline : constant Ada.Real_Time.Time :=
+        Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (Timeout);
+   begin
+      loop
+         Drain_Events;
+         exit when Prompt_Text (F) = Text
+           or else Ada.Real_Time.Clock >= Deadline;
+         delay 0.01;
+      end loop;
+   end Await_Draft;
+
+   --  Read one ordinary prompt-queue item on a short-lived reader
+   --  task; Read_Item blocks on the protected queue, so the call is
+   --  bounded by a select timeout and always released.
+   procedure Next_Prompt_Item
+     (F        : in out Coyote_App.Frontend.GUI.Instance;
+      Item     :    out Coyote_GUI.Prompt_Queue.Item;
+      Received :    out Boolean;
+      Timeout  :        Duration := 1.0)
+   is
+      task Reader is
+         entry Report (Result : out Coyote_GUI.Prompt_Queue.Item);
+      end Reader;
+
+      task body Reader is
+         Value : Coyote_GUI.Prompt_Queue.Item;
+      begin
+         Value := F.Read_Item;
+         accept Report (Result : out Coyote_GUI.Prompt_Queue.Item) do
+            Result := Value;
+         end Report;
+      end Reader;
+   begin
+      select
+         Reader.Report (Item);
+         Received := True;
+      or
+         delay Timeout;
+         Received := False;
+         F.Request_Shutdown;
+         Reader.Report (Item);
+      end select;
+   end Next_Prompt_Item;
+
+   procedure Test_Send_Root_Steering (T : in out Test) is
+      use Ada.Strings.Unbounded;
+      use Coyote_App.Frontend.GUI.Testing;
+      use type LLM.Steering.Submission;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+      Root_Run : access LLM.Steering.Inbox;
+      Messages : LLM.Steering.Message_List;
+      Status   : LLM.Steering.Submission;
+      It       : Coyote_GUI.Prompt_Queue.Item;
+      Received : Boolean;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote root steering test", Pop_Under => True);
+      Root_Run := Frontend.Steering_Inbox;
+      Assert (Root_Run /= null, "the GUI exposes the root steering inbox");
+
+      --  Before any run opens, steering submissions are inactive and a
+      --  click with root selected keeps using the ordinary prompt queue.
+      Set_Prompt (Frontend, "early steer");
+      Click_Send (Frontend);
+      Assert (Prompt_Text (Frontend) = "",
+              "an inactive inbox leaves the accepted draft cleared");
+      Root_Run.Submit
+        ((Request_Id => To_Unbounded_String ("req-early"),
+          Text       => To_Unbounded_String ("early steer")),
+         Status);
+      Assert (Status = LLM.Steering.Inactive,
+              "steering without an open run is inactive");
+      Root_Run.Drain (Messages);
+      Assert (Messages.Is_Empty,
+              "an inactive submission never reaches the inbox");
+      Next_Prompt_Item (Frontend, It, Received, 0.25);
+      Assert (Received
+              and then It.Kind = Coyote_GUI.Prompt_Queue.User_Prompt,
+              "an idle root click reaches the ordinary prompt queue");
+      Assert (To_String (It.Text) = "early steer"
+              and then To_String (It.Target_Agent_Id) = "root",
+              "the idle root prompt is unchanged by steering");
+
+      --  Open the root inbox to simulate an active root run and confirm
+      --  that submissions queue while it is active.
+      Root_Run.Open_Run;
+      Root_Run.Submit
+        ((Request_Id => To_Unbounded_String ("req-open"),
+          Text       => To_Unbounded_String ("open probe")),
+         Status);
+      Assert (Status = LLM.Steering.Queued,
+              "steering submissions queue while the run is open");
+      Root_Run.Drain (Messages);
+      Assert (Natural (Messages.Length) = 1,
+              "the open run receives queued steering messages");
+
+      --  Send again: the click parks the draft and posts one steering
+      --  request.
+      Set_Prompt (Frontend, "steer draft");
+      Click_Send (Frontend);
+      Assert (Prompt_Text (Frontend) = "steer draft",
+              "a queued steering click retains the draft");
+      Await_Steering (Root_Run, Messages);
+      Assert (Natural (Messages.Length) = 1,
+              "the first steer request goes to the steering inbox");
+      Assert (To_String (Messages.First_Element.Text) = "steer draft",
+              "the steering request carries the prompt text");
+      declare
+         Request_Id : constant String :=
+           To_String (Messages.First_Element.Request_Id);
+      begin
+         Assert (Request_Id /= "",
+                 "the steering request carries a request id");
+         Assert (Prompt_Text (Frontend) = "steer draft",
+                 "the draft stays parked while the request is pending");
+
+         Set_Prompt (Frontend, "newer steer");
+         Click_Send (Frontend);
+         Click_Send (Frontend);  --  Unedited pending input is not duplicated.
+         Await_Steering (Root_Run, Messages);
+         Assert (Natural (Messages.Length) = 1
+                 and then To_String (Messages.First_Element.Text) = "newer steer",
+                 "the user can send a second draft while the first is pending");
+         Frontend.Report_Steering (Request_Id, LLM.Steering.Applied);
+         Settle_GUI;
+         Assert (Prompt_Text (Frontend) = "newer steer",
+                 "the earlier receipt must not clear the newer draft");
+         Frontend.Report_Steering
+           (To_String (Messages.First_Element.Request_Id), LLM.Steering.Applied);
+         Await_Draft (Frontend, "");
+         Assert (Prompt_Text (Frontend) = "",
+                 "an applied steering delivery clears the parked draft");
+
+         --  Nothing escaped to the ordinary prompt queue while the
+         --  steering request was outstanding.  This probe runs last
+         --  because its bounded reader releases itself by shutting the
+         --  queue down on timeout.
+         Next_Prompt_Item (Frontend, It, Received, 0.25);
+         Assert (not Received,
+                 "a queued steer never reaches the ordinary prompt queue");
+         Assert (It.Kind = Coyote_GUI.Prompt_Queue.Shutdown_Item,
+                 "the released reader sees the shutdown item");
+      end;
+      Settle_GUI;
+
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   exception
+      when others =>
+         if Main_Window (Frontend) /= null then
+            Frontend.Request_Shutdown;
+            Main_Window (Frontend).Destroy;
+         end if;
+         raise;
+   end Test_Send_Root_Steering;
+
+   procedure Test_Reject_Steering_To_Completed_Subagent
+     (T : in out Test)
+   is
+      use Coyote_App.Agent_RPC;
+      use Coyote_App.Frontend.GUI.Testing;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+      Root_Run : access LLM.Steering.Inbox;
+      Messages : LLM.Steering.Message_List;
+      It       : Coyote_GUI.Prompt_Queue.Item;
+      Received : Boolean;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote completed subagent steering test",
+         Pop_Under => True);
+      Root_Run := Frontend.Steering_Inbox;
+      Assert (Root_Run /= null, "the GUI exposes the root steering inbox");
+      Root_Run.Open_Run;
+
+      Apply_Handshake (Frontend, "worker", "root", "worker");
+      Apply_Event
+        (Frontend, "worker", 1, Request_Start,
+         "{""text"":""worker request"",""kind"":""prompt""}");
+      Apply_Event
+        (Frontend, "worker", 2, Text_Delta,
+         "{""text"":""worker response""}");
+      Apply_Terminal
+        (Frontend, RPC_Generation (Frontend), "worker", Completed);
+      Select_Agent (Frontend, "worker");
+
+      --  Steering at a completed subagent is rejected: the draft stays
+      --  exactly as typed and nothing is sent to the root inbox.
+      Set_Prompt (Frontend, "worker steer");
+      Click_Send (Frontend);
+      Assert (Prompt_Text (Frontend) = "worker steer",
+              "a rejected steering click leaves the draft unchanged");
+      Settle_GUI;
+      Root_Run.Drain (Messages);
+      Assert (Messages.Is_Empty,
+              "a completed subagent never receives steering messages");
+
+      --  The rejection report records the failed delivery without
+      --  touching the user's draft, even once the asynchronous GUI
+      --  drain has run.
+      Frontend.Report_Steering
+        ("req-rejected", LLM.Steering.Rejected, "run unavailable");
+      Settle_GUI;
+      Assert (Prompt_Text (Frontend) = "worker steer",
+              "an asynchronous GUI drain keeps the rejected draft");
+
+      --  Nothing reached root through the ordinary prompt queue.  This
+      --  probe runs last because its bounded reader releases itself by
+      --  shutting the queue down on timeout.
+      Next_Prompt_Item (Frontend, It, Received, 0.25);
+      Assert (not Received,
+              "a rejected steering click sends nothing to root");
+      Assert (It.Kind = Coyote_GUI.Prompt_Queue.Shutdown_Item,
+              "the released reader sees the shutdown item");
+
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   exception
+      when others =>
+         if Main_Window (Frontend) /= null then
+            Frontend.Request_Shutdown;
+            Main_Window (Frontend).Destroy;
+         end if;
+         raise;
+   end Test_Reject_Steering_To_Completed_Subagent;
+
+   procedure Test_Live_Subagent_Steering (T : in out Test) is
+      use Coyote_App.Agent_RPC;
+      use Coyote_App.Agent_RPC.Transport;
+      use Coyote_App.Frontend.GUI.Testing;
+      use Ada.Strings.Unbounded;
+      use type Ada.Real_Time.Time;
+      Frontend    : Coyote_App.Frontend.GUI.Instance;
+      Worker      : Channel;
+      Root_Run    : access LLM.Steering.Inbox;
+      Messages    : LLM.Steering.Message_List;
+      First_Cmd   : Frame;
+      Second_Cmd  : Frame;
+      Status      : Receive_Status;
+      Error       : Unbounded_String;
+      Ready       : Boolean;
+      First_Id    : Unbounded_String;
+      Second_Id   : Unbounded_String;
+      Connected   : Boolean := False;
+      Created     : Boolean := False;
+
+      procedure Await_Registered is
+         Deadline : constant Ada.Real_Time.Time :=
+           Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (2.0);
+      begin
+         loop
+            Drain_Events;
+            exit when Registry_Count (Frontend) = 2;
+            Assert (Ada.Real_Time.Clock < Deadline,
+                    "live handshake must register the subagent");
+            delay 0.01;
+         end loop;
+      end Await_Registered;
+
+      procedure Await_Command (Kind : Command_Kind; Found : out Frame) is
+         Deadline : constant Ada.Real_Time.Time :=
+           Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (2.0);
+      begin
+         loop
+            if Receive_Frame
+                (Worker, Found, Status, Error, Timeout => 0.02,
+                 Ready => Ready)
+              and then Ready
+            then
+               Assert (Found.Kind = Command,
+                       "live subagent must receive a command frame");
+               Assert (Found.Command_Name = Kind,
+                       "live subagent must receive a Steer command");
+               return;
+            end if;
+            Assert (Ada.Real_Time.Clock < Deadline,
+                    "timed out waiting for a live Steer command");
+            delay 0.01;
+         end loop;
+      end Await_Command;
+
+      procedure Await_Running is
+         Deadline : constant Ada.Real_Time.Time :=
+           Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (2.0);
+      begin
+         loop
+            Drain_Events;
+            exit when Status_Text (Frontend) = "running";
+            Assert (Ada.Real_Time.Clock < Deadline,
+                    "the live subagent must reach running status");
+            delay 0.01;
+         end loop;
+      end Await_Running;
+
+      procedure Await_Completed is
+         Deadline : constant Ada.Real_Time.Time :=
+           Ada.Real_Time.Clock + Ada.Real_Time.To_Time_Span (2.0);
+      begin
+         loop
+            Drain_Events;
+            exit when Status_Text (Frontend) = "completed";
+            Assert (Ada.Real_Time.Clock < Deadline,
+                    "live terminal must reach the selected subagent");
+            delay 0.01;
+         end loop;
+      end Await_Completed;
+
+      function Command_Request_Id (Item : Frame) return String is
+      begin
+         if Item.Kind = Command then
+            return To_String (Item.Request_Id);
+         end if;
+         return "";
+      end Command_Request_Id;
+
+      function Receipt (Request_Id, Receipt_Status : String) return String is
+         Data : constant GNATCOLL.JSON.JSON_Value :=
+           GNATCOLL.JSON.Create_Object;
+      begin
+         Data.Set_Field ("requestId", Request_Id);
+         Data.Set_Field ("status", Receipt_Status);
+         return GNATCOLL.JSON.Write (Data);
+      end Receipt;
+
+      function Payload_Text (Item : Frame) return String is
+         use type GNATCOLL.JSON.JSON_Value_Type;
+         Parsed : constant GNATCOLL.JSON.Read_Result :=
+           GNATCOLL.JSON.Read (To_String (Item.Payload_Json));
+      begin
+         if Parsed.Success
+           and then Parsed.Value.Kind = GNATCOLL.JSON.JSON_Object_Type
+         then
+            return Coyote_App.Utils.Get_String (Parsed.Value, "text");
+         end if;
+         return "";
+      end Payload_Text;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote live subagent steering test", Pop_Under => True);
+      Created := True;
+      Assert (Registry_Count (Frontend) = 1,
+              "the live service starts with only the local root agent");
+      Assert (RPC_Service_Running (Frontend),
+              "the GUI owns a live RPC service for subagent steering");
+      Assert
+        (Ada.Environment_Variables.Value
+           ("COYOTE_RPC_ENDPOINT", "")'Length > 0,
+         "the live RPC endpoint is published to child processes");
+
+      Connect
+        (Worker,
+         Ada.Environment_Variables.Value ("COYOTE_RPC_ENDPOINT", ""));
+      Connected := True;
+      Send_Frame
+        (Worker,
+         Make_Handshake
+           (Agent_Id => "worker", Parent_Agent_Id => "root",
+            Label => "worker"));
+      Send_Frame
+        (Worker,
+         Make_Event
+           (Agent_Id => "worker", Sequence => 1, Event_Name => Request_Start,
+            Payload_Json =>
+              "{""text"":""worker request"",""kind"":""prompt""}"));
+      Await_Registered;
+      Assert (Registry_Count (Frontend) = 2,
+              "the real handshake registers the live subagent");
+
+      Select_Agent (Frontend, "worker");
+      Assert (Selected_Agent (Frontend) = "worker"
+              and then GTK_Selected_Agent (Frontend) = "worker",
+              "the live subagent can be selected as the steering target");
+      Await_Running;
+
+      Root_Run := Frontend.Steering_Inbox;
+      Assert (Root_Run /= null, "the GUI exposes the root steering inbox");
+      Root_Run.Drain (Messages);
+      Assert (Messages.Is_Empty,
+              "the root inbox is empty before live subagent steering");
+      Root_Run.Open_Run;
+
+      --  A pending live steer retains the draft until a receipt applies.
+      Set_Prompt (Frontend, "live steer");
+      Click_Send (Frontend);
+      Assert (Prompt_Text (Frontend) = "live steer",
+              "a pending live subagent steer retains the draft");
+      Await_Command (Steer, First_Cmd);
+      First_Id := To_Unbounded_String (Command_Request_Id (First_Cmd));
+      Assert (Length (First_Id) > 0,
+              "the live steer carries a request id");
+      Assert (Payload_Text (First_Cmd) = "live steer",
+              "the live steer carries the prompt text");
+
+      Send_Frame
+        (Worker,
+         Make_Event
+           (Agent_Id => "worker", Sequence => 2, Event_Name => Steer_Result,
+            Payload_Json => Receipt (To_String (First_Id), "queued")));
+      Settle_GUI;
+      Assert (Prompt_Text (Frontend) = "live steer",
+              "a queued receipt keeps the pending draft retained");
+
+      Send_Frame
+        (Worker,
+         Make_Event
+           (Agent_Id => "worker", Sequence => 3, Event_Name => Steer_Result,
+            Payload_Json => Receipt (To_String (First_Id), "applied")));
+      Await_Draft (Frontend, "");
+      Assert (Prompt_Text (Frontend) = "",
+              "an applied receipt clears the live steer draft");
+      Root_Run.Drain (Messages);
+      Assert (Messages.Is_Empty,
+              "live subagent steering never reaches the root inbox");
+
+      --  A terminal while a second steer is pending retains its draft.
+      Set_Prompt (Frontend, "second steer");
+      Click_Send (Frontend);
+      Assert (Prompt_Text (Frontend) = "second steer",
+              "a second pending live steer retains the draft");
+      Await_Command (Steer, Second_Cmd);
+      Second_Id :=
+        To_Unbounded_String (Command_Request_Id (Second_Cmd));
+      Assert (Length (Second_Id) > 0
+              and then To_String (Second_Id) /= To_String (First_Id),
+              "each live steer carries a unique request id");
+      Assert (Payload_Text (Second_Cmd) = "second steer",
+              "the second live steer carries its own text");
+
+      Send_Frame
+        (Worker,
+         Make_Terminal
+           (Agent_Id => "worker", Status => Completed, Last_Sequence => 3));
+      Await_Completed;
+      Assert (Prompt_Text (Frontend) = "second steer",
+              "a terminal while a steer is pending retains the draft");
+      Root_Run.Drain (Messages);
+      Assert (Messages.Is_Empty,
+              "a terminal rejection never reaches the root inbox");
+
+      Close (Worker);
+      Connected := False;
+      Frontend.Request_Shutdown;
+      Main_Window (Frontend).Destroy;
+   exception
+      when others =>
+         if Connected then
+            Close (Worker);
+         end if;
+         if Created and then Main_Window (Frontend) /= null then
+            Frontend.Request_Shutdown;
+            Main_Window (Frontend).Destroy;
+         end if;
+         raise;
+   end Test_Live_Subagent_Steering;
 
    procedure Test_Product_Information_Icon (T : in out Test) is
       use Coyote_App.Frontend.GUI.Testing;
@@ -6108,6 +6613,18 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI auto-scroll adopts user viewport gestures",
             Test_Auto_Scroll_Adopts_User_Gestures'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI send root steering during an active run",
+            Test_Send_Root_Steering'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI steering at a completed subagent is rejected",
+            Test_Reject_Steering_To_Completed_Subagent'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI sends steering to a live subagent",
+            Test_Live_Subagent_Steering'Access));
       return Result;
    end Suite;
 

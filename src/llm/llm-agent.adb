@@ -1967,11 +1967,24 @@ package body LLM.Agent is
      (S        : in out Session;
       Prompt   : String;
       Images   : LLM.Types.User_Images.Vector;
-      On_Event : not null access procedure (E : LLM.Events.Agent_Event'Class))
+      On_Event    : not null access procedure (E : LLM.Events.Agent_Event'Class);
+      Steering    : access LLM.Steering.Inbox := null;
+      On_Steering : access procedure
+        (Item   : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String) := null)
    is
       Builder                 : Assistant_Builder;
       Pending_Tools           : Pending_Tool_Vectors.Vector;
-      Messages_To_Persist     : LLM.Types.Message_Vectors.Vector;
+      type Pending_Message is record
+         Value    : LLM.Types.Message;
+         Steering : Boolean;
+      end record;
+      package Pending_Vectors is new Ada.Containers.Vectors
+        (Natural, Pending_Message);
+      Messages_To_Persist     : Pending_Vectors.Vector;
+      Before_Request          : LLM.Steering.Message_List;
+      In_Request              : LLM.Steering.Message_List;
       Tools_Json              : constant String            :=
         Build_Tools_Json (S.Model_Info, S.No_Tools);
       Prompt_With_Reminder    : constant String            :=
@@ -1996,10 +2009,12 @@ package body LLM.Agent is
       Persist : constant Boolean :=
         Ada.Environment_Variables.Value ("COYOTE_NO_SESSION", "") /= "1";
 
-      procedure Append_Pending_Message (Msg : LLM.Types.Message) is
+      procedure Append_Pending_Message
+        (Msg : LLM.Types.Message; Is_Steering : Boolean := False)
+      is
       begin
          S.History.Append (Msg);
-         Messages_To_Persist.Append (Msg);
+         Messages_To_Persist.Append (Pending_Message'(Msg, Is_Steering));
       end Append_Pending_Message;
 
       procedure Append_Pending_Batch
@@ -2022,8 +2037,13 @@ package body LLM.Agent is
       begin
          while not Messages_To_Persist.Is_Empty loop
             if Persist then
-               LLM.Session_Store.Append_Message
-                 (To_String (S.Session_UUID), Messages_To_Persist.First_Element);
+               declare
+                  Item : constant Pending_Message :=
+                    Messages_To_Persist.First_Element;
+               begin
+                  LLM.Session_Store.Append_Message
+                    (To_String (S.Session_UUID), Item.Value, Item.Steering);
+               end;
             end if;
             Messages_To_Persist.Delete_First;
          end loop;
@@ -2034,7 +2054,7 @@ package body LLM.Agent is
          --  The wire adapter emits Start after building and checking the
          --  payload but before sending it. Retries must not append again.
          if not Images.Is_Empty and then not Messages_To_Persist.Is_Empty
-           and then Messages_To_Persist.First_Element.Role = LLM.Types.User
+           and then Messages_To_Persist.First_Element.Value.Role = LLM.Types.User
          then
             Flush_Pending_Messages;
          end if;
@@ -2081,6 +2101,49 @@ package body LLM.Agent is
             end if;
          end if;
       end Maybe_Auto_Compact;
+
+      procedure Report_Steering
+        (Item : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status; Reason : String := "") is
+      begin
+         if On_Steering /= null then
+            On_Steering (Item, Status, Reason);
+         end if;
+      end Report_Steering;
+
+      procedure Reject_Steering (Reason : String) is
+         Remaining : LLM.Steering.Message_List;
+      begin
+         if Steering /= null then
+            Steering.Close_Run (Remaining);
+         end if;
+         for Item of In_Request loop
+            Report_Steering (Item, LLM.Steering.Rejected, Reason);
+         end loop;
+         for Item of Before_Request loop
+            Report_Steering (Item, LLM.Steering.Rejected, Reason);
+         end loop;
+         for Item of Remaining loop
+            Report_Steering (Item, LLM.Steering.Rejected, Reason);
+         end loop;
+         In_Request.Clear;
+         Before_Request.Clear;
+      end Reject_Steering;
+
+      procedure Commit_Request is
+      begin
+         Commit_Image_Prompt;
+         --  Provider Start fires after building the outbound request.
+         --  Do not acknowledge these messages twice on a retry.
+         while not In_Request.Is_Empty loop
+            declare
+               Item : constant LLM.Steering.Message := In_Request.First_Element;
+            begin
+               In_Request.Delete_First;
+               Report_Steering (Item, LLM.Steering.Applied);
+            end;
+         end loop;
+      end Commit_Request;
    begin
       if not Images.Is_Empty or else LLM.User_Images.Has_Images (S.History) then
          if not Supports_User_Images (S) then
@@ -2101,28 +2164,29 @@ package body LLM.Agent is
             Provider   => To_String (S.Model_Info.Provider),
             Model_Id   => To_String (S.Model_Info.Model_Id));
       end if;
-      S.History.Append (Prompt_Msg);
+      Append_Pending_Message (Prompt_Msg);
       S.Has_Submitted_Prompts := True;
-      Messages_To_Persist.Append (Prompt_Msg);
       S.Last_Context_Tokens :=
         LLM.Compaction.Estimate_Context_Tokens (S.History);
-
-      declare
-         Model_Event : constant LLM.Events.Model_Select_Event :=
-           (LLM.Events.Agent_Event with Provider => S.Model_Info.Provider,
-            Model_Id                             => S.Model_Info.Model_Id,
-            Context_Window => S.Model_Info.Context_Window,
-            Context_Tokens => S.Last_Context_Tokens);
-         Start_Event : constant LLM.Events.Agent_Start_Event  :=
-           (LLM.Events.Agent_Event with null record);
-      begin
-         Emit (On_Event, Model_Event);
-         Emit (On_Event, Start_Event);
-      end;
 
       S.Streaming := True;
 
       begin
+         if Steering /= null then
+            Steering.Open_Run;
+         end if;
+         declare
+            Model_Event : constant LLM.Events.Model_Select_Event :=
+              (LLM.Events.Agent_Event with Provider => S.Model_Info.Provider,
+               Model_Id => S.Model_Info.Model_Id,
+               Context_Window => S.Model_Info.Context_Window,
+               Context_Tokens => S.Last_Context_Tokens);
+            Start_Event : constant LLM.Events.Agent_Start_Event :=
+              (LLM.Events.Agent_Event with null record);
+         begin
+            Emit (On_Event, Model_Event);
+            Emit (On_Event, Start_Event);
+         end;
          Agentic_Loop :
          loop
             Builder :=
@@ -2163,6 +2227,23 @@ package body LLM.Agent is
                     (LLM.Events.Agent_Event with null record));
             end if;
 
+            if Steering /= null then
+               Steering.Drain (In_Request);
+               --  A finishing reply may already have reserved older input.
+               for Item of In_Request loop
+                  Before_Request.Append (Item);
+               end loop;
+               In_Request.Clear;
+               LLM.Steering.Message_Vectors.Move (In_Request, Before_Request);
+               for Item of In_Request loop
+                  Append_Pending_Message
+                    (User_Message (To_String (Item.Text)), Is_Steering => True);
+               end loop;
+               if not In_Request.Is_Empty then
+                  Refresh_Context;
+               end if;
+            end if;
+
             if Lowercase (To_String (S.Model_Info.Provider)) = "github-copilot"
             then
                declare
@@ -2176,7 +2257,7 @@ package body LLM.Agent is
                      Builder       => Builder,
                      Pending_Tools => Pending_Tools,
                      On_Event      => On_Event,
-                     Before_Send   => Commit_Image_Prompt'Access);
+                     Before_Send   => Commit_Request'Access);
                end;
             elsif Lowercase (To_String (S.Model_Info.Provider)) = "openrouter"
             then
@@ -2192,7 +2273,7 @@ package body LLM.Agent is
                      Builder       => Builder,
                      Pending_Tools => Pending_Tools,
                      On_Event      => On_Event,
-                     Before_Send   => Commit_Image_Prompt'Access);
+                     Before_Send   => Commit_Request'Access);
                end;
             elsif Lowercase (To_String (S.Model_Info.Provider)) = "opencode-go"
             then
@@ -2208,7 +2289,7 @@ package body LLM.Agent is
                      Builder       => Builder,
                      Pending_Tools => Pending_Tools,
                      On_Event      => On_Event,
-                     Before_Send   => Commit_Image_Prompt'Access);
+                     Before_Send   => Commit_Request'Access);
                end;
             elsif Lowercase (To_String (S.Model_Info.Provider)) = "ollama" then
                declare
@@ -2226,7 +2307,7 @@ package body LLM.Agent is
                      Builder       => Builder,
                      Pending_Tools => Pending_Tools,
                      On_Event      => On_Event,
-                     Before_Send   => Commit_Image_Prompt'Access);
+                     Before_Send   => Commit_Request'Access);
                end;
             elsif Lowercase (To_String (S.Model_Info.Provider)) = "anthropic"
             then
@@ -2237,7 +2318,7 @@ package body LLM.Agent is
                        LLM.Settings.Resolve_Api_Key ("anthropic"));
                begin
                   Send_With_Retry (S, Provider, Tools_Json, Builder,
-                                   Pending_Tools, On_Event, Commit_Image_Prompt'Access);
+                                   Pending_Tools, On_Event, Commit_Request'Access);
                end;
             elsif Lowercase (To_String (S.Model_Info.Provider)) = "openai" then
                declare
@@ -2254,7 +2335,7 @@ package body LLM.Agent is
                      Builder       => Builder,
                      Pending_Tools => Pending_Tools,
                      On_Event      => On_Event,
-                     Before_Send   => Commit_Image_Prompt'Access);
+                     Before_Send   => Commit_Request'Access);
                end;
             elsif Lowercase (To_String (S.Model_Info.Provider)) = "codex" then
                declare
@@ -2269,7 +2350,7 @@ package body LLM.Agent is
                      Builder       => Builder,
                      Pending_Tools => Pending_Tools,
                      On_Event      => On_Event,
-                     Before_Send   => Commit_Image_Prompt'Access);
+                     Before_Send   => Commit_Request'Access);
                end;
             else
                raise Constraint_Error
@@ -2682,9 +2763,20 @@ package body LLM.Agent is
                   end;
                end if;
 
-               exit Agentic_Loop;
+               if Turn_Completed_Normally and then Steering /= null then
+                  Steering.Drain (Before_Request, Close_When_Empty => True);
+               end if;
+               exit Agentic_Loop when Before_Request.Is_Empty;
+               --  The completed exchange survives if the continuation fails.
+               Flush_Pending_Messages;
+               --  Let the next reply determine the overall run outcome.
+               Turn_Completed_Normally := False;
             end if;
          end loop Agentic_Loop;
+
+         Reject_Steering
+           ((if S.Abort_State.Requested then "The run was stopped."
+             else "The run ended before the message could be applied."));
 
          if not S.Abort_State.Requested and then Turn_Completed_Normally then
             Flush_Pending_Messages;
@@ -2699,6 +2791,9 @@ package body LLM.Agent is
       exception
          when Occurrence : others =>
             Was_Aborted := S.Abort_State.Requested;
+            Reject_Steering
+              ((if Was_Aborted then "The run was stopped."
+                else "The run failed before the message could be applied."));
             Roll_Back_Pending_Messages;
             S.Streaming := False;
             declare
@@ -2740,9 +2835,16 @@ package body LLM.Agent is
    procedure Run_Prompt
      (S        : in out Session;
       Prompt   : String;
-      On_Event : not null access procedure (E : LLM.Events.Agent_Event'Class)) is
+      On_Event    : not null access procedure (E : LLM.Events.Agent_Event'Class);
+      Steering    : access LLM.Steering.Inbox := null;
+      On_Steering : access procedure
+        (Item   : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String) := null) is
    begin
-      Run_Image_Prompt (S, Prompt, LLM.Types.User_Images.Empty_Vector, On_Event);
+      Run_Image_Prompt
+        (S, Prompt, LLM.Types.User_Images.Empty_Vector, On_Event,
+         Steering, On_Steering);
    end Run_Prompt;
 
    procedure Request_Abort (S : in out Session) is

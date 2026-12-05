@@ -233,4 +233,11 @@ package Coyote_App.Frontend.GUI.Testing is
    function Conversation_Following
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
 
+   --  Prompt draft accessors for steering tests.
+   procedure Set_Prompt (F : in out Instance; Text : String);
+   --  Replace the prompt draft text.
+
+   function Prompt_Text (F : Instance) return String;
+   --  Current prompt draft text.
+
 end Coyote_App.Frontend.GUI.Testing;

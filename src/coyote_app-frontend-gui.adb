@@ -595,6 +595,99 @@ package body Coyote_App.Frontend.GUI is
           (Current_Frontend.RPC_Request_Sequence);
    end Next_RPC_Request_Id;
 
+   procedure Steering_Notice
+     (F : in out Instance; Target, Text : String;
+      Kind : Coyote_GUI.Notice_Kind := Coyote_GUI.Info)
+   is
+      U : Coyote_GUI.Update;
+   begin
+      U.Kind := Coyote_GUI.Append_Notice;
+      U.Runtime_Agent_Id := To_Unbounded_String (Target);
+      U.Text := To_Unbounded_String (Text);
+      U.N_Kind := Kind;
+      Apply_Update (F, U);
+   end Steering_Notice;
+
+   procedure Apply_Steering_Result
+     (F : in out Instance; Target, Request_Id, Status : String;
+      Reason : String := "")
+   is
+      use Gtk.Text_Iter;
+   begin
+      for I in F.Pending_Steering.First_Index .. F.Pending_Steering.Last_Index
+      loop
+         declare
+            Delivery : constant Steering_Delivery := F.Pending_Steering (I);
+            First, Last : Gtk_Text_Iter;
+         begin
+            if Request_Id = Delivery.Request_Id and then Target = Delivery.Target
+            then
+               if Status = "queued" then
+                  Steering_Notice (F, Target, "Steering queued.");
+               elsif Status in "applied" | "rejected" then
+                  F.Pending_Steering.Delete (I);
+                  F.Prompt_Buf.Get_Start_Iter (First);
+                  F.Prompt_Buf.Get_End_Iter (Last);
+                  declare
+                     Draft : constant String := F.Prompt_Buf.Get_Text (First, Last);
+                     Sent  : constant String := To_String (Delivery.Draft);
+                     Owns_Draft : constant Boolean :=
+                       F.Selected_Agent_Id = Delivery.Target
+                       and then F.Prompt_Revision = Delivery.Revision;
+                  begin
+                     if Status = "applied" then
+                        if Owns_Draft and then Draft = Sent then
+                           F.Prompt_Buf.Set_Text ("");
+                        end if;
+                        Steering_Notice (F, Target, "Steering applied.");
+                     else
+                        --  Never overwrite a newer or different agent's draft.
+                        --  If it changed, keep a copy in the target transcript.
+                        Steering_Notice
+                          (F, Target, "Steering not applied. " & Reason
+                           & (if Owns_Draft and then Draft = Sent then ""
+                              else ASCII.LF & "Unsent message: " & Sent),
+                           Coyote_GUI.Warning);
+                     end if;
+                  end;
+               end if;
+               return;
+            end if;
+         end;
+      end loop;
+   end Apply_Steering_Result;
+
+   procedure Reject_Steering_For
+     (F : in out Instance; Target, Reason : String)
+   is
+   begin
+      for I in reverse F.Pending_Steering.First_Index .. F.Pending_Steering.Last_Index
+      loop
+         declare
+            Delivery : constant Steering_Delivery := F.Pending_Steering (I);
+         begin
+            if Target'Length = 0 or else Target = Delivery.Target then
+               Apply_Steering_Result
+                 (F, To_String (Delivery.Target), To_String (Delivery.Request_Id),
+                  "rejected", Reason);
+            end if;
+         end;
+      end loop;
+   end Reject_Steering_For;
+
+   procedure On_Prompt_Changed
+     (Buffer : access Gtk.Text_Buffer.Gtk_Text_Buffer_Record'Class)
+   is
+   begin
+      if Current_Frontend /= null
+        and then Current_Frontend.Prompt_Buf = Buffer
+      then
+         Current_Frontend.Prompt_Revision :=
+           (if Current_Frontend.Prompt_Revision = Natural'Last then 0
+            else Current_Frontend.Prompt_Revision + 1);
+      end if;
+   end On_Prompt_Changed;
+
    procedure Send_Selected_RPC_Command
      (Command : Coyote_App.Agent_RPC.Command_Kind; Payload : String := "{}")
    is
@@ -939,6 +1032,12 @@ package body Coyote_App.Frontend.GUI is
                  Coyote_GUI.Step_Footer
                else Coyote_GUI.Final_Footer);
             Emit     := True;
+         when Steer_Result =>
+            Apply_Steering_Result
+              (F, To_String (Value.Agent_Id),
+               Coyote_App.Utils.Get_String (Parsed.Value, "requestId"),
+               Coyote_App.Utils.Get_String (Parsed.Value, "status"),
+               Coyote_App.Utils.Get_String (Parsed.Value, "reason"));
          when Source_Directory =>
             U.Kind := Coyote_GUI.Set_Source_Directory;
             U.Text := To_Unbounded_String
@@ -1120,6 +1219,8 @@ package body Coyote_App.Frontend.GUI is
                   null;
             end case;
          when Terminal =>
+            Reject_Steering_For
+              (F, Runtime_Id, "The subagent exited or disconnected.");
             --  A dead/disconnected child cannot send missing tool-end events.
             --  Retain cleanup even when its conversation is not selected.
             declare
@@ -1624,6 +1725,11 @@ package body Coyote_App.Frontend.GUI is
            Selected_Tool'Length > 0 and then not Selected_Info.Completed
            and then Stop_Enabled;
       end;
+      if F.Send_Btn /= null then
+         F.Send_Btn.Set_Sensitive
+           (Is_Local_Agent (F, To_String (F.Selected_Agent_Id))
+            or else Stop_Enabled);
+      end if;
       if F.Stop_Btn /= null then
          F.Stop_Btn.Set_Sensitive (Stop_Enabled);
       end if;
@@ -2376,6 +2482,7 @@ package body Coyote_App.Frontend.GUI is
                    (Coyote_GUI.Run_Mode'Pos (U.Mode));
                case U.Mode is
                   when Coyote_GUI.Idle =>
+                     F.Stop_Pending := False;
                      Set_Root_Agent_Status (F, "ready");
                      Set_Root_Registry_Status
                        (F, Coyote_App.Agent_Registry.Ready);
@@ -2406,6 +2513,7 @@ package body Coyote_App.Frontend.GUI is
             Apply_Agent_Menu_Sensitivity (F);
 
          when Reset_Agents =>
+            Reject_Steering_For (F, "", "The coordinator session changed.");
             Advance_Canvas_Binding (F);
             F.Canvas_Bound := False;
             F.Canvas_Session := Null_Unbounded_String;
@@ -2532,6 +2640,11 @@ package body Coyote_App.Frontend.GUI is
          when Rpc_Frame =>
             Apply_RPC_Frame (F, U);
 
+         when Steering_Result =>
+            Apply_Steering_Result
+              (F, To_String (U.Runtime_Agent_Id), To_String (U.Text),
+               To_String (U.Text2), To_String (U.Text3));
+
          when Shutdown =>
             if not Coyote_GUI.Canvas.Flush (F.Canvas_Window) then
                Ada.Text_IO.Put_Line (Ada.Text_IO.Standard_Error,
@@ -2575,14 +2688,18 @@ package body Coyote_App.Frontend.GUI is
          Apply_RPC_Frame (F, U);
       elsif U.Kind in Coyote_GUI.Reset_Agents | Coyote_GUI.Set_Session_Identity
         | Coyote_GUI.Resume_Canvas | Coyote_GUI.Canvas_Model
-        | Coyote_GUI.Canvas_Prompt_Result | Coyote_GUI.Shutdown
+        | Coyote_GUI.Canvas_Prompt_Result | Coyote_GUI.Steering_Result
+        | Coyote_GUI.Shutdown
       then
          --  Session boundaries must not depend on the selected worker or be
          --  replayed as part of any agent's retained conversation.
          Apply_Update_Visible (F, U);
       else
          Retain_Update (F, U);
-         if Coyote_GUI.Notification_Policy.Should_Apply_Update
+         if U.Kind = Coyote_GUI.Set_Mode and then Is_Local_Agent (F, Runtime_Id)
+         then
+            Apply_Update_Visible (F, U);
+         elsif Coyote_GUI.Notification_Policy.Should_Apply_Update
               (Runtime_Agent_Id  => Runtime_Id,
                Selected_Agent_Id => Selected,
                Is_Global         =>
@@ -2714,6 +2831,87 @@ package body Coyote_App.Frontend.GUI is
       return False;
    end On_Window_Delete;
 
+   procedure Submit_Steering
+     (F : in out Instance; Text : String; Local : Boolean;
+      Handled : out Boolean)
+   is
+      use type LLM.Steering.Submission;
+      Target : constant String := To_String (F.Selected_Agent_Id);
+      Id     : constant String := Next_RPC_Request_Id;
+      Result : LLM.Steering.Submission;
+   begin
+      Handled := True;
+      for Delivery of F.Pending_Steering loop
+         if Delivery.Revision = F.Prompt_Revision then
+            Steering_Notice
+              (F, Target, "This draft is still pending.", Coyote_GUI.Warning);
+            return;
+         end if;
+      end loop;
+      if Natural (F.Pending_Steering.Length) = LLM.Steering.Max_Depth then
+         Steering_Notice
+           (F, Target, "The steering queue is full; draft retained.",
+            Coyote_GUI.Warning);
+         return;
+      end if;
+      if Local then
+         if F.Stop_Pending then
+            Steering_Notice (F, Target, "The run is stopping; draft retained.",
+                             Coyote_GUI.Warning);
+            return;
+         end if;
+         F.Root_Steering.Submit
+           ((To_Unbounded_String (Id), To_Unbounded_String (Text)), Result);
+         if Result = LLM.Steering.Inactive
+           and then F.Current_Mode = Coyote_App.Frontend.Idle
+           and then not F.Stop_Pending
+         then
+            Handled := False;
+            return;
+         elsif Result /= LLM.Steering.Queued then
+            Steering_Notice
+              (F, Target, LLM.Steering.Rejection_Reason (Result),
+               Coyote_GUI.Warning);
+            return;
+         end if;
+      else
+         if not Coyote_App.Agent_Registry.Can_Control
+           (F.Agent_Registry, Coyote_App.Agent_Registry.Create_Agent_Id (Target))
+         then
+            Steering_Notice
+              (F, Target,
+               "Selected subagent is no longer available; draft retained.",
+               Coyote_GUI.Warning);
+            return;
+         end if;
+         declare
+            Data : constant GNATCOLL.JSON.JSON_Value := GNATCOLL.JSON.Create_Object;
+         begin
+            Data.Set_Field ("text", Text);
+            Coyote_App.Agent_RPC.Service.Send_Command
+              (F.RPC_Service, Target, Id, Coyote_App.Agent_RPC.Steer,
+               GNATCOLL.JSON.Write (Data));
+         exception
+            when Coyote_App.Agent_RPC.Service.Service_Error =>
+               Steering_Notice
+                 (F, Target,
+                  "Selected subagent is no longer available; draft retained.",
+                  Coyote_GUI.Warning);
+               return;
+         end;
+      end if;
+      --  Keep the draft until application. Receipts are dispatched on GTK.
+      F.Pending_Steering.Append
+        (Steering_Delivery'
+           (Request_Id => To_Unbounded_String (Id),
+            Target => F.Selected_Agent_Id,
+            Draft => To_Unbounded_String (Text),
+            Revision => F.Prompt_Revision));
+      if Local then
+         Apply_Steering_Result (F, Target, Id, "queued");
+      end if;
+   end Submit_Steering;
+
    procedure On_Send_Clicked (Self : access Gtk.Button.Gtk_Button_Record'Class)
    is
       pragma Unreferenced (Self);
@@ -2729,6 +2927,7 @@ package body Coyote_App.Frontend.GUI is
          Text     : constant String :=
            Current_Frontend.Prompt_Buf.Get_Text (SI, EI);
          Accepted : Boolean;
+         Handled  : Boolean;
       begin
          if not Current_Frontend.Attachments.Is_Empty then
             declare
@@ -2761,23 +2960,15 @@ package body Coyote_App.Frontend.GUI is
          elsif Ada.Strings.Fixed.Trim (Text, Ada.Strings.Both)'Length = 0 then
             return;
          end if;
-         if Selected_Is_Local then
-            Current_Frontend.PQ.Enqueue
-              ((User_Prompt,
-                Target_Agent_Id => Current_Frontend.Selected_Agent_Id,
-                Text            => To_Unbounded_String (Text)),
-               Accepted);
-         else
-            declare
-               Data : constant GNATCOLL.JSON.JSON_Value :=
-                 GNATCOLL.JSON.Create_Object;
-            begin
-               Data.Set_Field ("text", Text);
-               Send_Selected_RPC_Command
-                 (Coyote_App.Agent_RPC.Prompt, GNATCOLL.JSON.Write (Data));
-               Accepted := True;
-            end;
+         Submit_Steering (Current_Frontend.all, Text, Selected_Is_Local, Handled);
+         if Handled then
+            return;
          end if;
+         Current_Frontend.PQ.Enqueue
+           ((User_Prompt,
+             Target_Agent_Id => Current_Frontend.Selected_Agent_Id,
+             Text            => To_Unbounded_String (Text)),
+            Accepted);
          if Accepted then
             Current_Frontend.Prompt_Buf.Set_Text ("");
          else
@@ -5550,6 +5741,7 @@ package body Coyote_App.Frontend.GUI is
       Apply_Zoom (F);
 
       F.Prompt_Buf := F.Prompt_View.Get_Buffer;
+      F.Prompt_Buf.On_Changed (On_Prompt_Changed'Access);
 
       Gtk.Box.Gtk_New_Hbox (Bottom_Box, Homogeneous => False, Spacing => 4);
       Bottom_Box.Set_Name ("coyote-help-controls");
@@ -5648,6 +5840,30 @@ package body Coyote_App.Frontend.GUI is
    end Create;
 
    --  ── Frontend.Instance overrides ───────────────────────────────────────
+
+   overriding function Steering_Inbox (F : in out Instance)
+      return access LLM.Steering.Inbox is
+   begin
+      return F.Root_Steering'Unchecked_Access;
+   end Steering_Inbox;
+
+   overriding procedure Report_Steering
+     (F          : in out Instance;
+      Request_Id : String;
+      Status     : LLM.Steering.Delivery_Status;
+      Reason     : String := "")
+   is
+      U : Coyote_GUI.Update;
+   begin
+      U.Kind := Coyote_GUI.Steering_Result;
+      U.Text := To_Unbounded_String (Request_Id);
+      U.Text2 := To_Unbounded_String
+        ((case Status is
+             when LLM.Steering.Applied  => "applied",
+             when LLM.Steering.Rejected => "rejected"));
+      U.Text3 := To_Unbounded_String (Reason);
+      Enqueue_Update (F, U);
+   end Report_Steering;
 
    overriding procedure Set_Source_Directory
      (F : in out Instance; Directory : String)

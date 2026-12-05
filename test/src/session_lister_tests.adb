@@ -645,6 +645,67 @@ package body Session_Lister_Tests is
          raise;
    end Test_Fork_Session_One_Turn;
 
+   procedure Test_Fork_Preserves_Steering (T : in out Test) is
+      pragma Unreferenced (T);
+      use Ada.Strings.Fixed;
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String := Ada.Environment_Variables.Value ("HOME", "");
+      Home     : constant String := Test_Home_Root & "/fork-steer";
+      Src_UUID : constant String := "test-fork-steered-turn";
+
+      function Message
+        (Role, Text : String; Extra : String := "") return String is
+      begin
+         return "{""type"":""message"",""message"":{""role"":""" & Role
+           & """,""content"":[{""type"":""text"",""text"":""" & Text
+           & """}]" & Extra & "}}" & ASCII.LF;
+      end Message;
+
+      function Read_Fork (Step : Natural) return String is
+         Id : constant String :=
+           Fork_Session (Src_UUID, 1, Fork_Target_Cwd, After_Step => Step);
+      begin
+         Assert (Id /= "", "the steered turn has a valid cut point");
+         return Read_File
+           (Sessions_Dir (Fork_Target_Cwd) & "/" & Id & ".jsonl");
+      end Read_Fork;
+   begin
+      Prepare_Test_Home (Home);
+      Write_Fork_Source
+        (Src_UUID, "{""type"":""session"",""id"":""" & Src_UUID & ""","
+         & """timestamp"":""2024-01-01T00:00:00Z""}" & ASCII.LF
+         & Message ("user", "original draft")
+         & Message ("assistant", "provisional reply", ",""stopReason"":""stop""")
+         & Message ("user", "first steering", ",""steering"":true")
+         & Message ("assistant", "tool step", ",""stopReason"":""toolUse""")
+         & Message ("toolResult", "tool output")
+         & Message ("user", "second steering", ",""steering"":true")
+         & Message ("assistant", "final reply", ",""stopReason"":""stop""")
+         & Message ("user", "next turn")
+         & Message ("assistant", "next answer"));
+      declare
+         Final : constant String := Read_Fork (0);
+         Step  : constant String := Read_Fork (1);
+      begin
+         Assert (Index (Final, "final reply") > 0
+                 and then Index (Final, "second steering") > 0
+                 and then Index (Final, "next turn") = 0,
+                 "a final fork includes the whole steered turn and no next turn");
+         Assert (Index (Step, "first steering") > 0
+                 and then Index (Step, "tool output") > 0
+                 and then Index (Step, "second steering") = 0,
+                 "a tool-step fork ends before the next steering input");
+      end;
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Fork_Preserves_Steering;
+
    --  Fork after turn 2 (the last turn); both turns must be present.
    procedure Test_Fork_Session_Second_Turn (T : in out Test) is
       pragma Unreferenced (T);
@@ -1076,6 +1137,10 @@ package body Session_Lister_Tests is
         (Session_Lister_Caller.Create
            ("Fork_Session forks after first turn",
             Session_Lister_Tests.Test_Fork_Session_One_Turn'Access));
+      Result.Add_Test
+        (Session_Lister_Caller.Create
+           ("Fork_Session retains steering within the current turn",
+            Test_Fork_Preserves_Steering'Access));
       Result.Add_Test
         (Session_Lister_Caller.Create
            ("Fork_Session forks after second turn",

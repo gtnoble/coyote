@@ -15,7 +15,7 @@ with GNATCOLL.JSON;         use GNATCOLL.JSON;
 with GNATCOLL.OS.Process;
 with LLM.Compaction;
 with LLM.Agent;
-with LLM.Events;
+with LLM.Steering;with LLM.Events;
 with LLM.Providers;
 with LLM.Model_Registry;
 with LLM.Session_Store;
@@ -748,11 +748,23 @@ package body Coyote_App is
                   end if;
                end Store_One_Shot_Result;
 
-               procedure Run_Queued_Prompt
-                 (Prompt : String; Is_Steer : Boolean;
-                  At_Bootstrap : Boolean := False)
+               procedure Observe_Steering
+                 (Item : LLM.Steering.Message; Status : LLM.Steering.Delivery_Status;
+                  Reason : String)
                is
-                  pragma Unreferenced (Is_Steer);
+                  use type LLM.Steering.Delivery_Status;
+               begin
+                  if Status = LLM.Steering.Applied then
+                     My_Frontend.Begin_Request
+                       (To_String (Item.Text), Coyote_App.Frontend.Steer);
+                  end if;
+                  My_Frontend.Report_Steering
+                    (To_String (Item.Request_Id), Status, Reason);
+               end Observe_Steering;
+
+               procedure Run_Queued_Prompt
+                 (Prompt : String; At_Bootstrap : Boolean := False)
+               is
                   Id : constant String := LLM.Agent.Session_Id (Agent_Session);
                   Target : Coyote_Canvas.Import_Service.Endpoint;
                begin
@@ -765,8 +777,10 @@ package body Coyote_App is
                   LLM.Agent.Set_Canvas_Target (Agent_Session, Target);
                   LLM.Agent.Run_Prompt
                     (S        => Agent_Session,
-                     Prompt   => Prompt,
-                     On_Event => Dispatch_Event'Access);
+                     Prompt      => Prompt,
+                     On_Event    => Dispatch_Event'Access,
+                     Steering    => My_Frontend.Steering_Inbox,
+                     On_Steering => Observe_Steering'Access);
                   if Opts.One_Shot then
                      Store_One_Shot_Result;
                      Initiate_Shutdown;
@@ -920,8 +934,8 @@ package body Coyote_App is
                     (Text => To_String (Opts.Initial_Prompt),
                      Kind => Coyote_App.Frontend.Prompt);
                   Run_Queued_Prompt
-                    (Prompt   => To_String (Opts.Initial_Prompt),
-                     Is_Steer => False, At_Bootstrap => True);
+                    (Prompt => To_String (Opts.Initial_Prompt),
+                     At_Bootstrap => True);
                end if;
 
                --  Main input loop.
@@ -930,8 +944,6 @@ package body Coyote_App is
                   declare
                      It       : constant Coyote_GUI.Prompt_Queue.Item :=
                        My_Frontend.Read_Item;
-                     Is_Steer : constant Boolean                      :=
-                       State.Is_Streaming or else State.Is_Retrying;
                   begin
                      case It.Kind is
 
@@ -943,12 +955,8 @@ package body Coyote_App is
                               Prompt : constant String :=
                                 Ada.Strings.Unbounded.To_String (It.Text);
                            begin
-                              My_Frontend.Begin_Request
-                                (Text => Prompt,
-                                 Kind =>
-                                   (if Is_Steer then Coyote_App.Frontend.Steer
-                                    else Coyote_App.Frontend.Prompt));
-                              Run_Queued_Prompt (Prompt, Is_Steer);
+                              My_Frontend.Begin_Request (Prompt);
+                              Run_Queued_Prompt (Prompt);
                            end;
 
                         when Coyote_GUI.Prompt_Queue.Canvas_Prompt =>
@@ -987,7 +995,10 @@ package body Coyote_App is
                                    (Agent_Session, My_Frontend.Canvas_Target (Id));
                                  My_Frontend.Begin_Image_Request (Text, It.Images);
                                  LLM.Agent.Run_Image_Prompt
-                                   (Agent_Session, Text, It.Images, On_Image_Event'Access);
+                                   (Agent_Session, Text, It.Images,
+                                    On_Image_Event'Access,
+                                    Steering => My_Frontend.Steering_Inbox,
+                                    On_Steering => Observe_Steering'Access);
                               end;
                               My_Frontend.Canvas_Prompt_Result (Id, It.Request_Id, not Failed);
                            exception

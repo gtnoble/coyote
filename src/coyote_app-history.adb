@@ -367,40 +367,42 @@ package body Coyote_App.History is
 
                         --  User turn
                         if Role = "user" then
-                           --  If the previous turn was complete, emit its
-                           --  footer before this user message.
-                           if In_Turn and then Saw_Asst_Text
-                             and then To_String (Turn_Stop) /= "toolUse"
-                           then
-                              Turns_Rendered := Turns_Rendered + 1;
-                              Frontend.Append_Turn_Footer
-                                (Format_Turn_Footer_Display
-                                   (Context_Tokens   => Turn_Context,
-                                    Output_Tokens    => Turn_Output,
-                                    Ctx_Window       => State.Context_Window,
-                                    Model_Text       => To_String (Cur_Model),
-                                    Stop_Reason_Text => To_String (Turn_Stop)),
-                                 Kind    => Coyote_App.Frontend.Final_Footer,
-                                 Summary =>
-                                   Format_Turn_Summary
-                                     (Context_Tokens   => Turn_Context,
-                                      Output_Tokens    => Turn_Output,
-                                      Ctx_Window       => State.Context_Window,
-                                      Model_Text => To_String (Cur_Model),
-                                      Stop_Reason_Text =>
-                                        To_String (Turn_Stop)));
-                              Frontend.Append_Fork_Action
-                                (UUID   => UUID,
-                                 Turn_N => Turns_Rendered,
-                                 Step_N => 0);
+                           if not Get_Boolean (Msg, "steering") then
+                              --  If the previous turn was complete, emit its
+                              --  footer before this user message.
+                              if In_Turn and then Saw_Asst_Text
+                                and then To_String (Turn_Stop) /= "toolUse"
+                              then
+                                 Turns_Rendered := Turns_Rendered + 1;
+                                 Frontend.Append_Turn_Footer
+                                   (Format_Turn_Footer_Display
+                                      (Context_Tokens   => Turn_Context,
+                                       Output_Tokens    => Turn_Output,
+                                       Ctx_Window       => State.Context_Window,
+                                       Model_Text       => To_String (Cur_Model),
+                                       Stop_Reason_Text => To_String (Turn_Stop)),
+                                    Kind    => Coyote_App.Frontend.Final_Footer,
+                                    Summary =>
+                                      Format_Turn_Summary
+                                        (Context_Tokens   => Turn_Context,
+                                         Output_Tokens    => Turn_Output,
+                                         Ctx_Window       => State.Context_Window,
+                                         Model_Text => To_String (Cur_Model),
+                                         Stop_Reason_Text =>
+                                           To_String (Turn_Stop)));
+                                 Frontend.Append_Fork_Action
+                                   (UUID   => UUID,
+                                    Turn_N => Turns_Rendered,
+                                    Step_N => 0);
+                              end if;
+                              In_Turn       := True;
+                              Saw_Asst_Text := False;
+                              Turn_Context := 0;
+                              Turn_Output  := 0;
+                              Call_In_Turn  := 0;
+                              Turn_Step     := 0;
+                              Turn_Stop     := Null_Unbounded_String;
                            end if;
-                           In_Turn       := True;
-                           Saw_Asst_Text := False;
-                           Turn_Context := 0;
-                           Turn_Output  := 0;
-                           Call_In_Turn  := 0;
-                           Turn_Step     := 0;
-                           Turn_Stop     := Null_Unbounded_String;
                            declare
                               Text : Unbounded_String;
                               Images : LLM.Types.User_Images.Vector;
@@ -448,7 +450,11 @@ package body Coyote_App.History is
                                  if not Images.Is_Empty then
                                     Frontend.Begin_Image_Request (Trimmed, Images);
                                  elsif Trimmed /= "" then
-                                    Frontend.Begin_Request (Trimmed);
+                                    Frontend.Begin_Request
+                                      (Trimmed,
+                                       (if Get_Boolean (Msg, "steering")
+                                        then Coyote_App.Frontend.Steer
+                                        else Coyote_App.Frontend.Prompt));
                                  end if;
                               end;
                            exception

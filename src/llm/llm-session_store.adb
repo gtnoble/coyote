@@ -666,7 +666,9 @@ package body LLM.Session_Store is
       return Result;
    end Tool_Result_Object;
 
-   function Message_To_Json (Msg : LLM.Types.Message) return String is
+   function Message_To_Json
+     (Msg : LLM.Types.Message; Steering : Boolean) return String
+   is
       Result : constant GNATCOLL.JSON.JSON_Value :=
         GNATCOLL.JSON.Create_Object;
       Usage : constant GNATCOLL.JSON.JSON_Value := GNATCOLL.JSON.Create_Object;
@@ -679,6 +681,9 @@ package body LLM.Session_Store is
 
          when LLM.Types.User =>
             Result.Set_Field ("role", "user");
+            if Steering then
+               Result.Set_Field ("steering", True);
+            end if;
             Result.Set_Field ("content", Content_To_Array (Msg));
             Result.Set_Field ("timestamp", Ms);
 
@@ -1079,7 +1084,9 @@ package body LLM.Session_Store is
            & Ada.Exceptions.Exception_Message (Ex);
    end Delete_Session;
 
-   procedure Append_Message (Session_Id : String; Msg : LLM.Types.Message) is
+   procedure Append_Message
+     (Session_Id : String; Msg : LLM.Types.Message; Steering : Boolean := False)
+   is
       Path : constant String := Session_File_Path (Session_Id);
    begin
       if LLM.User_Images.Has_Images (Msg) then
@@ -1097,7 +1104,7 @@ package body LLM.Session_Store is
 
       Write_Raw_Line
         (Path => Path,
-         Line => Message_To_Json (Msg),
+         Line => Message_To_Json (Msg, Steering),
          Mode => Ada.Streams.Stream_IO.Append_File, Message => True,
          Image_Turn => LLM.User_Images.Has_Images (Msg), Session_Id => Session_Id);
    exception

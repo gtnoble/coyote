@@ -34,7 +34,8 @@ package LLM.Session_Store is
    --
    --  Raises Session_Error when the session file cannot be found or when
    --  Msg cannot be serialised.
-   procedure Append_Message (Session_Id : String; Msg : LLM.Types.Message);
+   procedure Append_Message
+     (Session_Id : String; Msg : LLM.Types.Message; Steering : Boolean := False);
 
    --  Append one compaction entry line to the session file.
    --

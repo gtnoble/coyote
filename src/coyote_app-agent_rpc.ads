@@ -41,7 +41,8 @@ package Coyote_App.Agent_RPC is
       Fork_Action,
       Statistics,
       Session_Info,
-      Source_Directory);
+      Source_Directory,
+      Steer_Result);
 
    type Command_Kind is
      (Prompt,

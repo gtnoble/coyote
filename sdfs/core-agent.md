@@ -2011,3 +2011,19 @@ containment PASS, `check-http-timeout-lifecycle.py` PASS. Evidence:
 `plan/evidence/ollama-responses-2026-12-02/`. Requires a server exposing
 `/v1/responses` (no Completions fallback); live Ollama behaviour is not
 qualified and this is not an acceptance.
+
+## 2026-12-05 — Shared text steering for active agent runs
+
+`LLM.Steering` gives the GUI main agent and headless RPC workers the same
+bounded FIFO for run-scoped input. Only the agent task changes history. It
+adds steering after outstanding model and tool work, before the next model
+request. A protected final check either reserves queued input or closes the
+run immediately. Stop and errors reject input not yet sent. Subagents still
+write one final JSON result and exit. Optional `steering: true` session
+metadata keeps replay and Fork within the original turn.
+
+Development builds and the full Xvfb suite passed (1,198/1,198, zero failures
+or errors). Focused AUnit checks cover tool-batch ordering, pause/Resume,
+Stop, and Fork boundaries. `test/tools/check-subagent-steering.py` passed
+against the development binary with a loopback-only model stub. This is
+developer verification, not live-provider qualification.

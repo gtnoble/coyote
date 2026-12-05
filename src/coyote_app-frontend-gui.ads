@@ -24,6 +24,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Coyote_GUI;
 with Glib;                  use Glib;
 with LLM.Agent;
+with LLM.Steering;
 with LLM.Types;
 with LLM.Model_Registry;
 with Coyote_GUI.Canvas;
@@ -73,6 +74,14 @@ package Coyote_App.Frontend.GUI is
       Canvas_Waits_For_Session :     Boolean := False);
 
    --  ── Frontend.Instance overrides ───────────────────────────────────────
+
+   overriding function Steering_Inbox (F : in out Instance)
+      return access LLM.Steering.Inbox;
+   overriding procedure Report_Steering
+     (F          : in out Instance;
+      Request_Id : String;
+      Status     : LLM.Steering.Delivery_Status;
+      Reason     : String := "");
 
    overriding procedure Set_Source_Directory
      (F : in out Instance; Directory : String);
@@ -291,6 +300,15 @@ private
    package Agent_Status_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => Agent_Status_Entry);
 
+   type Steering_Delivery is record
+      Request_Id  : Unbounded_String;
+      Target      : Unbounded_String;
+      Draft       : Unbounded_String;
+      Revision    : Natural;
+   end record;
+   package Steering_Deliveries is new Ada.Containers.Vectors
+     (Positive, Steering_Delivery);
+
    type Instance is new Coyote_App.Frontend.Instance with record
       Histories               : History_Vectors.Vector;
       Replaying               : Boolean                      := False;
@@ -313,6 +331,9 @@ private
       RPC_Generation          : Natural := 0;
       Selected_Agent_Id : Unbounded_String := To_Unbounded_String ("root");
       RPC_Request_Sequence    : Natural                      := 0;
+      Root_Steering           : aliased LLM.Steering.Inbox;
+      Pending_Steering        : Steering_Deliveries.Vector;
+      Prompt_Revision         : Natural := 0;
       --  GTK widgets.
       Win                     : Gtk.Window.Gtk_Window;
       Agents_Window           : Gtk.Window.Gtk_Window;

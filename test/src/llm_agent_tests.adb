@@ -18,6 +18,7 @@ with LLM.Agent.Testing;
 with LLM.Events;
 with LLM.HTTP;
 with LLM.Session_Store;
+with LLM.Steering;
 with LLM.System_Prompt;
 with LLM.Types;
 with LLM.User_Images;
@@ -34,6 +35,7 @@ package body LLM_Agent_Tests is
    use type Ada.Real_Time.Time;
    use type GNATCOLL.JSON.JSON_Value_Type;
    use type LLM.Events.Message_Update_Kind;
+   use type LLM.Steering.Submission;
    use type LLM.Types.Content_Block_Kind;
    use type LLM.Types.Role;
    use type LLM.Types.Stop_Reason;
@@ -1934,6 +1936,993 @@ package body LLM_Agent_Tests is
          Cleanup_Test_Home (Home);
          raise;
    end Test_Abort_Batched_Tools_Keep_History_Valid;
+
+   --  ── Steering checkpoint ──────────────────────────────────────────────
+
+   --  Steering submitted from a tool-execution callback stays queued until
+   --  the whole batch has been appended to history.  The next request
+   --  carries the messages FIFO after every tool result, each is reported
+   --  Applied exactly once, and the run emits a single Agent_End.
+   procedure Test_Steering_FIFO_After_Tool_Batch (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home           : constant String   :=
+        "/tmp/coyote_llm_agent_steering_batch";
+      Port           : constant Positive := 18_890;
+      Agent_Session  : LLM.Agent.Session;
+      Messages       : LLM.Types.Message_Vectors.Vector;
+      Server_Stopped : Boolean           := False;
+      Home_Was_Set   : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home       : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Key_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("OPENROUTER_API_KEY");
+      Old_Key        : constant String   :=
+        Ada.Environment_Variables.Value ("OPENROUTER_API_KEY", "");
+      Url_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("COYOTE_OPENROUTER_BASE_URL");
+      Old_Url        : constant String   :=
+        Ada.Environment_Variables.Value ("COYOTE_OPENROUTER_BASE_URL", "");
+
+      Steer_Inbox : aliased LLM.Steering.Inbox;
+
+      protected State is
+         procedure Note_Submit (Result : LLM.Steering.Submission);
+         procedure Note_Applied (Request_Id : String);
+         procedure Note_Rejected (Request_Id : String; Reason : String);
+         procedure Note_End (Was_Aborted : Boolean);
+         procedure Note_Request1
+           (One_Msg, Has_Prompt, Had_Steer : Boolean);
+         procedure Note_Request2 (Msg_Count : Natural; Fifo_Ok : Boolean);
+         function Queued_Count return Natural;
+         function Other_Submit_Count return Natural;
+         function Applied_Count return Natural;
+         function Applied_Ids return String;
+         function Rejected_Count return Natural;
+         function Last_Reject_Text return String;
+         function End_Count return Natural;
+         function Saw_Aborted_End return Boolean;
+         function Request1_Ok return Boolean;
+         function Request2_Msgs return Natural;
+         function Request2_Fifo_Ok return Boolean;
+      private
+         Queued_N    : Natural          := 0;
+         Other_N     : Natural          := 0;
+         Applied_N   : Natural          := 0;
+         Applied_Seq : Unbounded_String := Null_Unbounded_String;
+         Rejected_N  : Natural          := 0;
+         Reject_Text : Unbounded_String := Null_Unbounded_String;
+         End_N       : Natural          := 0;
+         Aborted_End : Boolean          := False;
+         Req1_Ok     : Boolean          := False;
+         Req2_Count  : Natural          := 0;
+         Req2_Fifo   : Boolean          := False;
+      end State;
+
+      protected body State is
+         procedure Note_Submit (Result : LLM.Steering.Submission) is
+         begin
+            if Result = LLM.Steering.Queued then
+               Queued_N := Queued_N + 1;
+            else
+               Other_N := Other_N + 1;
+            end if;
+         end Note_Submit;
+
+         procedure Note_Applied (Request_Id : String) is
+         begin
+            Applied_N := Applied_N + 1;
+            if Length (Applied_Seq) > 0 then
+               Append (Applied_Seq, ",");
+            end if;
+            Append (Applied_Seq, Request_Id);
+         end Note_Applied;
+
+         procedure Note_Rejected (Request_Id : String; Reason : String) is
+         begin
+            Rejected_N  := Rejected_N + 1;
+            Reject_Text := To_Unbounded_String (Request_Id & ": " & Reason);
+         end Note_Rejected;
+
+         procedure Note_End (Was_Aborted : Boolean) is
+         begin
+            End_N       := End_N + 1;
+            Aborted_End := Was_Aborted;
+         end Note_End;
+
+         procedure Note_Request1
+           (One_Msg, Has_Prompt, Had_Steer : Boolean) is
+         begin
+            Req1_Ok := One_Msg and then Has_Prompt and then not Had_Steer;
+         end Note_Request1;
+
+         procedure Note_Request2 (Msg_Count : Natural; Fifo_Ok : Boolean) is
+         begin
+            Req2_Count := Msg_Count;
+            Req2_Fifo  := Fifo_Ok;
+         end Note_Request2;
+
+         function Queued_Count return Natural is (Queued_N);
+         function Other_Submit_Count return Natural is (Other_N);
+         function Applied_Count return Natural is (Applied_N);
+         function Applied_Ids return String is (To_String (Applied_Seq));
+         function Rejected_Count return Natural is (Rejected_N);
+         function Last_Reject_Text return String is (To_String (Reject_Text));
+         function End_Count return Natural is (End_N);
+         function Saw_Aborted_End return Boolean is (Aborted_End);
+         function Request1_Ok return Boolean is (Req1_Ok);
+         function Request2_Msgs return Natural is (Req2_Count);
+         function Request2_Fifo_Ok return Boolean is (Req2_Fifo);
+      end State;
+
+      procedure On_Event (E : LLM.Events.Agent_Event'Class) is
+      begin
+         if E in LLM.Events.Tool_Execution_End_Event then
+            declare
+               Tool_End : constant LLM.Events.Tool_Execution_End_Event :=
+                 LLM.Events.Tool_Execution_End_Event (E);
+            begin
+               if To_String (Tool_End.Tool_Call_Id) = "call_1" then
+                  declare
+                     Result : LLM.Steering.Submission;
+                  begin
+                     Steer_Inbox.Submit
+                       (Item =>
+                          (Request_Id => To_Unbounded_String ("steer-a"),
+                           Text       => To_Unbounded_String ("STEER-ALPHA")),
+                        Result => Result);
+                     State.Note_Submit (Result);
+                     Steer_Inbox.Submit
+                       (Item =>
+                          (Request_Id => To_Unbounded_String ("steer-b"),
+                           Text       => To_Unbounded_String ("STEER-BRAVO")),
+                        Result => Result);
+                     State.Note_Submit (Result);
+                  end;
+               end if;
+            end;
+         elsif E in LLM.Events.Agent_End_Event then
+            State.Note_End (LLM.Events.Agent_End_Event (E).Was_Aborted);
+         end if;
+      end On_Event;
+
+      procedure On_Steering
+        (Item   : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String)
+      is
+      begin
+         case Status is
+            when LLM.Steering.Applied =>
+               State.Note_Applied (To_String (Item.Request_Id));
+            when LLM.Steering.Rejected =>
+               State.Note_Rejected (To_String (Item.Request_Id), Reason);
+         end case;
+      end On_Steering;
+
+      Two_Tool_SSE : constant String := Tool_Call_SSE_Payload
+          ((1 =>
+              Tool_Call_Def
+                (Tool_Call_Id   => "call_1",
+                 Tool_Name      => "shell",
+                 Arguments_Json => "{""command"":""printf first-ok""}"),
+            2 =>
+              Tool_Call_Def
+                (Tool_Call_Id   => "call_2",
+                 Tool_Name      => "shell",
+                 Arguments_Json => "{""command"":""printf second-ok""}")),
+           Prompt_Tokens     => 14,
+           Completion_Tokens => 7);
+
+      Request_Count : aliased Natural := 0;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         use GNATCOLL.JSON;
+         Request_Text     : constant String     := To_String (Req.Body_Data);
+         Parsed   : constant Read_Result := Read (Request_Text);
+         Req_Body : constant JSON_Value  := Parsed.Value;
+         All_Msgs : constant JSON_Array  := Legacy_Message_Array (Req_Body);
+
+         function Is_System (M : JSON_Value) return Boolean is
+         begin
+            return String'(M.Get ("role").Get) = "system";
+         end Is_System;
+
+         Msgs : JSON_Array;
+      begin
+         for I in 1 .. Length (All_Msgs) loop
+            if not Is_System (Get (All_Msgs, I)) then
+               Append (Msgs, Get (All_Msgs, I));
+            end if;
+         end loop;
+
+         Request_Count := Request_Count + 1;
+         Res.Status    := 200;
+         Add_SSE_Header (Res);
+
+         if Request_Count = 1 then
+            --  Observations are recorded here and asserted from the test
+            --  task: a raising server task would only drop the response.
+            State.Note_Request1
+              (One_Msg => Length (Msgs) = 1,
+               Has_Prompt =>
+                 Length (Msgs) = 1
+                 and then Ada.Strings.Fixed.Index
+                   (String'(Get (Msgs, 1).Get ("content").Get),
+                    "Use two tools") = 1,
+               Had_Steer =>
+                 Ada.Strings.Fixed.Index (Request_Text, "STEER-ALPHA") > 0
+                 or else Ada.Strings.Fixed.Index (Request_Text, "STEER-BRAVO") > 0);
+            Append (Res.Body_Data, Two_Tool_SSE);
+         else
+            declare
+               N_Msgs : constant Natural := Length (Msgs);
+               Roles_Ok : constant Boolean :=
+                 N_Msgs = 6
+                 and then String'(Get (Msgs, 2).Get ("role").Get)
+                   = "assistant"
+                 and then
+                   GNATCOLL.JSON.Length
+                     (Get (Msgs, 2).Get ("tool_calls").Get) = 2
+                 and then String'(Get (Msgs, 3).Get ("tool_call_id").Get)
+                   = "call_1"
+                 and then String'(Get (Msgs, 4).Get ("tool_call_id").Get)
+                   = "call_2"
+                 and then String'(Get (Msgs, 5).Get ("role").Get) = "user"
+                 and then String'(Get (Msgs, 6).Get ("role").Get) = "user"
+                 and then
+                   Ada.Strings.Fixed.Index
+                     (String'(Get (Msgs, 5).Get ("content").Get),
+                      "STEER-ALPHA") = 1
+                 and then
+                   Ada.Strings.Fixed.Index
+                     (String'(Get (Msgs, 6).Get ("content").Get),
+                      "STEER-BRAVO") = 1;
+               --  Message order in Legacy_Message_Array already proves the
+               --  steering turns follow both tool results; the raw body
+               --  probes add their internal FIFO order.
+               Alpha  : constant Natural :=
+                 Ada.Strings.Fixed.Index (Request_Text, "STEER-ALPHA");
+               Bravo  : constant Natural :=
+                 Ada.Strings.Fixed.Index (Request_Text, "STEER-BRAVO");
+            begin
+               State.Note_Request2
+                 (Msg_Count => N_Msgs,
+                  Fifo_Ok => Roles_Ok
+                    and then Alpha > 0
+                    and then Bravo > Alpha);
+            end;
+            Append (Res.Body_Data, Text_SSE_Payload ("Steered done", 22, 5));
+         end if;
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Write_OpenRouter_Cache (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OPENROUTER_API_KEY", "test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OPENROUTER_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port) & "/api/v1");
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "openrouter/openai/gpt-4o-mini",
+         No_Tools   => False);
+
+      Srv.Bind (Port);
+
+      LLM.Agent.Run_Prompt
+        (S           => Agent_Session,
+         Prompt      => "Use two tools",
+         On_Event    => On_Event'Access,
+         Steering    => Steer_Inbox'Access,
+         On_Steering => On_Steering'Access);
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (Request_Count = 2,
+         "A steered tool batch should make exactly two provider requests");
+      Assert
+        (State.Request1_Ok,
+         "The first request carries only the prompt, without steering");
+      Assert
+        (State.Request2_Msgs = 6,
+         "The second request should carry prompt, batch, two results, and"
+         & " both steering turns");
+      Assert
+        (State.Request2_Fifo_Ok,
+         "The second request should place steering FIFO after all results");
+      Assert
+        (State.Queued_Count = 2,
+         "Both steering submissions should be accepted as Queued");
+      Assert
+        (State.Other_Submit_Count = 0,
+         "Steering submissions must not be rejected or inactive");
+      Assert
+        (State.Applied_Count = 2,
+         "Each queued steering message must be applied exactly once");
+      Assert
+        (State.Applied_Ids = "steer-a,steer-b",
+         "Applied steering callbacks must preserve FIFO order");
+      Assert
+        (State.Rejected_Count = 0,
+         "A completed steered run must not report rejections");
+      Assert
+        (State.Last_Reject_Text = "",
+         "No rejection reason should be recorded for a completed run");
+      Assert
+        (State.End_Count = 1,
+         "A steered run must emit exactly one Agent_End_Event");
+      Assert
+        (not State.Saw_Aborted_End,
+         "A steered run should complete normally");
+
+      Messages :=
+        LLM.Session_Store.Load_Messages (LLM.Agent.Session_Id (Agent_Session));
+      Assert
+        (Messages.Length = 7,
+         "Steering should append after prompt, tool batch, and both results"
+         & " and before the final reply");
+      Assert
+        (Messages.Element (0).Role = LLM.Types.User,
+         "First history message should be the prompt");
+      Assert
+        (Messages.Element (1).Role = LLM.Types.Assistant,
+         "Second history message should be the tool-call batch");
+      Assert
+        (Messages.Element (2).Role = LLM.Types.Tool_Result
+         and then Messages.Element (3).Role = LLM.Types.Tool_Result,
+         "Both tool results should immediately follow the tool batch");
+      Assert
+        (To_String (Messages.Element (2).Content.Element (0).Result_Id)
+         = "call_1"
+         and then
+           To_String (Messages.Element (3).Content.Element (0).Result_Id)
+           = "call_2",
+         "Tool results should retain call order");
+      Assert
+        (Messages.Element (4).Role = LLM.Types.User
+         and then Messages.Element (5).Role = LLM.Types.User,
+         "Steering turns should follow all matching tool results");
+      Assert
+        (Assistant_Text (Messages.Element (4)) = "STEER-ALPHA",
+         "First steering turn should be appended first (FIFO)");
+      Assert
+        (Assistant_Text (Messages.Element (5)) = "STEER-BRAVO",
+         "Second steering turn should be appended second (FIFO)");
+      Assert
+        (Messages.Element (6).Role = LLM.Types.Assistant
+         and then Assistant_Text (Messages.Element (6)) = "Steered done",
+         "Final reply should follow the steering turns");
+
+      Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Steering_FIFO_After_Tool_Batch;
+
+   --  Steering submitted while the loop is paused before its first request
+   --  is applied to that request FIFO and reported Applied exactly once.
+   procedure Test_Steering_Applied_After_Pause (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home           : constant String   :=
+        "/tmp/coyote_llm_agent_steering_pause";
+      Port           : constant Positive := 18_891;
+      Agent_Session  : LLM.Agent.Session;
+      Messages       : LLM.Types.Message_Vectors.Vector;
+      Server_Stopped : Boolean           := False;
+      Home_Was_Set   : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home       : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Key_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("OPENROUTER_API_KEY");
+      Old_Key        : constant String   :=
+        Ada.Environment_Variables.Value ("OPENROUTER_API_KEY", "");
+      Url_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("COYOTE_OPENROUTER_BASE_URL");
+      Old_Url        : constant String   :=
+        Ada.Environment_Variables.Value ("COYOTE_OPENROUTER_BASE_URL", "");
+
+      Steer_Inbox : aliased LLM.Steering.Inbox;
+
+      protected State is
+         procedure Note_Paused;
+         procedure Note_Paused_Submitted;
+         procedure Note_Submit (Result : LLM.Steering.Submission);
+         procedure Note_Applied (Request_Id : String);
+         procedure Note_Rejected (Request_Id : String; Reason : String);
+         procedure Note_End (Was_Aborted : Boolean);
+         procedure Note_Error;
+         procedure Note_Body_Order (Alpha, Bravo : Natural);
+         function Saw_Paused return Boolean;
+         function Saw_Paused_Submitted return Boolean;
+         function Queued_Count return Natural;
+         function Applied_Count return Natural;
+         function Applied_Ids return String;
+         function Rejected_Count return Natural;
+         function Last_Reject_Text return String;
+         function End_Count return Natural;
+         function Saw_Aborted_End return Boolean;
+         function Had_Error return Boolean;
+         function Body_Had_FIFO return Boolean;
+      private
+         Paused      : Boolean          := False;
+         Submitted   : Boolean          := False;
+         Queued_N    : Natural          := 0;
+         Applied_N   : Natural          := 0;
+         Applied_Seq : Unbounded_String := Null_Unbounded_String;
+         Rejected_N  : Natural          := 0;
+         Reject_Text : Unbounded_String := Null_Unbounded_String;
+         End_N       : Natural          := 0;
+         Aborted_End : Boolean          := False;
+         Task_Error  : Boolean          := False;
+         Body_FIFO   : Boolean          := False;
+      end State;
+
+      protected body State is
+         procedure Note_Paused is
+         begin
+            Paused := True;
+         end Note_Paused;
+
+         procedure Note_Paused_Submitted is
+         begin
+            Submitted := True;
+         end Note_Paused_Submitted;
+
+         procedure Note_Submit (Result : LLM.Steering.Submission) is
+         begin
+            if Result = LLM.Steering.Queued then
+               Queued_N := Queued_N + 1;
+            end if;
+         end Note_Submit;
+
+         procedure Note_Applied (Request_Id : String) is
+         begin
+            Applied_N := Applied_N + 1;
+            if Length (Applied_Seq) > 0 then
+               Append (Applied_Seq, ",");
+            end if;
+            Append (Applied_Seq, Request_Id);
+         end Note_Applied;
+
+         procedure Note_Rejected (Request_Id : String; Reason : String) is
+         begin
+            Rejected_N  := Rejected_N + 1;
+            Reject_Text := To_Unbounded_String (Request_Id & ": " & Reason);
+         end Note_Rejected;
+
+         procedure Note_End (Was_Aborted : Boolean) is
+         begin
+            End_N       := End_N + 1;
+            Aborted_End := Was_Aborted;
+         end Note_End;
+
+         procedure Note_Error is
+         begin
+            Task_Error := True;
+         end Note_Error;
+
+         procedure Note_Body_Order (Alpha, Bravo : Natural) is
+         begin
+            Body_FIFO := Alpha > 0 and then Bravo > Alpha;
+         end Note_Body_Order;
+
+         function Saw_Paused return Boolean is (Paused);
+         function Saw_Paused_Submitted return Boolean is (Submitted);
+         function Queued_Count return Natural is (Queued_N);
+         function Applied_Count return Natural is (Applied_N);
+         function Applied_Ids return String is (To_String (Applied_Seq));
+         function Rejected_Count return Natural is (Rejected_N);
+         function Last_Reject_Text return String is (To_String (Reject_Text));
+         function End_Count return Natural is (End_N);
+         function Saw_Aborted_End return Boolean is (Aborted_End);
+         function Had_Error return Boolean is (Task_Error);
+         function Body_Had_FIFO return Boolean is (Body_FIFO);
+      end State;
+
+      procedure On_Event (E : LLM.Events.Agent_Event'Class) is
+      begin
+         if E in LLM.Events.Agent_Paused_Event then
+            State.Note_Paused;
+            declare
+               Result : LLM.Steering.Submission;
+            begin
+               Steer_Inbox.Submit
+                 (Item =>
+                    (Request_Id => To_Unbounded_String ("steer-a"),
+                     Text       => To_Unbounded_String ("STEER-ALPHA")),
+                  Result => Result);
+               State.Note_Submit (Result);
+               Steer_Inbox.Submit
+                 (Item =>
+                    (Request_Id => To_Unbounded_String ("steer-b"),
+                     Text       => To_Unbounded_String ("STEER-BRAVO")),
+                  Result => Result);
+               State.Note_Submit (Result);
+            end;
+            --  Resume is issued by the test task, so the queue is known to
+            --  hold both messages before the paused loop resumes and drains.
+            State.Note_Paused_Submitted;
+         elsif E in LLM.Events.Agent_End_Event then
+            State.Note_End (LLM.Events.Agent_End_Event (E).Was_Aborted);
+         end if;
+      end On_Event;
+
+      procedure On_Steering
+        (Item   : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String)
+      is
+      begin
+         case Status is
+            when LLM.Steering.Applied =>
+               State.Note_Applied (To_String (Item.Request_Id));
+            when LLM.Steering.Rejected =>
+               State.Note_Rejected (To_String (Item.Request_Id), Reason);
+         end case;
+      end On_Steering;
+
+      Request_Count : aliased Natural := 0;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         Request_Text  : constant String := To_String (Req.Body_Data);
+         Alpha : constant Natural :=
+           Ada.Strings.Fixed.Index (Request_Text, "STEER-ALPHA");
+         Bravo : constant Natural :=
+           Ada.Strings.Fixed.Index (Request_Text, "STEER-BRAVO");
+      begin
+         Request_Count := Request_Count + 1;
+         Res.Status    := 200;
+         Add_SSE_Header (Res);
+
+         if Request_Count = 1 then
+            State.Note_Body_Order (Alpha, Bravo);
+            Append (Res.Body_Data, Text_SSE_Payload ("Pause steered", 12, 4));
+         else
+            --  Request_Count is asserted by the test task; keep the
+            --  server answer well formed rather than raising in this task.
+            Append (Res.Body_Data, Text_SSE_Payload ("Unexpected", 1, 1));
+         end if;
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Write_OpenRouter_Cache (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OPENROUTER_API_KEY", "test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OPENROUTER_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port) & "/api/v1");
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "openrouter/openai/gpt-4o-mini",
+         No_Tools   => True);
+
+      --  Pause fires at the first turn boundary, before any request.
+      LLM.Agent.Request_Pause (Agent_Session);
+
+      Srv.Bind (Port);
+
+      declare
+         task Runner;
+
+         task body Runner is
+         begin
+            LLM.Agent.Run_Prompt
+              (S           => Agent_Session,
+               Prompt      => "Pause then steer",
+               On_Event    => On_Event'Access,
+               Steering    => Steer_Inbox'Access,
+               On_Steering => On_Steering'Access);
+         exception
+            when others =>
+               State.Note_Error;
+         end Runner;
+      begin
+         --  The event callback queues both messages from the paused task;
+         --  only then does this task release the loop to drain them.
+         for I in 1 .. 100 loop
+            exit when State.Saw_Paused_Submitted;
+            delay 0.05;
+         end loop;
+
+         --  Harmless when the pause never fired; releases the loop if it did.
+         LLM.Agent.Resume (Agent_Session);
+
+         for I in 1 .. 200 loop
+            exit when Runner'Terminated;
+            delay 0.05;
+         end loop;
+
+         if not Runner'Terminated then
+            --  Never leave the runner alive across fixture teardown.
+            LLM.Agent.Request_Abort (Agent_Session);
+            for I in 1 .. 200 loop
+               exit when Runner'Terminated;
+               delay 0.05;
+            end loop;
+         end if;
+
+         Assert (Runner'Terminated, "Paused Run_Prompt should terminate");
+      end;
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (not State.Had_Error,
+         "Paused Run_Prompt should not raise");
+      Assert
+        (State.Saw_Paused_Submitted,
+         "Pause should fire and accept steering within 5 s");
+      Assert (State.Saw_Paused, "Pause should fire at the turn boundary");
+      Assert
+        (Request_Count = 1,
+         "Paused steering should not trigger an extra provider request");
+      Assert
+        (State.Body_Had_FIFO,
+         "Paused steering should reach the next request FIFO");
+      Assert
+        (State.Queued_Count = 2,
+         "Both paused steering submissions should be Queued");
+      Assert
+        (State.Applied_Count = 2,
+         "Each paused steering message must be applied exactly once");
+      Assert
+        (State.Applied_Ids = "steer-a,steer-b",
+         "Paused steering callbacks must preserve FIFO order");
+      Assert
+        (State.Rejected_Count = 0,
+         "Paused steering should not be rejected");
+      Assert
+        (State.Last_Reject_Text = "",
+         "No rejection reason should be recorded for a paused run");
+      Assert
+        (State.End_Count = 1,
+         "A paused steered run must emit exactly one Agent_End_Event");
+      Assert
+        (not State.Saw_Aborted_End,
+         "A paused steered run should complete normally");
+
+      Messages :=
+        LLM.Session_Store.Load_Messages (LLM.Agent.Session_Id (Agent_Session));
+      Assert
+        (Messages.Length = 4,
+         "Prompt and both steering turns plus the reply should persist");
+      Assert
+        (Messages.Element (0).Role = LLM.Types.User,
+         "First history message should be the prompt");
+      Assert
+        (Assistant_Text (Messages.Element (1)) = "STEER-ALPHA"
+         and then Assistant_Text (Messages.Element (2)) = "STEER-BRAVO",
+         "Steering turns should be appended FIFO after the prompt");
+      Assert
+        (Assistant_Text (Messages.Element (3)) = "Pause steered",
+         "Final reply should follow the steering turns");
+
+      Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Steering_Applied_After_Pause;
+
+   --  A Stop requested after a steering message is queued but before the
+   --  next drain rejects that message once with the stop reason, never
+   --  appends it to history, and still emits one aborted Agent_End.
+   procedure Test_Steering_Rejected_When_Stopped_While_Queued
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+
+      Home           : constant String   :=
+        "/tmp/coyote_llm_agent_steering_stop";
+      Port           : constant Positive := 18_892;
+      Agent_Session  : LLM.Agent.Session;
+      Messages       : LLM.Types.Message_Vectors.Vector;
+      Server_Stopped : Boolean           := False;
+      Home_Was_Set   : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home       : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Key_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("OPENROUTER_API_KEY");
+      Old_Key        : constant String   :=
+        Ada.Environment_Variables.Value ("OPENROUTER_API_KEY", "");
+      Url_Was_Set    : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("COYOTE_OPENROUTER_BASE_URL");
+      Old_Url        : constant String   :=
+        Ada.Environment_Variables.Value ("COYOTE_OPENROUTER_BASE_URL", "");
+
+      Steer_Inbox : aliased LLM.Steering.Inbox;
+
+      protected State is
+         procedure Claim_Submission (Claimed : out Boolean);
+         procedure Note_Submit (Result : LLM.Steering.Submission);
+         procedure Note_Applied (Request_Id : String);
+         procedure Note_Rejected (Request_Id : String; Reason : String);
+         procedure Note_End (Was_Aborted : Boolean);
+         function Queued_Count return Natural;
+         function Applied_Count return Natural;
+         function Rejected_Count return Natural;
+         function Last_Reject_Text return String;
+         function End_Count return Natural;
+         function Saw_Aborted_End return Boolean;
+      private
+         Submitted   : Boolean          := False;
+         Queued_N    : Natural          := 0;
+         Applied_N   : Natural          := 0;
+         Rejected_N  : Natural          := 0;
+         Reject_Text : Unbounded_String := Null_Unbounded_String;
+         End_N       : Natural          := 0;
+         Aborted_End : Boolean          := False;
+      end State;
+
+      protected body State is
+         procedure Claim_Submission (Claimed : out Boolean) is
+         begin
+            Claimed   := not Submitted;
+            Submitted := True;
+         end Claim_Submission;
+
+         procedure Note_Submit (Result : LLM.Steering.Submission) is
+         begin
+            if Result = LLM.Steering.Queued then
+               Queued_N := Queued_N + 1;
+            end if;
+         end Note_Submit;
+
+         procedure Note_Applied (Request_Id : String) is
+            pragma Unreferenced (Request_Id);
+         begin
+            Applied_N := Applied_N + 1;
+         end Note_Applied;
+
+         procedure Note_Rejected (Request_Id : String; Reason : String) is
+         begin
+            Rejected_N  := Rejected_N + 1;
+            Reject_Text := To_Unbounded_String (Request_Id & ": " & Reason);
+         end Note_Rejected;
+
+         procedure Note_End (Was_Aborted : Boolean) is
+         begin
+            End_N       := End_N + 1;
+            Aborted_End := Was_Aborted;
+         end Note_End;
+
+         function Queued_Count return Natural is (Queued_N);
+         function Applied_Count return Natural is (Applied_N);
+         function Rejected_Count return Natural is (Rejected_N);
+         function Last_Reject_Text return String is (To_String (Reject_Text));
+         function End_Count return Natural is (End_N);
+         function Saw_Aborted_End return Boolean is (Aborted_End);
+      end State;
+
+      procedure On_Event (E : LLM.Events.Agent_Event'Class) is
+      begin
+         if E in LLM.Events.Tool_Execution_End_Event then
+            declare
+               Claimed : Boolean;
+            begin
+               State.Claim_Submission (Claimed);
+               if Claimed then
+                  declare
+                     Result : LLM.Steering.Submission;
+                  begin
+                     Steer_Inbox.Submit
+                       (Item =>
+                          (Request_Id => To_Unbounded_String ("steer-stop"),
+                           Text       =>
+                             To_Unbounded_String ("STEER-STOPPED")),
+                        Result => Result);
+                     State.Note_Submit (Result);
+                  end;
+                  LLM.Agent.Request_Abort (Agent_Session);
+               end if;
+            end;
+         elsif E in LLM.Events.Agent_End_Event then
+            State.Note_End (LLM.Events.Agent_End_Event (E).Was_Aborted);
+         end if;
+      end On_Event;
+
+      procedure On_Steering
+        (Item   : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String)
+      is
+      begin
+         case Status is
+            when LLM.Steering.Applied =>
+               State.Note_Applied (To_String (Item.Request_Id));
+            when LLM.Steering.Rejected =>
+               State.Note_Rejected (To_String (Item.Request_Id), Reason);
+         end case;
+      end On_Steering;
+
+      Two_Tool_SSE : constant String := Tool_Call_SSE_Payload
+          ((1 =>
+              Tool_Call_Def
+                (Tool_Call_Id   => "call_1",
+                 Tool_Name      => "shell",
+                 Arguments_Json => "{""command"":""printf first-ok""}"),
+            2 =>
+              Tool_Call_Def
+                (Tool_Call_Id   => "call_2",
+                 Tool_Name      => "shell",
+                 Arguments_Json => "{""command"":""printf second-ok""}")),
+           Prompt_Tokens     => 14,
+           Completion_Tokens => 7);
+
+      Request_Count : aliased Natural := 0;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         pragma Unreferenced (Req);
+      begin
+         Request_Count := Request_Count + 1;
+         Res.Status    := 200;
+         Add_SSE_Header (Res);
+
+         if Request_Count = 1 then
+            Append (Res.Body_Data, Two_Tool_SSE);
+         else
+            --  Request_Count is asserted by the test task; keep the
+            --  server answer well formed rather than raising in this task.
+            Append (Res.Body_Data, Text_SSE_Payload ("Unexpected", 1, 1));
+         end if;
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Write_OpenRouter_Cache (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OPENROUTER_API_KEY", "test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OPENROUTER_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port) & "/api/v1");
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "openrouter/openai/gpt-4o-mini",
+         No_Tools   => False);
+
+      Srv.Bind (Port);
+
+      LLM.Agent.Run_Prompt
+        (S           => Agent_Session,
+         Prompt      => "Use two tools then stop",
+         On_Event    => On_Event'Access,
+         Steering    => Steer_Inbox'Access,
+         On_Steering => On_Steering'Access);
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (Request_Count = 1,
+         "Stopping before the drain must not issue another request");
+      Assert
+        (State.Queued_Count = 1,
+         "Steering submitted during the tool batch should be Queued");
+      Assert
+        (State.Applied_Count = 0,
+         "Steering queued when Stop arrives must never be applied");
+      Assert
+        (State.Rejected_Count = 1,
+         "Queued steering should be rejected exactly once on Stop");
+      Assert
+        (State.Last_Reject_Text = "steer-stop: The run was stopped.",
+         "Rejection should carry the stop reason and request id");
+      Assert
+        (State.End_Count = 1,
+         "A stopped steered run must emit exactly one Agent_End_Event");
+      Assert
+        (State.Saw_Aborted_End,
+         "Agent_End_Event should report Was_Aborted=True");
+
+      Messages :=
+        LLM.Session_Store.Load_Messages (LLM.Agent.Session_Id (Agent_Session));
+      Assert
+        (Messages.Length = 4,
+         "Stopped turn should persist the prompt, tool batch, and both"
+         & " results but no steering turn");
+      Assert
+        (Messages.Element (0).Role = LLM.Types.User
+         and then Messages.Element (1).Role = LLM.Types.Assistant,
+         "Stopped history should start with the prompt and tool batch");
+      Assert
+        (Messages.Element (2).Role = LLM.Types.Tool_Result
+         and then Messages.Element (3).Role = LLM.Types.Tool_Result,
+         "Stopped history should retain both tool results");
+      Assert
+        (To_String (Messages.Element (2).Content.Element (0).Result_Id)
+         = "call_1"
+         and then
+           To_String (Messages.Element (3).Content.Element (0).Result_Id)
+           = "call_2",
+         "Stopped history should retain tool results in call order");
+      Assert
+        (Ada.Strings.Fixed.Index
+           (Read_File
+              (LLM.Session_Store.Session_File_Path
+                 (LLM.Agent.Session_Id (Agent_Session))),
+            "STEER-STOPPED")
+         = 0,
+         "Rejected steering text must not appear in the session log");
+      Assert
+        (Ada.Strings.Fixed.Index
+           (Read_File
+              (LLM.Session_Store.Session_File_Path
+                 (LLM.Agent.Session_Id (Agent_Session))),
+            "steer-stop")
+         = 0,
+         "Rejected steering request id must not appear in the session log");
+
+      Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_OPENROUTER_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OPENROUTER_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Steering_Rejected_When_Stopped_While_Queued;
 
    procedure Test_Abort_During_Shell_With_Timeout (T : in out Test) is
       pragma Unreferenced (T);
@@ -8278,6 +9267,19 @@ package body LLM_Agent_Tests is
         (LLM_Agent_Caller.Create
            ("LLM.Agent abort during provider thinking closes the block",
             LLM_Agent_Tests.Test_Abort_During_Thinking'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent steering applies FIFO after a tool batch",
+            LLM_Agent_Tests.Test_Steering_FIFO_After_Tool_Batch'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent steering applies FIFO from a paused boundary",
+            LLM_Agent_Tests.Test_Steering_Applied_After_Pause'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent steering rejects queued input when stopped",
+            LLM_Agent_Tests.Test_Steering_Rejected_When_Stopped_While_Queued'
+              Access));
       Result.Add_Test
         (LLM_Agent_Caller.Create
            ("LLM.Agent Set_Sandbox_Profile and Current_Sandbox round-trip",

@@ -140,6 +140,8 @@ package body Coyote_App.Agent_RPC is
             return "sessionInfo";
          when Source_Directory =>
             return "sourceDirectory";
+         when Steer_Result =>
+            return "steerResult";
       end case;
    end Event_Image;
    function Command_Image (Value : Command_Kind) return String is
@@ -224,6 +226,8 @@ package body Coyote_App.Agent_RPC is
          return Session_Info;
       elsif Value = "sourceDirectory" then
          return Source_Directory;
+      elsif Value = "steerResult" then
+         return Steer_Result;
       else
          raise RPC_Error with "unknown RPC event: " & Value;
       end if;

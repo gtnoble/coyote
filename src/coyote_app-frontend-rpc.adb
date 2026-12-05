@@ -172,6 +172,61 @@ package body Coyote_App.Frontend.RPC is
       end if;
    end Parse_Prompt;
 
+   --  The caller holds Channel_Guard, which serializes event numbers and
+   --  keeps the queued receipt ahead of an agent-task application receipt.
+   procedure Emit_Locked
+     (State : Reader_State_Access; Name : Event_Kind; Data : JSON_Value)
+   is
+   begin
+      Send_Frame
+        (State.Channel,
+         Make_Event
+           (Agent_Id     => To_String (State.Agent_Id),
+            Sequence     => State.Next_Sequence,
+            Event_Name   => Name,
+            Payload_Json => Write (Data)));
+      State.Next_Sequence := State.Next_Sequence + 1;
+   end Emit_Locked;
+
+   function Receipt (Request_Id, Status, Reason : String) return JSON_Value is
+      Data : constant JSON_Value := Create_Object;
+   begin
+      Data.Set_Field ("requestId", Request_Id);
+      Data.Set_Field ("status", Status);
+      if Reason'Length > 0 then
+         Data.Set_Field ("reason", Reason);
+      end if;
+      return Data;
+   end Receipt;
+
+   procedure Accept_Steering (Value : Frame; State : Reader_State_Access) is
+      use type LLM.Steering.Submission;
+      Parsed : constant Read_Result := Read (To_String (Value.Payload_Json));
+      Result : LLM.Steering.Submission;
+   begin
+      if Value.Agent_Id /= State.Agent_Id or else not Parsed.Success then
+         return;
+      end if;
+      State.Channel_Guard.Acquire;
+      begin
+         State.Steering.Submit
+           ((Request_Id => Value.Request_Id,
+             Text => To_Unbounded_String
+               (Coyote_App.Utils.Get_String (Parsed.Value, "text"))), Result);
+         Emit_Locked
+           (State, Steer_Result,
+            Receipt
+              (To_String (Value.Request_Id),
+               (if Result = LLM.Steering.Queued then "queued" else "rejected"),
+               LLM.Steering.Rejection_Reason (Result)));
+         State.Channel_Guard.Release;
+      exception
+         when others =>
+            State.Channel_Guard.Release;
+            raise;
+      end;
+   end Accept_Steering;
+
    task body Reader_Task is
       Value  : Frame;
       Status : Receive_Status;
@@ -205,9 +260,9 @@ package body Coyote_App.Frontend.RPC is
                   exit Reader_Loop;
             end;
             if Value.Kind = Command then
-               if Value.Command_Name = Prompt
-                 or else Value.Command_Name = Steer
-               then
+               if Value.Command_Name = Steer then
+                  Accept_Steering (Value, State);
+               elsif Value.Command_Name = Prompt then
                   Parse_Prompt (Value, State);
                else
                   declare
@@ -236,20 +291,13 @@ package body Coyote_App.Frontend.RPC is
 
    procedure Emit (F : in out Instance; Name : Event_Kind; Data : JSON_Value)
    is
-      Value : constant Frame :=
-        Make_Event
-          (Agent_Id     => To_String (F.Agent_Id),
-           Sequence     => F.Next_Sequence,
-           Event_Name   => Name,
-           Payload_Json => Write (Data));
    begin
       if F.State = null then
          return;
       end if;
       F.State.all.Channel_Guard.Acquire;
       begin
-         Send_Frame (F.State.all.Channel, Value);
-         F.Next_Sequence := F.Next_Sequence + 1;
+         Emit_Locked (F.State, Name, Data);
          F.State.all.Channel_Guard.Release;
       exception
          when others =>
@@ -274,7 +322,7 @@ package body Coyote_App.Frontend.RPC is
       F.State := new Reader_State;
       Connect (F.State.all.Channel, Endpoint);
       F.Agent_Id := To_Unbounded_String (Agent_Id);
-      F.Next_Sequence := 1;
+      F.State.Agent_Id := F.Agent_Id;
       F.Is_Terminated := False;
       F.Terminal_State := Completed;
       F.State.all.Channel_Guard.Acquire;
@@ -585,6 +633,28 @@ package body Coyote_App.Frontend.RPC is
       return To_String (Text);
    end Read_Prompt;
 
+   overriding function Steering_Inbox (F : in out Instance)
+      return access LLM.Steering.Inbox is
+   begin
+      return (if F.State = null then null else F.State.Steering'Access);
+   end Steering_Inbox;
+
+   overriding procedure Report_Steering
+     (F          : in out Instance;
+      Request_Id : String;
+      Status     : LLM.Steering.Delivery_Status;
+      Reason     : String := "") is
+   begin
+      Emit
+        (F, Steer_Result,
+         Receipt
+           (Request_Id,
+            (case Status is
+                when LLM.Steering.Applied  => "applied",
+                when LLM.Steering.Rejected => "rejected"),
+            Reason));
+   end Report_Steering;
+
    overriding procedure Shutdown (F : in out Instance) is
    begin
       if F.Reader /= null then
@@ -601,7 +671,7 @@ package body Coyote_App.Frontend.RPC is
                   Make_Terminal
                     (Agent_Id => To_String (F.Agent_Id),
                      Status => F.Terminal_State,
-                     Last_Sequence => F.Next_Sequence - 1));
+                     Last_Sequence => F.State.Next_Sequence - 1));
                F.Is_Terminated := True;
             end if;
             Close (F.State.all.Channel);

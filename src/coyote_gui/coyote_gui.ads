@@ -218,6 +218,7 @@ package Coyote_GUI is
       Show_Detail,
       Model_Registry_Refreshed,
       Rpc_Frame,
+      Steering_Result,
       Shutdown);
 
    type Update is record

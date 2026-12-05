@@ -540,6 +540,7 @@ not wait for the complete user turn.
 | `LLM.Memory` | Memory taxonomy and MEMORY.md discovery | `src/llm/llm-memory.ads/.adb` |
 | `LLM.Session_Store` | JSONL session persistence and legacy-field-tolerant loading | `src/llm/llm-session_store.ads/.adb` |
 | `LLM.Agent` | Native agentic loop | `src/llm/llm-agent.ads/.adb` |
+| `LLM.Steering` | Protected FIFO for text input scoped to an active run | `src/llm/llm-steering.ads/.adb` |
 | `Coyote_App.Frontend` | Abstract frontend streaming contract | `src/coyote_app-frontend.ads` |
 | `Coyote_App.History` | Persisted session replay with Markdown content handling | `src/coyote_app-history.ads/.adb` |
 | `Coyote_Cmark` | Ada binding with scope-owned documents/iterators and copied string accessors | `src/coyote_cmark.ads/.adb` |
@@ -821,7 +822,19 @@ agent reset.
   → emit its final response and exit after the existing one-shot lifecycle
 ```
 
-The planned agents tree is a presentation-level virtual window manager. It
+Text Send to an active main agent or subagent uses the same protected
+`LLM.Steering` inbox. The GTK root submits locally; an RPC worker accepts the
+`Steer` command and reports `steerResult` events with the command request ID
+and `queued`, `applied`, or `rejected` status. The agent task adds queued text
+as user input after any in-flight model request and its tool batch, after
+Resume when paused, and before building the next model request. A normal
+final answer atomically drains the inbox or closes intake: a pending steer
+continues the same run, otherwise a one-shot worker exits immediately. Drafts
+are associated with their target and receipt; a rejected draft is retained in
+the composer or recoverable from the target conversation. Steering in a saved
+user message carries optional `steering: true` metadata for replay and Fork.
+
+The agents tree is a presentation-level virtual window manager. It
 retains independent process and session state for each subagent without
 merging conversations or keeping subagent processes alive after completion.
 The selected node is the driver's-seat target: prompts and applicable agent

@@ -50,6 +50,11 @@ package Coyote_App_Frontend_GUI_Tests is
    --  and stays authoritative through the View menu check.
    procedure Test_Auto_Scroll_Adopts_User_Gestures (T : in out Test);
 
+   --  A live subagent connected through the real GUI RPC service receives
+   --  steering with a unique request id; queued/applied receipts govern the
+   --  draft, terminal keeps the pending draft, and root's inbox stays empty.
+   procedure Test_Live_Subagent_Steering (T : in out Test);
+
    procedure Test_Product_Information_Icon (T : in out Test);
 
    procedure Test_Sandbox_Profiles_Menu (T : in out Test);

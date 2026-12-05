@@ -8,6 +8,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with GNATCOLL.JSON;         use GNATCOLL.JSON;
 with LLM.Agent;
+with LLM.Steering;
 with LLM.Compaction;
 with LLM.Events;
 with LLM.Session_Store;
@@ -86,10 +87,10 @@ package body Coyote_App.Headless is
       begin
          if Was_Aborted then
             Result.Set_Field ("error", Create ("aborted"));
-         elsif Length (Final_Text) > 0 then
-            Result.Set_Field ("output", Create (To_String (Final_Text)));
          elsif Length (Final_Error) > 0 then
             Result.Set_Field ("error", Create (To_String (Final_Error)));
+         elsif Length (Final_Text) > 0 then
+            Result.Set_Field ("output", Create (To_String (Final_Text)));
          else
             Result.Set_Field ("error", Create ("No response from agent"));
          end if;
@@ -337,6 +338,22 @@ package body Coyote_App.Headless is
          Was_Aborted  := False;
       end Reset_Prompt_Tracking;
 
+      procedure Observe_Steering
+        (Item : LLM.Steering.Message; Status : LLM.Steering.Delivery_Status;
+         Reason : String)
+      is
+         use type LLM.Steering.Delivery_Status;
+      begin
+         if Status = LLM.Steering.Applied then
+            --  The earlier model reply was provisional, not the result.
+            Reset_Prompt_Tracking;
+            Frontend.Begin_Request
+              (To_String (Item.Text), Coyote_App.Frontend.Steer);
+         end if;
+         Frontend.Report_Steering
+           (To_String (Item.Request_Id), Status, Reason);
+      end Observe_Steering;
+
       procedure Run_Prompt (Prompt : String) is
       begin
          Reset_Prompt_Tracking;
@@ -355,8 +372,10 @@ package body Coyote_App.Headless is
             Frontend.Begin_Request (Filtered);
             LLM.Agent.Run_Prompt
               (S        => Agent_Session,
-               Prompt   => Filtered,
-               On_Event => Dispatch_Agent_Event'Access);
+               Prompt      => Filtered,
+               On_Event    => Dispatch_Agent_Event'Access,
+               Steering    => Frontend.Steering_Inbox,
+               On_Steering => Observe_Steering'Access);
          end;
          if Opts.One_Shot then
             Store_One_Shot_Result;
