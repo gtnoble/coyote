@@ -12,7 +12,6 @@ with Gtk.Check_Menu_Item;
 with Gtk.Dialog;
 with Gtk.Event_Box;
 with Gtk.Flow_Box;
-with Gtk.GEntry;
 with Gtk.Label;
 with Gtk.Image;
 with Gtk.Menu_Item;
@@ -26,6 +25,8 @@ package Coyote_App.Frontend.GUI.Testing is
    function Status_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 
+   --  Every footer value is a selectable Gtk.Label: read-only in the sense
+   --  that it cannot be edited, but focusable and copyable.
    function Status_Fields_Read_Only
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
 
@@ -102,8 +103,14 @@ package Coyote_App.Frontend.GUI.Testing is
    function Status_Session_Group
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
 
-   function Status_Entry
-     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.GEntry.Gtk_Entry;
+   --  Selectable single-line Status value label; the Edit menu copies the
+   --  focused label through GTK's copy-clipboard action.
+   function Status_Value
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label;
+
+   --  Edit > Copy menu item, used to exercise the focused-label copy path.
+   function Copy_Menu_Item
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Menu_Item.Gtk_Menu_Item;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)

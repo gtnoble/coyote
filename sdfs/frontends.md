@@ -3339,3 +3339,28 @@ with GTK criticals fatal, including copy, wrapping at 560 pixels, and the
 inline meter layout. GTK interactions passed 9/9, the runner containment
 self-test passed, and the Help harness passed. The installed binary was
 not updated.
+
+## 2026-12-06 — Natural-width status-footer packing
+
+The status footer's existing three groups now use the internal
+`Coyote_GUI.Footer_Group` GTK helper
+(`src/coyote_gui/coyote_gui-footer_group.ads/.adb`). It measures each caption
+and value at its natural width for the current font and theme, then packs
+whole fields left-to-right. When the next field does not fit, the group starts
+a new line; spare space remains trailing instead of stretching fields. A
+field is ellipsized only when its natural width exceeds a line by itself, and
+its complete value remains selectable, copyable, and available in a tooltip.
+Text-field values are single-line framed selectable labels rather than
+entries. The `Context used` meter derives its width from its readout and theme
+so the token and percentage text stays inside the bar. No fixed pixel width,
+character count, or field-count cap governs the layout.
+
+The application and test development builds passed. Under Xvfb with GTK
+criticals fatal, the GUI frontend group passed 43/43. The compact footer
+regression also passed on Breeze, Adwaita, and Adwaita Dark; it checks
+natural-width packing, narrow-window ellipsis, copying the full value, inline
+meter geometry, and zoom. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. An earlier full-suite attempt
+reported 1,169 passes before timing out in the Conversation Stack tests; the
+two queued-image cases at that point passed individually. No full-suite pass,
+formal qualification, or acceptance is claimed. Requirements are unchanged.

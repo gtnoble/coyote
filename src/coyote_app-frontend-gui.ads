@@ -45,9 +45,9 @@ with Gtk.Tree_Store;
 with Gtk.Tree_View;
 with Gtk.Button;
 with Gtk.Check_Button;
+with Gtk.Css_Provider;
 with Gtk.Dialog;
 with Gtk.Image;
-with Gtk.GEntry;
 with Gtk.Label;
 with Gtk.Menu_Bar;
 with Gtk.Progress_Bar;
@@ -313,7 +313,7 @@ private
    type Status_Field is
      (Lifecycle_Status, Tool_Counts, Current_Model, Subagent_Model,
       Thinking_Level, Sandbox_Profile, Working_Directory, Session_Identifier);
-   type Status_Fields is array (Status_Field) of Gtk.GEntry.Gtk_Entry;
+   type Status_Fields is array (Status_Field) of Gtk.Label.Gtk_Label;
    type Status_Captions is array (Status_Field) of Gtk.Label.Gtk_Label;
    package Agent_Status_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => Agent_Status_Entry);
@@ -391,6 +391,7 @@ private
       Displayed_Status        : Unbounded_String;
       Footer_Fields           : Status_Fields;
       Footer_Captions         : Status_Captions;
+      Footer_Zoom_Style       : Gtk.Css_Provider.Gtk_Css_Provider;
       Context_Caption         : Gtk.Label.Gtk_Label;
       Context_Readout         : Gtk.Label.Gtk_Label;
       Status_Content_Box      : Gtk.Box.Gtk_Box;

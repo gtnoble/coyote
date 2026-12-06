@@ -35,8 +35,10 @@ package body Coyote_App.Frontend.GUI.Testing is
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean
    is
    begin
+      --  Footer values are labels, not entries: they cannot be edited, and
+      --  selectable labels remain focusable and copyable.
       for Id in Coyote_App.Frontend.GUI.Status_Field loop
-         if F.Footer_Fields (Id).Get_Editable then
+         if not F.Footer_Fields (Id).Get_Selectable then
             return False;
          end if;
       end loop;
@@ -237,11 +239,18 @@ package body Coyote_App.Frontend.GUI.Testing is
       return Session;
    end Status_Session_Group;
 
-   function Status_Entry
-     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.GEntry.Gtk_Entry is
+   function Status_Value
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label is
    begin
       return F.Footer_Fields (Lifecycle_Status);
-   end Status_Entry;
+   end Status_Value;
+
+   function Copy_Menu_Item
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Menu_Item.Gtk_Menu_Item
+   is
+   begin
+      return F.Copy_Item;
+   end Copy_Menu_Item;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)

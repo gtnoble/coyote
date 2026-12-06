@@ -50,6 +50,17 @@ supporting typed status publication, optional primitives, helpers, and update
 payloads. This is a developer implementation record; no test, build,
 qualification, parity, or acceptance claim is made.
 
+**Status footer layout amendment (2026-12-06):** The three footer groups use
+`Coyote_GUI.Footer_Group` to measure natural caption and value widths at the
+current font and theme, then pack whole fields left-to-right with spare space
+trailing. A field is ellipsized only when it is too wide for a line by itself.
+Text values are single-line framed selectable labels whose full text remains
+selectable and copyable and is available in a tooltip, and the `Context used`
+meter is sized to its readout so the text stays inside. No fixed pixel width,
+character count, or field-count cap governs the layout. Section 5.34 and §4.1
+record the behavior and unit. This is a developer documentation record; no
+test, build, qualification, parity, or acceptance claim is made.
+
 **Native-math port (PCR-125):** SRS-MATH v1.0 and D01–D15 remain authoritative; this design does not change their scope. The coordinator-owned report §11, “Current implementation and qualification reconciliation — 2026-11-06”, is the current checkpoint; §10 and earlier sections are historical. Runtime Pango shaping and Unicode fallback are available, but system font-family resolution remains unpinned. Current evidence is recorded, not freshly reverified: 2,930 coverage rows comprise 2,929 partial, one approved deviation, zero qualified and zero missing; this source crosswalk does not show all behaviors complete. Recorded image comparison is 28/29 with `utilde-long` 0.9851 against the unchanged 0.99 threshold. Inline formulas still render through the GTK-main-task path; do not infer off-thread inline painting. Cooperative polling does not preempt native C calls or guarantee queue-inclusive 250 ms completion; the 50 ms representative warm p95 and separate 50 ms GTK work-slice targets remain open. The shared 64 MiB `Math_Raster_Budget` accounts for retained leases, not whole-job 256 MiB or process-wide memory. Full width/origin/options equivalence, complete-corpus readiness and human visual/accessibility acceptance remain open. No acceptance is implied.
 
 ---
@@ -459,6 +470,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Updates` | Protected agent→GTK queue | `src/coyote_gui/coyote_gui-updates.ads/.adb` |
 | `Coyote_GUI.Prompt_Queue` | Protected GTK→agent queue | `src/coyote_gui/coyote_gui-prompt_queue.ads/.adb` |
 | `Coyote_GUI.Conversation_Stack` | Native GTK exchange and step-frame host, update routing, Markdown response lifecycle, local-image request context, tool cards, and reset handling | `src/coyote_gui/coyote_gui-conversation_stack.ads/.adb` |
+| `Coyote_GUI.Footer_Group` | Internal GTK status-footer layout helper; measures caption and value natural widths at the current font and theme, packs whole fields left-to-right with trailing spare space, and ellipsizes only a field wider than its own line | `src/coyote_gui/coyote_gui-footer_group.ads/.adb` |
 | `Coyote_GUI.Response_Table` | Private adaptive GTK realization of native GFM response tables; local horizontal overflow and complete-grid Canvas capture | `src/coyote_gui/coyote_gui-response_table.ads/.adb` |
 | `Coyote_GUI.Text_Safety` | Conversation layout, NUL-safe UTF-8 streaming, fresh-iterator appends and boundary task ownership | `src/coyote_gui/coyote_gui-text_safety.ads/.adb` |
 | `Coyote_GUI.Transcript_Text_View` | Private GTK text view that follows the viewport width and updates its height after rewrapping | `src/coyote_gui/coyote_gui-transcript_text_view.ads/.adb` |
@@ -2683,20 +2695,26 @@ startup and is the sole GTK conversation presentation (see §5.15).
 - The main window uses one vertical `Gtk.Box` with the expanding conversation
   scroller first, followed by a horizontal `Gtk.Separator`, a padded prompt
   control area, a second horizontal `Gtk.Separator`, and a padded persistent
-  status area. The status area is a vertical box of `Gtk.Flow_Box` groups
-  with a thin `Gtk.Separator` between the status and context group and the remaining
-  groups. Each group sets `Gtk.Flow_Box.Set_Min_Children_Per_Line (1)` and a
-  group-specific maximum (three, four, and two children), so a narrow window
-  wraps whole fields onto additional lines rather than clipping or dropping
-  them. Every text field value is a read-only, selectable and copyable
-  `GtkEntry` with a mnemonic caption and a full-value tooltip; the field set
-  is fixed, and an unavailable value is never removed.
+  status area. The status area is a vertical box of three
+  `Coyote_GUI.Footer_Group` containers with a thin `Gtk.Separator` between the
+  status and context group and the remaining groups. `Footer_Group` measures
+  each caption and value at its natural width for the current font and theme,
+  then packs whole fields left-to-right, starting a new line when the next
+  field does not fit and leaving spare space trailing rather than stretching
+  fields. A field is ellipsized only when its natural width exceeds a line by
+  itself; the full value remains selectable and copyable and is exposed as a
+  tooltip. Every text field value is a single-line, framed, read-only,
+  selectable and copyable label with a mnemonic caption; the field set is
+  fixed, and an unavailable value is never removed. No fixed pixel width,
+  character count, or field-count cap governs the group layout.
   - **Status and context** carries the selected agent's latest lifecycle
-    message in a single-line `Status` entry and a `Tools` count field
+    message in a single-line `Status` field and a `Tools` count field
     (`N completed, M running`). The `Context used` meter overlays a label on
-    the native `Gtk.Progress_Bar` so no separate text row is needed. It
-    shows `used of limit tokens (P%)` using SI counts, fills from
-    `min(tokens, limit) / limit`, and shows `Unavailable` with an empty
+    the native `Gtk.Progress_Bar` so no separate text row is needed. The
+    meter chooses its width from the readout at the current theme and font,
+    so the token and percentage text remains inside the bar without a fixed
+    meter width. It shows `used of limit tokens (P%)` using SI counts, fills
+    from `min(tokens, limit) / limit`, and shows `Unavailable` with an empty
     fraction when the context limit is unknown.
   - **Model and settings** carries `Current model`, `Subagent model`,
     `Thinking`, and `Sandbox`.
