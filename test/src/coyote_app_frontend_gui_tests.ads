@@ -32,7 +32,7 @@ package Coyote_App_Frontend_GUI_Tests is
 
    --  The activity view retains every status message newest first, rejects
    --  user edits, and keeps the typed groups visible.
-   procedure Test_Status_Activity_Scrollback (T : in out Test);
+   procedure Test_Compact_Status_Footer (T : in out Test);
 
    procedure Test_Reset_Agents_Rejects_Old_Generation
      (T : in out Test);

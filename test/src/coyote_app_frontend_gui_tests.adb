@@ -53,6 +53,7 @@ with Gdk.Pixbuf;
 with Gdk.Property;
 with Gdk.RGBA;
 with Gtk.Box;
+with Gtk.Accel_Group;
 with Gtk.Adjustment;
 with Gtk.Bin;
 with Gtk.Button;
@@ -77,6 +78,7 @@ with Gtk.Dialog;
 with Gtk.Enums;
 with Gtk.Event_Box;
 with Gtk.Flow_Box;
+with Gtk.Flow_Box_Child;
 with Gtk.Image;
 with Gtk.Icon_Theme;
 with Gtk.Main;
@@ -93,6 +95,10 @@ with Gtk.Tree_Model;
 with Gtk.Tree_View;
 with Gtk.Widget;
 with Gtk.Window;
+with Pango.Context;
+with Pango.Enums;
+with Pango.Font;
+with Pango.Layout;
 
 package body Coyote_App_Frontend_GUI_Tests is
 
@@ -103,6 +109,7 @@ package body Coyote_App_Frontend_GUI_Tests is
    use type Glib.Object.GObject;
    use type Gtk.Enums.Gtk_Orientation;
    use type Gtk.Box.Gtk_Box;
+   use type Gtk.GEntry.Gtk_Entry;
    use type Gtk.Dialog.Gtk_Dialog;
    use type Gtk.Image.Gtk_Image;
    use type Gtk.Image.Gtk_Image_Type;
@@ -112,7 +119,10 @@ package body Coyote_App_Frontend_GUI_Tests is
    use type GNAT.Strings.String_Access;
    use type Gtk.Separator.Gtk_Separator;
    use type Gtk.Flow_Box.Gtk_Flow_Box;
+   use type Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
    use type Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+   use type Gtk.Label.Gtk_Label;
+   use type Pango.Layout.Pango_Ellipsize_Mode;
    use type Gtk.Text_View.Gtk_Text_View;
    use type Gtk.Tree_View.Gtk_Tree_View;
    use type Gtk.Tree_Model.Gtk_Tree_Model;
@@ -129,6 +139,47 @@ package body Coyote_App_Frontend_GUI_Tests is
          Quit := Gtk.Main.Main_Iteration;
       end loop;
    end Drain_Events;
+
+   --  Count the direct Gtk.Flow_Box_Child frames in a footer group.  The
+   --  production footer no longer relies on configured maximum columns.
+   function Flow_Child_Count
+     (Group : Gtk.Flow_Box.Gtk_Flow_Box) return Natural
+   is
+      Count : Natural := 0;
+   begin
+      loop
+         exit when Group.Get_Child_At_Index (Glib.Gint (Count)) = null;
+         Count := Count + 1;
+      end loop;
+      return Count;
+   end Flow_Child_Count;
+
+   function Flow_Child
+     (Group : Gtk.Flow_Box.Gtk_Flow_Box;
+      Index : Natural) return Gtk.Flow_Box_Child.Gtk_Flow_Box_Child is
+     (Group.Get_Child_At_Index (Glib.Gint (Index)));
+
+   --  Natural width of one unwrapped footer row.  Gtk.Flow_Box itself reports
+   --  only its widest child as its preferred width.
+   function Flow_Row_Width
+     (Group : Gtk.Flow_Box.Gtk_Flow_Box) return Glib.Gint
+   is
+      Count : constant Natural := Flow_Child_Count (Group);
+      Total : Glib.Gint := 0;
+      Minimum, Natural_Width : Glib.Gint;
+      Cell : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+   begin
+      if Count = 0 then
+         return 0;
+      end if;
+      Total := Glib.Gint (Count - 1) * Glib.Gint (Group.Get_Column_Spacing);
+      for Index in 0 .. Count - 1 loop
+         Cell := Flow_Child (Group, Index);
+         Cell.Get_Preferred_Width (Minimum, Natural_Width);
+         Total := Total + Glib.Gint'Max (Natural_Width, Minimum);
+      end loop;
+      return Total;
+   end Flow_Row_Width;
 
    function Display_Available return Boolean is
    begin
@@ -156,15 +207,24 @@ package body Coyote_App_Frontend_GUI_Tests is
 
    procedure Test_Layout_And_Shutdown_Lifecycle (T : in out Test) is
       use Coyote_App.Frontend.GUI.Testing;
+      use type Pango.Enums.Weight;
+
+      function Font_Weight (Widget : Gtk.Widget.Gtk_Widget)
+        return Pango.Enums.Weight
+      is
+        (Pango.Font.Get_Weight
+           (Pango.Context.Get_Font_Description (Widget.Get_Pango_Context)));
       Frontend             : Coyote_App.Frontend.GUI.Instance;
       Outer                : Gtk.Box.Gtk_Box;
       Prompt               : Gtk.Box.Gtk_Box;
       Status               : Gtk.Box.Gtk_Box;
       Status_Content       : Gtk.Box.Gtk_Box;
       Status_Help          : Gtk.Event_Box.Gtk_Event_Box;
+      Footer               : Gtk.Flow_Box.Gtk_Flow_Box;
       Activity             : Gtk.Flow_Box.Gtk_Flow_Box;
       Models               : Gtk.Flow_Box.Gtk_Flow_Box;
       Session_Group        : Gtk.Flow_Box.Gtk_Flow_Box;
+      Groups               : array (1 .. 3) of Gtk.Flow_Box.Gtk_Flow_Box;
       Progress             : Gtk.Progress_Bar.Gtk_Progress_Bar;
       Conv_Prompt          : Gtk.Separator.Gtk_Separator;
       Prompt_Status        : Gtk.Separator.Gtk_Separator;
@@ -182,9 +242,11 @@ package body Coyote_App_Frontend_GUI_Tests is
       Status               := Status_Box (Frontend);
       Status_Content       := Status_Content_Box (Frontend);
       Status_Help          := Status_Event_Box (Frontend);
+      Footer               := Status_Footer_Group (Frontend);
       Activity             := Status_Activity_Group (Frontend);
       Models               := Status_Models_Group (Frontend);
       Session_Group        := Status_Session_Group (Frontend);
+      Groups               := (Activity, Models, Session_Group);
       Progress             := Context_Progress (Frontend);
       Conv_Prompt          := Conversation_Prompt_Separator (Frontend);
       Prompt_Status        := Prompt_Status_Separator (Frontend);
@@ -253,25 +315,55 @@ package body Coyote_App_Frontend_GUI_Tests is
          "the help EventBox wraps the status content box");
       Assert
         (Status_Content.Get_Orientation = Gtk.Enums.Orientation_Vertical,
-         "status content box stacks its groups vertically");
+         "status content box hosts its single footer vertically");
+      Assert (Footer /= null, "status content creates an outer footer flow");
       Assert
-        (Status_Content.Get_Child (0) = Gtk.Widget.Gtk_Widget (Activity),
-         "activity group is the first content-box child");
+        (Status_Content.Get_Child (0) = Gtk.Widget.Gtk_Widget (Footer),
+         "the outer footer group is the content box's sole child");
       Assert
-        (Status_Content.Get_Child (1) /= null
-         and then Status_Content.Get_Child (1).all
-           in Gtk.Separator.Gtk_Separator_Record'Class,
-         "a separator divides the activity and model groups");
+        (Status_Content.Get_Child (1) = null,
+         "no separator divides the width-adaptive footer groups");
       Assert
-        (Status_Content.Get_Child (2) = Gtk.Widget.Gtk_Widget (Models),
-         "model group follows the separator");
+        (Footer.Get_Column_Spacing = 24
+         and then Footer.Get_Row_Spacing = 4,
+         "the outer footer uses wide column gaps and tight row gaps");
       Assert
-        (Status_Content.Get_Child (3) = Gtk.Widget.Gtk_Widget (Session_Group),
-         "session group is the last content-box child");
-      Assert (Activity /= null, "activity group is a flow box");
+        (Flow_Child_Count (Footer) = 3,
+         "the outer footer frames all three field groups");
       Assert
-        (Models /= null and then Session_Group /= null,
-         "model and session groups are flow boxes");
+        (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Footer, 0)))
+           = Gtk.Widget.Gtk_Widget (Activity),
+         "activity group is the first framed footer child");
+      Assert
+        (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Footer, 1)))
+           = Gtk.Widget.Gtk_Widget (Models),
+         "model group is the second framed footer child");
+      Assert
+        (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Footer, 2)))
+           = Gtk.Widget.Gtk_Widget (Session_Group),
+         "session group is the last framed footer child");
+      for Group of Groups loop
+         Assert (Group /= null, "each status group is a flow box");
+         Assert
+           (Group.Get_Column_Spacing = 16 and then Group.Get_Row_Spacing = 4,
+            "footer fields have room between columns and wrapped rows");
+         for Index in 0 .. Flow_Child_Count (Group) - 1 loop
+            declare
+               Cell : constant Gtk.Box.Gtk_Box := Gtk.Box.Gtk_Box
+                 (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin
+                    (Flow_Child (Group, Index))));
+               Caption : constant Gtk.Widget.Gtk_Widget := Cell.Get_Child (0);
+            begin
+               Assert
+                 (Font_Weight (Caption) = Pango.Enums.Pango_Weight_Bold,
+                  "every status caption is bold, including the meter");
+            end;
+         end loop;
+      end loop;
+      Assert
+        (Font_Weight (Gtk.Widget.Gtk_Widget (Status_Value (Frontend)))
+           < Pango.Enums.Pango_Weight_Bold,
+         "status values do not receive the caption weight");
       Assert
         (Activity /= null
          and then Gtk.Widget.Is_Ancestor
@@ -279,27 +371,31 @@ package body Coyote_App_Frontend_GUI_Tests is
             Gtk.Widget.Gtk_Widget (Activity)),
          "the context meter sits in the activity group");
       Assert
-        (Activity /= null
-         and then Status_View (Frontend) /= null
+        (Status_Value (Frontend) /= null
          and then Gtk.Widget.Is_Ancestor
-           (Gtk.Widget.Gtk_Widget (Status_View (Frontend)),
+           (Gtk.Widget.Gtk_Widget (Status_Value (Frontend)),
             Gtk.Widget.Gtk_Widget (Activity)),
-         "the scrolled activity history sits in the activity group");
+         "the activity group presents Status as a selectable label");
       Assert
-        (Activity /= null
-         and then Status_Scroll (Frontend) /= null
-         and then Gtk.Widget.Is_Ancestor
-           (Gtk.Widget.Gtk_Widget (Status_Scroll (Frontend)),
-            Gtk.Widget.Gtk_Widget (Activity)),
-         "the activity history viewport sits in the activity group");
+        (Gtk.Box.Get_Child
+           (Gtk.Box.Gtk_Box
+              (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Activity, 0)))),
+            1) = Gtk.Widget.Gtk_Widget (Status_Value (Frontend)),
+         "the status value sits beside its caption without a frame");
       Assert
-        (Activity.Get_Max_Children_Per_Line = 3
-         and then Models.Get_Max_Children_Per_Line = 4
-         and then Session_Group.Get_Max_Children_Per_Line = 2,
-         "each status group keeps its column count");
+        (Status_Value (Frontend).Get_Selectable
+         and then Status_Value (Frontend).Get_Single_Line_Mode
+         and then Status_Value (Frontend).Get_Ellipsize
+           = Pango.Layout.Ellipsize_Middle,
+         "the Status value is a selectable single-line ellipsizing label");
+      Assert
+        (Flow_Child_Count (Activity) = 3
+         and then Flow_Child_Count (Models) = 4
+         and then Flow_Child_Count (Session_Group) = 2,
+         "each status group packs one direct cell per field");
       Assert
         (Progress.Get_Fraction = 0.0
-         and then Progress.Get_Text = "Unavailable"
+         and then Context_Text (Frontend) = "Unavailable"
          and then Progress.Get_Tooltip_Text = "Context limit unavailable",
          "context meter starts empty and reports an unavailable limit");
 
@@ -661,8 +757,8 @@ package body Coyote_App_Frontend_GUI_Tests is
          and then Tool_Counts_Text (Frontend) = "Unavailable"
          and then Context_Text (Frontend) = "Unavailable",
          "a worker without a snapshot renders unavailable readouts");
-      Assert (Status_Buffer_Text (Frontend) = "Starting",
-              "the activity history starts from the worker fallback");
+      Assert (Status_Value (Frontend).Get_Text = "Starting",
+              "the Status field starts from the worker fallback");
       Assert (Status_Fields_Visible (Frontend),
               "the model and session groups stay visible for any agent");
 
@@ -690,8 +786,8 @@ package body Coyote_App_Frontend_GUI_Tests is
       Select_Agent (Frontend, "worker");
       Assert (Status_Text (Frontend) = "worker status",
               "selecting the worker displays its latest status");
-      Assert (Status_Buffer_Text (Frontend) = "Worker status",
-              "the worker activity history is replayed on selection");
+      Assert (Status_Value (Frontend).Get_Text = "Worker status",
+              "the Status field shows the selected worker message");
       Assert (Current_Model_Text (Frontend) = "test/model-b"
               and then Thinking_Level_Text (Frontend) = "low"
               and then Sandbox_Profile_Text (Frontend) = "read-only"
@@ -701,9 +797,8 @@ package body Coyote_App_Frontend_GUI_Tests is
               "the worker typed snapshot is shown while it is selected");
       Assert (Context_Text (Frontend) = "5k of 200k tokens (2%)",
               "the worker context usage is isolated from the root");
-      Assert (Status_View_Editable (Frontend) = False
-              and then Status_Fields_Read_Only (Frontend),
-              "the status history and typed readouts are read-only");
+      Assert (Status_Fields_Read_Only (Frontend),
+              "footer values are selectable, read-only labels");
 
       Apply_Event
         (Frontend, "root", 4, Status, "{""text"":""another root""}");
@@ -717,10 +812,8 @@ package body Coyote_App_Frontend_GUI_Tests is
               and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
               "selecting root restores its typed snapshot and context");
       Assert
-        (Status_Buffer_Text (Frontend)
-           = "Another root" & ASCII.LF & "Updated root" & ASCII.LF
-             & "Root status",
-         "selecting root restores its retained activity scrollback");
+        (Status_Value (Frontend).Get_Text = "Another root",
+         "selecting root restores only its latest status message");
 
       --  The coordinator's subagent default is a global readout: an
       --  override is marked, a plain default is not, and clearing it
@@ -755,10 +848,10 @@ package body Coyote_App_Frontend_GUI_Tests is
       Drain_Events;
       Assert (Status_Text (Frontend) = "ready",
               "reset clears cached status and shows root lifecycle fallback");
-      Assert (Status_Buffer_Text (Frontend) = "Ready"
+      Assert (Status_Value (Frontend).Get_Text = "Ready"
               and then Selected_Agent (Frontend) = "root"
               and then Registry_Count (Frontend) = 1,
-              "reset clears the scrollback and reselects the root");
+              "reset clears the Status field and reselects the root");
       Assert (Current_Model_Text (Frontend) = "Unavailable"
               and then Context_Text (Frontend) = "Unavailable",
               "reset clears the typed snapshot and context readouts");
@@ -767,102 +860,459 @@ package body Coyote_App_Frontend_GUI_Tests is
       Main_Window (Frontend).Destroy;
    end Test_Selected_Agent_Status;
 
-   procedure Test_Status_Activity_Scrollback (T : in out Test) is
+   procedure Test_Compact_Status_Footer (T : in out Test) is
       use Coyote_App.Agent_RPC;
       use Coyote_App.Frontend.GUI.Testing;
-      use type Gtk.Enums.Gtk_Policy_Type;
-      Frontend  : Coyote_App.Frontend.GUI.Instance;
-      View      : Gtk.Text_View.Gtk_Text_View;
-      Scroll    : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
-      H_Policy  : Gtk.Enums.Gtk_Policy_Type;
-      V_Policy  : Gtk.Enums.Gtk_Policy_Type;
+      use Ada.Real_Time;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
    begin
       if not T.Display_Available then
          return;
       end if;
 
       Coyote_App.Frontend.GUI.Create
-        (Frontend, "coyote status scrollback test", Pop_Under => True);
-      View   := Status_View (Frontend);
-      Scroll := Status_Scroll (Frontend);
-
-      Assert (View /= null and then Scroll /= null,
-              "the activity group owns a scrolled history view");
-      Assert (View.Get_Editable = False
-              and then View.Get_Cursor_Visible = False,
-              "the native activity view rejects edits and hides the caret");
-      Assert (Status_Fields_Read_Only (Frontend),
-              "every typed footer entry is read-only");
-      Assert (Status_Fields_Visible (Frontend),
-              "the model and session readouts are always rendered");
-
-      Scroll.Get_Policy (H_Policy, V_Policy);
-      Assert (H_Policy = Gtk.Enums.Policy_Never
-              and then V_Policy = Gtk.Enums.Policy_Always,
-              "the activity viewport hides horizontal scrolling and keeps "
-              & "a vertical scrollbar");
-
+        (Frontend, "coyote compact status footer test", Pop_Under => True);
       Apply_Event (Frontend, "root", 1, Status, "{""text"":""one""}");
-      Apply_Event (Frontend, "root", 2, Status, "{""text"":""two""}");
-      Apply_Event (Frontend, "root", 3, Status, "{""text"":""three""}");
-      Assert (Status_Text (Frontend) = "three",
-              "the latest status replaces the selected-agent text");
-      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
-                & "Two" & ASCII.LF & "One",
-              "the activity history shows every earlier message newest first");
-
-      --  A repeated identical status is not appended twice.
-      Apply_Event (Frontend, "root", 4, Status, "{""text"":""three""}");
-      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
-                & "Two" & ASCII.LF & "One",
-              "an unchanged status does not duplicate the activity entry");
-
-      --  Background worker status stays out of the root's scrollback.
-      Apply_Handshake (Frontend, "worker", "root", "worker");
+      Apply_Event (Frontend, "root", 2, Status,
+                   "{""text"":""two\nthree""}");
       Apply_Event
-        (Frontend, "worker", 1, Status, "{""text"":""worker""}");
-      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
-                & "Two" & ASCII.LF & "One",
-              "a background worker status does not alter the root history");
+        (Frontend, "root", 3, Context_Update,
+         "{""contextTokens"":1000,""contextWindow"":100000}");
 
       declare
-         use Ada.Real_Time;
          Win : constant Gtk.Window.Gtk_Window := Main_Window (Frontend);
-         Adjustment : constant Gtk.Adjustment.Gtk_Adjustment :=
-           Scroll.Get_Vadjustment;
+         Value : constant Gtk.Label.Gtk_Label := Status_Value (Frontend);
+         Content : constant Gtk.Box.Gtk_Box :=
+           Status_Content_Box (Frontend);
+         Footer : constant Gtk.Flow_Box.Gtk_Flow_Box :=
+           Status_Footer_Group (Frontend);
+         Activity : constant Gtk.Flow_Box.Gtk_Flow_Box :=
+           Status_Activity_Group (Frontend);
          Models : constant Gtk.Flow_Box.Gtk_Flow_Box :=
            Status_Models_Group (Frontend);
-         Deadline : constant Time := Clock + Seconds (2);
-         Target_Width : constant Glib.Gint := 560;
+         Session_Group : constant Gtk.Flow_Box.Gtk_Flow_Box :=
+           Status_Session_Group (Frontend);
+         Bar : constant Gtk.Progress_Bar.Gtk_Progress_Bar :=
+           Context_Progress (Frontend);
+         Readout : constant Gtk.Label.Gtk_Label := Context_Readout (Frontend);
+         Copy_Item : constant Gtk.Menu_Item.Gtk_Menu_Item :=
+           Copy_Menu_Item (Frontend);
+         Wide_Width : Glib.Gint := 800;
+         One_Line_Width : Glib.Gint := 800;
+         Narrow_Width : Glib.Gint := 480;
+         Two_Line_Width : Glib.Gint;
+         Footer_Natural : Glib.Gint;
+         First_Two_Natural : Glib.Gint;
+         Label_X, Label_Y : Glib.Gint;
+         Inside_Bar : Boolean;
+         Meter_Min, Meter_Nat : Glib.Gint;
+         Readout_Min, Readout_Nat : Glib.Gint;
+         pragma Unreferenced (Readout_Min);
+         Minimum, Full_Natural : Glib.Gint;
+         Status_Cell_Width : Glib.Gint := 0;
+
+         procedure Resize_And_Wait (Width : Glib.Gint) is
+            Deadline : constant Time := Clock + Seconds (2);
+         begin
+            Win.Resize (Width, 700);
+            Wait_For_Layout : loop
+               Drain_Events;
+               exit Wait_For_Layout
+                 when Win.Get_Allocated_Width = Width
+                 and then Footer.Get_Allocated_Width > 0
+                 and then Width - Footer.Get_Allocated_Width in 0 .. 64;
+               exit Wait_For_Layout when Clock >= Deadline;
+               delay 0.01;
+            end loop Wait_For_Layout;
+         end Resize_And_Wait;
+
+         function Child_Position
+           (Cell  : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+            Group : Gtk.Flow_Box.Gtk_Flow_Box;
+            X, Y  : out Glib.Gint) return Boolean
+         is
+            Result : Boolean;
+         begin
+            Cell.Translate_Coordinates
+              (Gtk.Widget.Gtk_Widget (Group), 0, 0, X, Y, Result);
+            return Result;
+         end Child_Position;
+
+         function Cell_Natural (Index : Natural) return Glib.Gint is
+            Minimum, Natural_Width : Glib.Gint;
+         begin
+            Flow_Child (Footer, Index).Get_Preferred_Width
+              (Minimum, Natural_Width);
+            return Glib.Gint'Max (Minimum, Natural_Width);
+         end Cell_Natural;
+
+         --  Follow the footer's whole-field wrapping for the current
+         --  allocation, then verify the actual rows and cell sizes against
+         --  the natural requests.  This does not rely on a window manager.
+         procedure Check_Footer_Flow
+           (Expected_Rows : Natural; Name : String)
+         is
+            Available : constant Glib.Gint := Footer.Get_Allocated_Width;
+            Expected_X, Expected_Y : array (0 .. 2) of Glib.Gint;
+            Expected_W, Expected_H : array (0 .. 2) of Glib.Gint;
+            Used, X, Y, Row_Height, Width : Glib.Gint := 0;
+            Minimum_Width, Natural_Width : Glib.Gint;
+            Minimum_Height, Natural_Height : Glib.Gint;
+            Rows : Natural := 0;
+            Cell : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+            Actual_X, Actual_Y : Glib.Gint;
+            Ok : Boolean;
+         begin
+            Assert
+              (Available > 0, Name & " has a positive footer allocation");
+            for Index in 0 .. 2 loop
+               Cell := Flow_Child (Footer, Index);
+               Cell.Get_Preferred_Width (Minimum_Width, Natural_Width);
+               Assert
+                 (Natural_Width >= Minimum_Width,
+                  Name & " cell width covers its minimum request");
+               Width := Glib.Gint'Min (Natural_Width, Available);
+               if Index = 0 then
+                  Rows := 1;
+                  X := 0;
+               else
+                  X := Used + Glib.Gint (Footer.Get_Column_Spacing);
+                  if X + Width > Available then
+                     Y := Y + Row_Height
+                       + Glib.Gint (Footer.Get_Row_Spacing);
+                     X := 0;
+                     Row_Height := 0;
+                     Rows := Rows + 1;
+                  end if;
+               end if;
+               Cell.Get_Preferred_Height_For_Width
+                 (Width, Minimum_Height, Natural_Height);
+               Assert
+                 (Natural_Height >= Minimum_Height,
+                  Name & " cell height covers its minimum request");
+               Row_Height := Glib.Gint'Max (Row_Height, Natural_Height);
+               Expected_X (Index) := X;
+               Expected_Y (Index) := Y;
+               Expected_W (Index) := Width;
+               Expected_H (Index) := Natural_Height;
+               Used := X + Width;
+            end loop;
+            Assert
+              (Rows = Expected_Rows,
+               Name & " natural requests produce" & Natural'Image (Rows)
+               & " rows, not" & Natural'Image (Expected_Rows));
+            Assert
+              (abs (Footer.Get_Allocated_Height - (Y + Row_Height)) <= 2,
+               Name & " height follows its wrapped rows");
+            for Index in 0 .. 2 loop
+               Cell := Flow_Child (Footer, Index);
+               Ok := Child_Position (Cell, Footer, Actual_X, Actual_Y);
+               Assert
+                 (Ok
+                  and then Actual_X = Expected_X (Index)
+                  and then Actual_Y = Expected_Y (Index),
+                  Name & " cell" & Integer'Image (Index)
+                  & " allocation follows natural requests");
+               Assert
+                 (Cell.Get_Allocated_Width = Expected_W (Index)
+                  and then Cell.Get_Allocated_Height = Expected_H (Index),
+                  Name & " cell" & Integer'Image (Index)
+                  & " uses its requested size");
+            end loop;
+         end Check_Footer_Flow;
+
+         procedure Check_Left_Packing
+           (Group : Gtk.Flow_Box.Gtk_Flow_Box; Name : String)
+         is
+            Count : constant Natural := Flow_Child_Count (Group);
+            Cell : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+            Minimum, Natural_Width : Glib.Gint;
+            First_Allowance, Allowance : Glib.Gint := 0;
+            Previous_X, Previous_Y, Previous_Width : Glib.Gint := 0;
+            X, Y : Glib.Gint;
+            Ok : Boolean;
+         begin
+            Assert (Count > 0, Name & " group contains framed cells");
+            for Index in 0 .. Count - 1 loop
+               Cell := Flow_Child (Group, Index);
+               Cell.Get_Preferred_Width (Minimum, Natural_Width);
+               Allowance := Cell.Get_Allocated_Width - Natural_Width;
+               Assert
+                 (Cell.Get_Allocated_Width > 0
+                  and then Natural_Width >= Minimum
+                  and then Allowance >= 0,
+                  Name & " cell keeps at least its natural width");
+               if Index = 0 then
+                  First_Allowance := Allowance;
+               else
+                  Assert
+                    (abs (Allowance - First_Allowance) <= 2,
+                     Name & " cells receive no extra fill width");
+               end if;
+               Ok := Child_Position (Cell, Group, X, Y);
+               Assert (Ok, Name & " cell coordinates translate");
+               if Index = 0 then
+                  Assert (X = 0, Name & " starts at the left edge");
+               else
+                  Assert (Y = Previous_Y,
+                          Name & " cells share the wide row");
+                  Assert
+                    (abs (X - Previous_X - Previous_Width
+                       - Glib.Gint (Group.Get_Column_Spacing)) <= 1,
+                     Name & " adjacent cells use only column spacing");
+               end if;
+               Previous_X := X;
+               Previous_Y := Y;
+               Previous_Width := Cell.Get_Allocated_Width;
+            end loop;
+            Assert
+              (Previous_X + Previous_Width <= Group.Get_Allocated_Width,
+               Name & " does not overflow its group");
+         end Check_Left_Packing;
       begin
-         for I in 5 .. 16 loop
+         Assert
+           (Value.Get_Selectable
+            and then Value.Get_Single_Line_Mode
+            and then Value.Get_Ellipsize = Pango.Layout.Ellipsize_Middle
+            and then Value.Get_Text = "Two three"
+            and then Value.Get_Tooltip_Text = "Two three",
+            "Status is a selectable single-line label with the latest "
+            & "message");
+
+         Assert (Footer /= null, "the status content box has an outer footer");
+         Assert
+           (Content.Get_Child (0) = Gtk.Widget.Gtk_Widget (Footer)
+            and then Content.Get_Child (1) = null,
+            "the outer footer is the content box's sole child");
+         Assert
+           (Flow_Child_Count (Footer) = 3,
+            "the outer footer frames the three field groups");
+         Assert
+           (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Footer, 0)))
+              = Gtk.Widget.Gtk_Widget (Activity)
+            and then
+              Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Footer, 1)))
+              = Gtk.Widget.Gtk_Widget (Models)
+            and then
+              Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Footer, 2)))
+              = Gtk.Widget.Gtk_Widget (Session_Group),
+            "the outer footer preserves Activity, Models, Session order");
+         Assert
+           (Flow_Row_Width (Activity) > 0
+            and then Flow_Row_Width (Models) > 0
+            and then Flow_Row_Width (Session_Group) > 0,
+            "each inner footer group measures a natural row");
+
+         First_Two_Natural :=
+           Cell_Natural (0) + Glib.Gint (Footer.Get_Column_Spacing)
+           + Cell_Natural (1);
+         Footer.Get_Preferred_Width (Minimum, Footer_Natural);
+         Assert
+           (Footer_Natural = First_Two_Natural
+              + Glib.Gint (Footer.Get_Column_Spacing) + Cell_Natural (2),
+            "the outer footer natural width sums three whole fields");
+         Wide_Width := Glib.Gint'Max (Footer_Natural, 560) + 128;
+         One_Line_Width := Wide_Width;
+         Resize_And_Wait (Wide_Width);
+         Assert
+           (Win.Get_Allocated_Width = Wide_Width,
+            "readouts do not force a wide minimum window size");
+         Assert
+           (Footer.Get_Allocated_Width >= Footer_Natural,
+            "wide allocation fits three natural field widths and gaps");
+         Check_Footer_Flow (1, "wide footer");
+         Check_Left_Packing (Activity, "activity");
+         Check_Left_Packing (Models, "model");
+         Check_Left_Packing (Session_Group, "session");
+
+         Two_Line_Width := First_Two_Natural
+           + (Footer_Natural - First_Two_Natural) / 2 + 32;
+         Two_Line_Width := Glib.Gint'Min
+           (Two_Line_Width, Footer_Natural - 1);
+         Assert
+           (Two_Line_Width > First_Two_Natural,
+            "the intermediate width can hold two whole fields");
+         Resize_And_Wait (Two_Line_Width);
+         Assert
+           (Win.Get_Allocated_Width = Two_Line_Width,
+            "an intermediate footer width is not forced wider");
+         Assert
+           (Footer.Get_Allocated_Width > First_Two_Natural
+            and then Footer.Get_Allocated_Width < Footer_Natural,
+            "the intermediate allocation fits two fields but not three");
+         Check_Footer_Flow (2, "two-line footer");
+
+         Bar.Get_Preferred_Width (Meter_Min, Meter_Nat);
+         Readout.Get_Preferred_Width (Readout_Min, Readout_Nat);
+         Readout.Translate_Coordinates
+           (Bar, 0, 0, Label_X, Label_Y, Inside_Bar);
+         Assert
+           (not Bar.Get_Show_Text
+            and then Readout.Get_Mapped
+            and then Context_Text (Frontend) = "1k of 100k tokens (1%)"
+            and then Bar.Get_Fraction = 0.01
+            and then Bar.Get_Allocated_Width >= Meter_Min
+            and then Bar.Get_Allocated_Width <= Meter_Nat
+            and then Bar.Get_Allocated_Width >= Readout_Nat
+            and then Readout.Get_Allocated_Width
+              + Readout.Get_Margin_Start + Readout.Get_Margin_End
+              <= Bar.Get_Allocated_Width
+            and then Inside_Bar
+            and then Label_X >= 0
+            and then Label_Y >= 0
+            and then Label_X + Readout.Get_Allocated_Width
+              <= Bar.Get_Allocated_Width
+            and then Label_Y + Readout.Get_Allocated_Height
+              <= Bar.Get_Allocated_Height,
+            "the meter allocation accommodates and contains its readout");
+
+         declare
+            Long_Body : constant String (1 .. 80) := (others => 'x');
+            Long_Status : constant String :=
+              "Long status " & Long_Body & " END-OF-STATUS";
+            Status_Cell : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+            Next_Cell : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+            Status_X, Status_Y, Next_X, Next_Y : Glib.Gint;
+            Ok : Boolean;
+            Reset_Deadline : Time;
+         begin
             Apply_Event
-              (Frontend, "root", I, Status,
-               "{""text"":""Activity" & Natural'Image (I) & """}");
-         end loop;
-         Win.Resize (Target_Width, 700);
-         loop
+              (Frontend, "root", 4, Status,
+               "{""text"":""" & Long_Status & """}");
             Drain_Events;
-            exit when Win.Get_Allocated_Width = Target_Width
-              and then Adjustment.Get_Upper > Adjustment.Get_Page_Size;
-            exit when Clock >= Deadline;
-            delay 0.01;
-         end loop;
-         Assert (Win.Get_Allocated_Width = Target_Width,
-                 "readouts do not force a wide minimum window size");
-         Assert (Models.Get_Allocated_Height >
-                   Models.Get_Child_At_Index (0).Get_Allocated_Height,
-                 "at narrow widths model fields wrap as whole units");
-         Assert (Adjustment.Get_Upper > Adjustment.Get_Page_Size,
-                 "older messages overflow into the vertical scrollback");
-         Adjustment.Set_Value (Adjustment.Get_Upper);
-         Assert (Adjustment.Get_Value > 0.0,
-                 "scrolling reaches earlier activity messages");
+            Status_Cell := Flow_Child (Activity, 0);
+            Next_Cell := Flow_Child (Activity, 1);
+            Value.Get_Preferred_Width (Minimum, Full_Natural);
+            Assert (Full_Natural >= Minimum,
+                    "Status natural width covers its minimum width");
+            if Cell_Natural (0) + 128 > Wide_Width then
+               Wide_Width := Cell_Natural (0) + 128;
+               Resize_And_Wait (Wide_Width);
+            end if;
+            Reset_Deadline := Clock + Seconds (2);
+            Wait_For_Wide : loop
+               Drain_Events;
+               exit Wait_For_Wide
+                 when not Value.Get_Layout.Is_Ellipsized;
+               exit Wait_For_Wide when Clock >= Reset_Deadline;
+               delay 0.01;
+            end loop Wait_For_Wide;
+            Assert
+              (not Value.Get_Layout.Is_Ellipsized,
+               "wide Status label displays the complete text");
+
+            Narrow_Width := Glib.Gint'Min
+              (480, Glib.Gint'Min
+                 (Cell_Natural (0), Cell_Natural (1)) - 1);
+            Narrow_Width := Glib.Gint'Max (Narrow_Width, 1);
+            Resize_And_Wait (Narrow_Width);
+            Assert
+              (Win.Get_Allocated_Width = Narrow_Width,
+               "an ellipsized Status does not force a wide minimum window");
+            Assert
+              (Value.Get_Text = Long_Status,
+               "ellipsized Status retains its complete text");
+            Assert
+              (Value.Get_Layout.Is_Ellipsized,
+               "narrow Status ellipsizes the oversized value");
+            Assert
+              (Value.Get_Layout.Get_Line_Count = 1,
+               "ellipsized Status remains on one line");
+            Ok := Child_Position (Status_Cell, Activity, Status_X, Status_Y);
+            Assert (Ok, "Status cell coordinates translate");
+            Ok := Child_Position (Next_Cell, Activity, Next_X, Next_Y);
+            Assert
+              (Ok
+               and then Status_X = 0
+               and then Next_X = 0
+               and then Next_Y > Status_Y,
+               "long Status occupies its own row at narrow width");
+            Status_Cell_Width := Status_Cell.Get_Allocated_Width;
+            Assert
+              (Footer.Get_Allocated_Width < Cell_Natural (0)
+               and then Footer.Get_Allocated_Width < Cell_Natural (1),
+               "narrow footer allocation cannot fit a whole field group");
+            Check_Footer_Flow (3, "narrow whole-field footer");
+
+            Assert (Copy_Item /= null, "Edit Copy menu item exists");
+            Value.Grab_Focus;
+            Drain_Events;
+            Value.Select_Region (0, -1);
+            Assert
+              (Win.Get_Focus = Gtk.Widget.Gtk_Widget (Value),
+               "the window assigns focus to Status for menu copy");
+            Copy_Item.Activate;
+            Assert
+              (Gtk.Clipboard.Get.Wait_For_Text = Long_Status,
+               "Edit Copy copies the complete focused Status text");
+
+            Apply_Event (Frontend, "root", 5, Status, "{""text"":""two""}");
+            Assert (Value.Get_Text = "Two",
+                    "reset restores the short Status message");
+            Reset_Deadline := Clock + Seconds (2);
+            Wait_For_Reset : loop
+               Drain_Events;
+               exit Wait_For_Reset
+                 when Status_Cell.Get_Allocated_Width < Status_Cell_Width;
+               exit Wait_For_Reset when Clock >= Reset_Deadline;
+               delay 0.01;
+            end loop Wait_For_Reset;
+            Value.Get_Preferred_Width (Minimum, Full_Natural);
+            Assert
+              (Status_Cell.Get_Allocated_Width < Status_Cell_Width
+               and then not Value.Get_Layout.Is_Ellipsized
+               and then Value.Get_Allocated_Width
+                 + Value.Get_Margin_Start + Value.Get_Margin_End
+                 = Full_Natural,
+               "reset shrinks the Status cell back to its natural width");
+            Assert (Status_Fields_Visible (Frontend),
+                    "all footer fields remain visible at narrow widths");
+
+            Footer.Get_Preferred_Width (Minimum, Footer_Natural);
+            Wide_Width := Glib.Gint'Max
+              (One_Line_Width, Footer_Natural + 128);
+            Resize_And_Wait (Wide_Width);
+            Assert
+              (Win.Get_Allocated_Width = Wide_Width,
+               "resizing back to wide is not constrained by the footer");
+            Assert
+              (Footer.Get_Allocated_Width >= Footer_Natural,
+               "wide allocation again fits the three short fields");
+            Check_Footer_Flow (1, "restored wide footer");
+
+            declare
+               Before_Zoom, After_Zoom : Glib.Gint;
+               Zoom_Deadline : constant Time := Clock + Seconds (2);
+            begin
+               Value.Get_Preferred_Width (Minimum, Before_Zoom);
+               Assert
+                 (Gtk.Accel_Group.Accel_Groups_Activate
+                    (Win, Gdk.Types.Keysyms.GDK_plus, Gdk.Types.Control_Mask),
+                  "the main window handles the Zoom In accelerator");
+               Wait_For_Zoom : loop
+                  Drain_Events;
+                  Value.Get_Preferred_Width (Minimum, After_Zoom);
+                  exit Wait_For_Zoom when After_Zoom > Before_Zoom;
+                  exit Wait_For_Zoom when Clock >= Zoom_Deadline;
+                  delay 0.01;
+               end loop Wait_For_Zoom;
+               Assert
+                 (After_Zoom > Before_Zoom,
+                  "Status measures the text at the new application zoom");
+            end;
+         end;
       end;
 
       Frontend.Request_Shutdown;
       Main_Window (Frontend).Destroy;
-   end Test_Status_Activity_Scrollback;
+   exception
+      when others =>
+         Frontend.Request_Shutdown;
+         if Main_Window (Frontend) /= null then
+            Main_Window (Frontend).Destroy;
+         end if;
+         raise;
+   end Test_Compact_Status_Footer;
 
    procedure Test_Reset_Agents_Rejects_Old_Generation
      (T : in out Test)
@@ -6840,9 +7290,9 @@ package body Coyote_App_Frontend_GUI_Tests is
               .Test_Selected_Agent_Status'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
-           ("Coyote.GUI status activity scrollback",
+           ("Coyote.GUI compact status footer",
             Coyote_App_Frontend_GUI_Tests
-              .Test_Status_Activity_Scrollback'Access));
+              .Test_Compact_Status_Footer'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI agent reset rejects old RPC generation",

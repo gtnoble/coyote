@@ -3330,3 +3330,91 @@ they write a session identity record with the exact retained path (or null),
 then one outcome record. Diagnostics remain on stderr. Ordinary `--one-shot`
 output keeps its single-record format. The loopback steering and HTTP
 lifecycle fixtures verify the new protocol without a live provider.
+
+## 2026-12-06 — Compact GTK status and context footer
+
+The selected agent's latest lifecycle message now appears in a single-line,
+read-only `Status` entry with selection, copy, and a full-value tooltip.
+The activity scrollbar and message history were removed. Agent selection,
+reset, and replay isolation retain their existing behavior. The context
+meter draws the token counts and percentage inside the native progress bar
+instead of using a separate row. The exact-count tooltip and the empty
+`Unavailable` state are unchanged. The Help, requirements, and design
+text describe the new footer.
+
+Both development builds passed. The Xvfb `Coyote.GUI` suite passed 153/153
+with GTK criticals fatal, including copy, wrapping at 560 pixels, and the
+inline meter layout. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. The installed binary was
+not updated.
+
+## 2026-12-06 — Natural-width status-footer packing
+
+The status footer's existing three groups now use the internal
+`Coyote_GUI.Footer_Group` GTK helper
+(`src/coyote_gui/coyote_gui-footer_group.ads/.adb`). It measures each caption
+and value at its natural width for the current font and theme, then packs
+whole fields left-to-right. When the next field does not fit, the group starts
+a new line; spare space remains trailing instead of stretching fields. A
+field is ellipsized only when its natural width exceeds a line by itself, and
+its complete value remains selectable, copyable, and available in a tooltip.
+Text-field values are single-line framed selectable labels rather than
+entries. The `Context used` meter derives its width from its readout and theme
+so the token and percentage text stays inside the bar. No fixed pixel width,
+character count, or field-count cap governs the layout.
+
+The application and test development builds passed. Under Xvfb with GTK
+criticals fatal, the GUI frontend group passed 43/43. The compact footer
+regression also passed on Breeze, Adwaita, and Adwaita Dark; it checks
+natural-width packing, narrow-window ellipsis, copying the full value, inline
+meter geometry, and zoom. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. An earlier full-suite attempt
+reported 1,169 passes before timing out in the Conversation Stack tests; the
+two queued-image cases at that point passed individually. No full-suite pass,
+formal qualification, or acceptance is claimed. Requirements are unchanged.
+
+## 2026-12-06 — Width-adaptive GTK status footer
+
+The Activity, Models, and Session groups now share a natural-width flow.
+They sit side by side when they fit and wrap in reading order otherwise.
+A group wider than the available line still wraps its fields internally.
+Wider gaps distinguish groups without a full-width divider. No status
+fields, copy behavior, or contextual Help targets were removed.
+
+Both development builds passed. Under Xvfb with GTK criticals fatal,
+153/153 GUI tests passed. The compact footer regression covers one,
+two, and three group rows and resizing back to one, and passed with
+Adwaita, Adwaita Dark, and Kokodi. GTK interactions passed 9/9, the
+runner containment self-test passed, and the Help harness passed.
+At 1920×1080 under Xfwm, an offline fixture showed two rows at default
+zoom and one after zooming out, with all fields present in both cases.
+The installed binary was not updated.
+
+## 2026-12-06 — Borderless GTK status readouts
+
+The status footer's text values now sit directly beside their captions as
+borderless, selectable labels. Copy, full-value tooltips, contextual Help,
+and natural-width wrapping remain; the `Context used` meter is unchanged.
+The layout regression checks that the value is not wrapped in a frame.
+
+Both development builds passed. With GTK criticals fatal under Xvfb, the
+GUI suite passed 153/153; the compact footer and layout regressions also
+passed on Kokodi. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. The installed binary was
+not updated.
+
+## 2026-12-06 — More readable GTK status captions
+
+Bold captions distinguish all nine field names, including `Context used`,
+from their values. A 4-pixel gap still pairs each caption with its value;
+16-pixel gaps separate fields within a group, and 24-pixel gaps separate
+groups. Wrapped rows at both levels have 4-pixel gaps. The footer keeps
+its theme colors, borderless values, natural-width wrapping, tooltips,
+and copy behavior.
+
+Both development builds passed, as did 153/153 GUI tests under Xvfb with
+GTK criticals fatal. The layout and compact-footer tests also passed with
+Kokodi and Adwaita Dark. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. Developer visual review used
+an offline fixture at 640 and 1920 pixels; the previews are in
+`obj/status-preview/`. The installed binary was not updated.

@@ -41,7 +41,7 @@ attachment submission and replay (§5.51). Desktop and live-provider
 qualification remain pending.
 
 **Status footer amendment (2026-12-05):** The status bar is now an organized,
-persistent GTK footer in three groups. Section 5.34 records the activity list,
+persistent GTK footer in three groups. Section 5.34 records the single-line Status field,
 tool counts, the `Context used` meter and its unavailable state, read-only
 copyable fields with empty-state values, per-agent caching independent of
 transcript replay, and the always-present effective `Subagent model` readout
@@ -49,6 +49,18 @@ with `(Override)` marking. Sections 5.3, 5.4, 5.32, and 5.38 record the
 supporting typed status publication, optional primitives, helpers, and update
 payloads. This is a developer implementation record; no test, build,
 qualification, parity, or acceptance claim is made.
+
+**Status footer layout amendment (2026-12-06):** The three footer groups use
+`Coyote_GUI.Footer_Group` to measure natural caption and value widths at the
+current font and theme. An outer flow places groups side by side when they
+fit and wraps them in reading order when they do not. Each group wraps whole
+fields as needed. A field is ellipsized only when too wide for a line by itself.
+Text values are borderless single-line labels whose full text remains
+selectable and copyable and is available in a tooltip, and the `Context used`
+meter is sized to its readout so the text stays inside. No fixed pixel width,
+character count, or field-count cap governs the layout. Section 5.34 and §4.1
+record the behavior and unit. This is a developer documentation record; no
+test, build, qualification, parity, or acceptance claim is made.
 
 **Native-math port (PCR-125):** SRS-MATH v1.0 and D01–D15 remain authoritative; this design does not change their scope. The coordinator-owned report §11, “Current implementation and qualification reconciliation — 2026-11-06”, is the current checkpoint; §10 and earlier sections are historical. Runtime Pango shaping and Unicode fallback are available, but system font-family resolution remains unpinned. Current evidence is recorded, not freshly reverified: 2,930 coverage rows comprise 2,929 partial, one approved deviation, zero qualified and zero missing; this source crosswalk does not show all behaviors complete. Recorded image comparison is 28/29 with `utilde-long` 0.9851 against the unchanged 0.99 threshold. Inline formulas still render through the GTK-main-task path; do not infer off-thread inline painting. Cooperative polling does not preempt native C calls or guarantee queue-inclusive 250 ms completion; the 50 ms representative warm p95 and separate 50 ms GTK work-slice targets remain open. The shared 64 MiB `Math_Raster_Budget` accounts for retained leases, not whole-job 256 MiB or process-wide memory. Full width/origin/options equivalence, complete-corpus readiness and human visual/accessibility acceptance remain open. No acceptance is implied.
 
@@ -460,6 +472,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Updates` | Protected agent→GTK queue | `src/coyote_gui/coyote_gui-updates.ads/.adb` |
 | `Coyote_GUI.Prompt_Queue` | Protected GTK→agent queue | `src/coyote_gui/coyote_gui-prompt_queue.ads/.adb` |
 | `Coyote_GUI.Conversation_Stack` | Native GTK exchange and step-frame host, update routing, Markdown response lifecycle, local-image request context, tool cards, and reset handling | `src/coyote_gui/coyote_gui-conversation_stack.ads/.adb` |
+| `Coyote_GUI.Footer_Group` | Internal GTK height-for-width helper; packs natural-width groups or whole fields in reading order and wraps when the next cell does not fit | `src/coyote_gui/coyote_gui-footer_group.ads/.adb` |
 | `Coyote_GUI.Response_Table` | Private adaptive GTK realization of native GFM response tables; local horizontal overflow and complete-grid Canvas capture | `src/coyote_gui/coyote_gui-response_table.ads/.adb` |
 | `Coyote_GUI.Text_Safety` | Conversation layout, NUL-safe UTF-8 streaming, fresh-iterator appends and boundary task ownership | `src/coyote_gui/coyote_gui-text_safety.ads/.adb` |
 | `Coyote_GUI.Transcript_Text_View` | Private GTK text view that follows the viewport width and updates its height after rewrapping | `src/coyote_gui/coyote_gui-transcript_text_view.ads/.adb` |
@@ -2702,25 +2715,30 @@ startup and is the sole GTK conversation presentation (see §5.15).
 - The main window uses one vertical `Gtk.Box` with the expanding conversation
   scroller first, followed by a horizontal `Gtk.Separator`, a padded prompt
   control area, a second horizontal `Gtk.Separator`, and a padded persistent
-  status area. The status area is a vertical box of `Gtk.Flow_Box` groups
-  with a thin `Gtk.Separator` between the activity group and the remaining
-  groups. Each group sets `Gtk.Flow_Box.Set_Min_Children_Per_Line (1)` and a
-  group-specific maximum (three, four, and two children), so a narrow window
-  wraps whole fields onto additional lines rather than clipping or dropping
-  them. Every text field value is a read-only, selectable and copyable
-  `GtkEntry` with a mnemonic caption and a full-value tooltip; the field set
-  is fixed, and an unavailable value is never removed.
-  - **Activity** carries a 150-pixel-wide `Gtk.Scrolled_Window` with an
-    always-visible vertical scrollbar and no horizontal scrolling. Inside it
-    a non-editable wrapping `Gtk.Text_View` lists recent non-critical
-    lifecycle messages, newest first, retaining at most 60 entries; that cap
-    bounds the list length. The current lifecycle state is the newest entry.
-    The adjustment returns to the top when the footer is rebuilt for a
-    selection or reset, not on every appended message. The group also carries
-    the tool count field (`N completed, M running`) and the `Context used`
-    `Gtk.Progress_Bar`. The meter shows `used of limit tokens (P%)` using SI
-    counts, fills from `min(tokens, limit) / limit`, and shows `Unavailable`
-    with an empty fraction when the context limit is unknown.
+  status area. Bold captions distinguish field names from their values
+  without changing theme colors or adding borders. A small caption-to-value
+  gap keeps each pair together. The three groups share an outer
+  `Coyote_GUI.Footer_Group`, with larger gaps between groups than between
+  fields and extra space between wrapped rows. The outer flow wraps
+  whole groups when they do not fit side by side. An individual group too
+  wide for a line takes the available width and wraps its whole fields.
+  Both levels use natural widths for the current font and theme and leave
+  trailing space rather than stretching cells. A field is ellipsized only
+  when its natural width exceeds a line by itself; the full value remains
+  selectable and copyable and is exposed as a tooltip.
+  Every text field value is a single-line, borderless, read-only,
+  selectable and copyable label with a mnemonic caption; the field set is
+  fixed, and an unavailable value is never removed. No fixed pixel width,
+  character count, or field-count cap governs the group layout.
+  - **Status and context** carries the selected agent's latest lifecycle
+    message in a single-line `Status` field and a `Tools` count field
+    (`N completed, M running`). The `Context used` meter overlays a label on
+    the native `Gtk.Progress_Bar` so no separate text row is needed. The
+    meter chooses its width from the readout at the current theme and font,
+    so the token and percentage text remains inside the bar without a fixed
+    meter width. It shows `used of limit tokens (P%)` using SI counts, fills
+    from `min(tokens, limit) / limit`, and shows `Unavailable` with an empty
+    fraction when the context limit is unknown.
   - **Model and settings** carries `Current model`, `Subagent model`,
     `Thinking`, and `Sandbox`.
   - **Session** carries `Working directory` and the full `Session`.
@@ -2729,8 +2747,8 @@ startup and is the sole GTK conversation presentation (see §5.15).
   by the GTK main-task drain; the conversation footer remains independent.
   `Set_Status_Snapshot` replaces the typed model/thinking/sandbox/cwd/session/
   tool snapshot for one runtime agent, and `Set_Context_Progress` remains a
-  separate update. Live status, its bounded message history, the tool counts
-  and the context occupancy are cached per runtime agent and are not built
+  separate update. The latest status message, tool counts,
+  and context occupancy are cached per runtime agent and are not built
   from retained conversation history, so replay and clear cannot overwrite
   them with historical status text; session resume still emits one fresh
   context update for the restored session. The selected agent's cache is

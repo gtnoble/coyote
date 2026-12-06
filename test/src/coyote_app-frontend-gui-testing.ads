@@ -12,12 +12,11 @@ with Gtk.Check_Menu_Item;
 with Gtk.Dialog;
 with Gtk.Event_Box;
 with Gtk.Flow_Box;
+with Gtk.Label;
 with Gtk.Image;
 with Gtk.Menu_Item;
 with Gtk.Progress_Bar;
-with Gtk.Scrolled_Window;
 with Gtk.Separator;
-with Gtk.Text_View;
 with Gtk.Tree_View;
 with Gtk.Window;
 
@@ -26,16 +25,8 @@ package Coyote_App.Frontend.GUI.Testing is
    function Status_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 
-   --  Retained activity/status messages for the selected agent, rendered
-   --  newest first with a capitalised leading letter.
-   function Status_Buffer_Text
-     (F : Coyote_App.Frontend.GUI.Instance) return String;
-
-   --  Native status widgets are presentation-only; these report whether
-   --  the history view and every typed footer entry reject user edits.
-   function Status_View_Editable
-     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
-
+   --  Every footer value is a selectable Gtk.Label: read-only in the sense
+   --  that it cannot be edited, but focusable and copyable.
    function Status_Fields_Read_Only
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
 
@@ -94,6 +85,8 @@ package Coyote_App.Frontend.GUI.Testing is
    function Status_Box
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Box.Gtk_Box;
 
+   --  The status content box remains a vertical Gtk.Box whose sole child
+   --  is the width-adaptive footer group.
    function Status_Content_Box
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Box.Gtk_Box;
 
@@ -103,8 +96,13 @@ package Coyote_App.Frontend.GUI.Testing is
      (F : Coyote_App.Frontend.GUI.Instance)
       return Gtk.Event_Box.Gtk_Event_Box;
 
-   --  Content-box groups, in packing order: Activity, separator, Models,
-   --  Session.
+   --  Width-adaptive footer: the status content box's sole child is an
+   --  outer footer flow whose three framed cells wrap the field groups.
+   function Status_Footer_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
+
+   --  Footer groups inside the outer flow, in packing order: Activity,
+   --  Models, Session.
    function Status_Activity_Group
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
    function Status_Models_Group
@@ -112,16 +110,21 @@ package Coyote_App.Frontend.GUI.Testing is
    function Status_Session_Group
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
 
-   --  Activity history viewport.
-   function Status_View
-     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Text_View.Gtk_Text_View;
-   function Status_Scroll
-     (F : Coyote_App.Frontend.GUI.Instance)
-      return Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+   --  Selectable single-line Status value label; the Edit menu copies the
+   --  focused label through GTK's copy-clipboard action.
+   function Status_Value
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label;
+
+   --  Edit > Copy menu item, used to exercise the focused-label copy path.
+   function Copy_Menu_Item
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Menu_Item.Gtk_Menu_Item;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)
      return Gtk.Progress_Bar.Gtk_Progress_Bar;
+
+   function Context_Readout
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label;
 
    function Conversation_Prompt_Separator
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Separator.Gtk_Separator;

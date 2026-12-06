@@ -30,16 +30,12 @@ with Coyote_Image_Loader;
 with Gtk.Button;
 with Gtk.Check_Button;
 with Gtk.Clipboard;
+with Gtk.Css_Provider;
 with Gtk.Enums;
 with Gtk.Event_Box;
 with Gtk.Flow_Box;
 with Gtk.Flow_Box_Child;
-with Gtk.GEntry;
-with Gtk.Message_Dialog;
-with Gtk.Event_Box;
-with Gtk.Flow_Box;
-with Gtk.Flow_Box_Child;
-with Gtk.GEntry;
+with Gtk.Handlers;
 with Gtk.Message_Dialog;
 with Gtk.Image;
 with Gtk.Icon_Theme;
@@ -48,13 +44,17 @@ with Gtk.Main;
 with Gtk.Menu;
 with Gtk.Menu_Item;
 with Gtk.Menu_Shell;
+with Gtk.Overlay;
 with Gtk.Check_Menu_Item;
 with Gtk.Settings;
+with Gtk.Size_Group;
 with Gtk.Scrolled_Window;
 with Gtk.Search_Entry;
 with Gtk.Separator;
 with Gtk.Selection_Data;
 with Gtk.Separator_Menu_Item;
+with Gtk.Style_Context;
+with Gtk.Style_Provider;
 with Gtk.Text_Iter;
 with Gtk.Text_View;
 with Gtk.Widget;
@@ -92,6 +92,7 @@ with LLM.Agent;
 with LLM.Providers;
 with Coyote_App.Utils;
 with Coyote_Help;
+with Coyote_GUI.Footer_Group;
 with Coyote_GUI.Session_Stats_Window;
 with Coyote_GUI.Mnemonics;
 with Coyote_GUI.Model_Picker;
@@ -184,7 +185,6 @@ package body Coyote_App.Frontend.GUI is
    use type Gtk.Tree_Store.Gtk_Tree_Store;
    use type Gtk.Tree_Model.Gtk_Tree_Iter;
    use type Gtk.Tree_View.Gtk_Tree_View;
-   use type Gtk.GEntry.Gtk_Entry;
    use type Gtk.Text_View.Gtk_Text_View;
    use type Coyote_GUI.Update_Kind;
    use type GNATCOLL.JSON.JSON_Value_Type;
@@ -531,7 +531,7 @@ package body Coyote_App.Frontend.GUI is
    end Ensure_Agent_Status;
 
    procedure Set_Footer_Value
-     (Field : Gtk.GEntry.Gtk_Entry; Value : String;
+     (Field : Gtk.Label.Gtk_Label; Value : String;
       Missing : String := "Unavailable")
    is
       Display : constant String :=
@@ -539,9 +539,9 @@ package body Coyote_App.Frontend.GUI is
    begin
       if Field.Get_Text /= Display then
          Field.Set_Text (Display);
-         Field.Set_Position (0);
+         Field.Select_Region (0, 0);
+         Field.Set_Tooltip_Text (Display);
       end if;
-      Field.Set_Tooltip_Text (Display);
    end Set_Footer_Value;
 
    procedure Show_Context
@@ -550,12 +550,12 @@ package body Coyote_App.Frontend.GUI is
    begin
       if Window = 0 then
          F.Context_Progress.Set_Fraction (0.0);
-         F.Context_Progress.Set_Text ("Unavailable");
+         F.Context_Readout.Set_Text ("Unavailable");
          F.Context_Progress.Set_Tooltip_Text ("Context limit unavailable");
       else
          F.Context_Progress.Set_Fraction
            (Gdouble (Natural'Min (Tokens, Window)) / Gdouble (Window));
-         F.Context_Progress.Set_Text
+         F.Context_Readout.Set_Text
            (Format_SI_Count (Tokens) & " of " & Format_SI_Count (Window)
             & " tokens (" & Natural_Image (Context_Percentage (Tokens, Window))
             & "%)");
@@ -565,9 +565,7 @@ package body Coyote_App.Frontend.GUI is
       end if;
    end Show_Context;
 
-   procedure Show_Selected_Agent_Status
-     (F : in out Instance; Refresh_Messages : Boolean := True)
-   is
+   procedure Show_Selected_Agent_Status (F : in out Instance) is
       Runtime_Id : constant String := To_String (F.Selected_Agent_Id);
       Position   : constant Agent_Status_Vectors.Extended_Index :=
         Agent_Status_Index (F, Runtime_Id);
@@ -591,39 +589,22 @@ package body Coyote_App.Frontend.GUI is
       S : Coyote_GUI.Status_Snapshot renames Data.Snapshot;
       Latest : constant String :=
         (if Length (Data.Text) = 0 then Fallback else To_String (Data.Text));
-      History : Unbounded_String;
-
-      function Sentence_Case (Text : String) return String is
-      begin
-         if Text'Length > 0 and then Text (Text'First) in 'a' .. 'z' then
-            return Ada.Characters.Handling.To_Upper (Text (Text'First))
-              & Text (Text'First + 1 .. Text'Last);
-         end if;
-         return Text;
-      end Sentence_Case;
+      Display : String := Latest;
    begin
-      if F.Status_View = null then
+      if F.Footer_Fields (Lifecycle_Status) = null then
          return;
       end if;
-      if Refresh_Messages or else Latest /= To_String (F.Displayed_Status)
-      then
-         F.Displayed_Status := To_Unbounded_String (Latest);
-         --  Newest first so the current state is visible at the top.
-         if Data.Messages.Is_Empty then
-            Append (History, Sentence_Case (Latest));
-         else
-            for Message of reverse Data.Messages loop
-               if Length (History) > 0 then
-                  Append (History, ASCII.LF);
-               end if;
-               Append (History, Sentence_Case (To_String (Message)));
-            end loop;
-         end if;
-         F.Status_Buffer.Set_Text (To_String (History));
-         if Refresh_Messages then
-            F.Status_Scroll.Get_Vadjustment.Set_Value (0.0);
-         end if;
+      F.Displayed_Status := To_Unbounded_String (Latest);
+      if Display (Display'First) in 'a' .. 'z' then
+         Display (Display'First) :=
+           Ada.Characters.Handling.To_Upper (Display (Display'First));
       end if;
+      for Ch of Display loop
+         if Ch in ASCII.CR | ASCII.LF then
+            Ch := ' ';
+         end if;
+      end loop;
+      Set_Footer_Value (F.Footer_Fields (Lifecycle_Status), Display);
       Set_Footer_Value
         (F.Footer_Fields (Current_Model), To_String (S.Current_Model));
       Set_Footer_Value
@@ -651,9 +632,7 @@ package body Coyote_App.Frontend.GUI is
       Has_Snapshot :        Boolean := False;
       Snapshot     :        Coyote_GUI.Status_Snapshot := (others => <>))
    is
-      Max_Messages : constant := 60;
-      Position     : Positive;
-      Changed      : Boolean;
+      Position : Positive;
    begin
       if Runtime_Id'Length = 0 or else F.Replaying then
          return;
@@ -662,13 +641,8 @@ package body Coyote_App.Frontend.GUI is
       declare
          Data : Agent_Status_Entry renames F.Agent_Statuses (Position);
       begin
-         Changed := Text'Length > 0 and then Data.Text /= Text;
-         if Changed then
+         if Text'Length > 0 then
             Data.Text := To_Unbounded_String (Text);
-            Data.Messages.Append (Data.Text);
-            if Natural (Data.Messages.Length) > Max_Messages then
-               Data.Messages.Delete_First;
-            end if;
          end if;
          if Has_Snapshot then
             Data.Snapshot := Snapshot;
@@ -676,7 +650,7 @@ package body Coyote_App.Frontend.GUI is
          end if;
       end;
       if Runtime_Id = To_String (F.Selected_Agent_Id) then
-         Show_Selected_Agent_Status (F, Refresh_Messages => False);
+         Show_Selected_Agent_Status (F);
       end if;
    end Set_Agent_Status;
 
@@ -1008,7 +982,7 @@ package body Coyote_App.Frontend.GUI is
          return;
       end if;
       if Runtime_Id = To_String (F.Selected_Agent_Id) then
-         Show_Selected_Agent_Status (F, Refresh_Messages => False);
+         Show_Selected_Agent_Status (F);
          Apply_Agent_Menu_Sensitivity (F);
       end if;
    end Set_Child_Status;
@@ -1930,19 +1904,20 @@ package body Coyote_App.Frontend.GUI is
       end if;
    end Apply_Agent_Menu_Sensitivity;
 
-   function Focused_Footer_Field (F : Instance) return Gtk.GEntry.Gtk_Entry
+   package Footer_Label_Callbacks is new Gtk.Handlers.Callback
+     (Gtk.Label.Gtk_Label_Record);
+
+   function Focused_Footer_Field (F : Instance) return Gtk.Label.Gtk_Label
    is
+      Focus : constant Gtk.Widget.Gtk_Widget := F.Win.Get_Focus;
    begin
       for Field of F.Footer_Fields loop
-         if Field /= null and then Field.Has_Focus then
+         if Field /= null and then Gtk.Widget.Gtk_Widget (Field) = Focus then
             return Field;
          end if;
       end loop;
       return null;
    end Focused_Footer_Field;
-
-   function Footer_History_Focused (F : Instance) return Boolean is
-     (F.Status_View /= null and then F.Status_View.Has_Focus);
 
    procedure On_Edit_Menu_Show
      (Self : access Gtk.Widget.Gtk_Widget_Record'Class)
@@ -1952,7 +1927,7 @@ package body Coyote_App.Frontend.GUI is
       Conv_Sel   : Boolean;
       Footer_Sel : Boolean := False;
       Readout    : Boolean;
-      Field      : Gtk.GEntry.Gtk_Entry;
+      Field      : Gtk.Label.Gtk_Label;
       Clip       : Gtk.Clipboard.Gtk_Clipboard;
    begin
       if Current_Frontend = null then
@@ -1963,16 +1938,13 @@ package body Coyote_App.Frontend.GUI is
         and then Current_Frontend.Prompt_Buf.Get_Has_Selection;
       Conv_Sel := Current_Frontend.Stack.Has_Selection;
       Field := Focused_Footer_Field (Current_Frontend.all);
-      Readout := Field /= null or else Footer_History_Focused
-        (Current_Frontend.all);
+      Readout := Field /= null;
       if Field /= null then
          declare
             First, Last : Gint;
          begin
             Field.Get_Selection_Bounds (First, Last, Footer_Sel);
          end;
-      elsif Readout then
-         Footer_Sel := Current_Frontend.Status_Buffer.Get_Has_Selection;
       end if;
       Clip := Gtk.Clipboard.Get;
       if Current_Frontend.Cut_Item /= null then
@@ -2143,7 +2115,6 @@ package body Coyote_App.Frontend.GUI is
          return;
       end if;
       if Focused_Footer_Field (Current_Frontend.all) /= null
-        or else Footer_History_Focused (Current_Frontend.all)
       then
          return;
       end if;
@@ -2161,14 +2132,12 @@ package body Coyote_App.Frontend.GUI is
          return;
       end if;
       declare
-         Field : constant Gtk.GEntry.Gtk_Entry :=
+         Field : constant Gtk.Label.Gtk_Label :=
            Focused_Footer_Field (Current_Frontend.all);
       begin
          if Field /= null then
-            Field.Copy_Clipboard;
-            return;
-         elsif Footer_History_Focused (Current_Frontend.all) then
-            Current_Frontend.Status_Buffer.Copy_Clipboard (Gtk.Clipboard.Get);
+            Footer_Label_Callbacks.Emit_By_Name
+              (Field, Gtk.Label.Signal_Copy_Clipboard);
             return;
          end if;
       end;
@@ -2195,7 +2164,6 @@ package body Coyote_App.Frontend.GUI is
          return;
       end if;
       if Focused_Footer_Field (Current_Frontend.all) /= null
-        or else Footer_History_Focused (Current_Frontend.all)
       then
          return;
       end if;
@@ -2216,16 +2184,11 @@ package body Coyote_App.Frontend.GUI is
          return;
       end if;
       declare
-         Field : constant Gtk.GEntry.Gtk_Entry :=
+         Field : constant Gtk.Label.Gtk_Label :=
            Focused_Footer_Field (Current_Frontend.all);
       begin
          if Field /= null then
             Field.Select_Region (0, -1);
-            return;
-         elsif Footer_History_Focused (Current_Frontend.all) then
-            Current_Frontend.Status_Buffer.Get_Start_Iter (Start_Iter);
-            Current_Frontend.Status_Buffer.Get_End_Iter (End_Iter);
-            Current_Frontend.Status_Buffer.Select_Range (Start_Iter, End_Iter);
             return;
          end if;
       end;
@@ -2251,16 +2214,16 @@ package body Coyote_App.Frontend.GUI is
          return;
       end if;
       declare
-         Field : constant Gtk.GEntry.Gtk_Entry :=
+         Field : constant Gtk.Label.Gtk_Label :=
            Focused_Footer_Field (Current_Frontend.all);
       begin
          if Field /= null then
-            Field.Select_Region (Field.Get_Position, Field.Get_Position);
-            return;
-         elsif Footer_History_Focused (Current_Frontend.all) then
-            Current_Frontend.Status_Buffer.Get_Iter_At_Mark
-              (Insert, Current_Frontend.Status_Buffer.Get_Insert);
-            Current_Frontend.Status_Buffer.Place_Cursor (Insert);
+            declare
+               Position : constant Gint := Get_Property
+                 (Field, Gtk.Label.Cursor_Position_Property);
+            begin
+               Field.Select_Region (Position, Position);
+            end;
             return;
          end if;
       end;
@@ -3451,6 +3414,7 @@ package body Coyote_App.Frontend.GUI is
         Gtk.Widget.Gtk_Widget (Current_Frontend.Win) = Gtk.Widget.Gtk_Widget (Self)
       then
          Coyote_GUI.Canvas.Destroy (Current_Frontend.Canvas_Window);
+         Current_Frontend.Footer_Zoom_Style := null;
       end if;
    end On_Main_Destroy;
 
@@ -4954,8 +4918,51 @@ package body Coyote_App.Frontend.GUI is
       System_Font_Init := True;
    end Init_System_Font;
 
-   --  Apply_Zoom — recompute the font size from Zoom_Level and push it to
-   --  both the conversation and prompt text views.
+   procedure Apply_Footer_Zoom (F : in out Instance; Points : Integer) is
+      use Gtk.Css_Provider;
+      use Gtk.Style_Provider;
+      CSS : constant String :=
+        "label, progressbar { font-size:" & Integer'Image (Points) & "pt; }"
+        & " label.coyote-status-caption { font-weight: bold; }"
+        & " progressbar trough, progressbar progress { min-height: 1.4em; }";
+      Attach : constant Boolean := F.Footer_Zoom_Style = null;
+
+      procedure Attach_Style
+        (Widget : not null access Gtk.Widget.Gtk_Widget_Record'Class)
+      is
+      begin
+         Gtk.Style_Context.Get_Style_Context (Widget).Add_Provider
+           (Implements_Gtk_Style_Provider.To_Interface (F.Footer_Zoom_Style),
+            Guint (Priority_Application));
+      end Attach_Style;
+   begin
+      --  Unlike the deprecated Override_Font, this takes effect when a
+      --  theme already supplies a font size. Keep the theme font family.
+      if Attach then
+         Gtk_New (F.Footer_Zoom_Style);
+      end if;
+      if not F.Footer_Zoom_Style.Load_From_Data (CSS, null) then
+         if Attach then
+            F.Footer_Zoom_Style.Unref;
+            F.Footer_Zoom_Style := null;
+         end if;
+         return;
+      end if;
+      if Attach then
+         Attach_Style (F.Context_Caption);
+         Attach_Style (F.Context_Readout);
+         Attach_Style (F.Context_Progress);
+         for Id in Status_Field loop
+            Attach_Style (F.Footer_Fields (Id));
+            Attach_Style (F.Footer_Captions (Id));
+         end loop;
+         --  The attached style contexts own the provider from here on.
+         F.Footer_Zoom_Style.Unref;
+      end if;
+   end Apply_Footer_Zoom;
+
+   --  Apply_Zoom — recompute the font size for the conversation, prompt,
+   --  and status footer.
    procedure Apply_Zoom (F : in out Instance) is
       use Pango.Font;
       use type Gtk.Text_View.Gtk_Text_View;
@@ -4996,15 +5003,8 @@ package body Coyote_App.Frontend.GUI is
             Metrics.Unref;
          end;
       end if;
-      if F.Status_View /= null then
-         F.Status_View.Override_Font (FD);
-         F.Context_Caption.Override_Font (FD);
-         F.Context_Progress.Override_Font (FD);
-         for Id in Status_Field loop
-            F.Footer_Fields (Id).Override_Font (FD);
-            F.Footer_Captions (Id).Override_Font (FD);
-         end loop;
-         F.Status_Scroll.Set_Min_Content_Height (Gint (Clamped * 2));
+      if F.Footer_Fields (Lifecycle_Status) /= null then
+         Apply_Footer_Zoom (F, Clamped);
       end if;
       Free (FD);
    end Apply_Zoom;
@@ -6066,24 +6066,10 @@ package body Coyote_App.Frontend.GUI is
 
       declare
          use Gtk.Enums;
-         use type Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
-         Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
+         Groups, Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
          Context_Box : Gtk.Box.Gtk_Box;
-         Sep : Gtk.Separator.Gtk_Separator;
-
-         procedure Add_Group
-           (Group : out Gtk.Flow_Box.Gtk_Flow_Box; Columns : Guint)
-         is
-         begin
-            Gtk.Flow_Box.Gtk_New (Group);
-            Group.Set_Selection_Mode (Selection_None);
-            Group.Set_Activate_On_Single_Click (False);
-            Group.Set_Min_Children_Per_Line (1);
-            Group.Set_Max_Children_Per_Line (Columns);
-            Group.Set_Column_Spacing (8);
-            Group.Set_Row_Spacing (2);
-            F.Status_Content_Box.Pack_Start (Group, False, True, 0);
-         end Add_Group;
+         Meter       : Gtk.Overlay.Gtk_Overlay;
+         Meter_Size  : Gtk.Size_Group.Gtk_Size_Group;
 
          procedure Add_Cell
            (Group : Gtk.Flow_Box.Gtk_Flow_Box;
@@ -6097,20 +6083,41 @@ package body Coyote_App.Frontend.GUI is
             Group.Insert (Child, -1);
          end Add_Cell;
 
+         procedure Add_Group (Group : out Gtk.Flow_Box.Gtk_Flow_Box) is
+         begin
+            Coyote_GUI.Footer_Group.Gtk_New (Group);
+            Group.Set_Column_Spacing (16);
+            Group.Set_Row_Spacing (4);
+            Add_Cell (Groups, Group);
+         end Add_Group;
+
+         procedure New_Caption
+           (Label : out Gtk.Label.Gtk_Label; Caption : String)
+         is
+         begin
+            Gtk.Label.Gtk_New (Label, Caption & ":");
+            Gtk.Style_Context.Get_Style_Context (Label).Add_Class
+              ("coyote-status-caption");
+         end New_Caption;
+
          procedure Add_Field
            (Group : Gtk.Flow_Box.Gtk_Flow_Box; Id : Status_Field;
-            Caption : String; Width : Gint := 10; Natural_Width : Gint := 22)
+            Caption : String)
          is
             Cell  : Gtk.Box.Gtk_Box;
-            Field : Gtk.GEntry.Gtk_Entry renames F.Footer_Fields (Id);
+            Field : Gtk.Label.Gtk_Label renames F.Footer_Fields (Id);
             Label : Gtk.Label.Gtk_Label renames F.Footer_Captions (Id);
          begin
-            Gtk.Box.Gtk_New_Hbox (Cell, False, 3);
-            Gtk.Label.Gtk_New (Label, Caption & ":");
-            Gtk.GEntry.Gtk_New (Field);
-            Field.Set_Editable (False);
-            Field.Set_Width_Chars (Width);
-            Field.Set_Max_Width_Chars (Natural_Width);
+            Gtk.Box.Gtk_New_Hbox (Cell, False, 4);
+            New_Caption (Label, Caption);
+            Gtk.Label.Gtk_New (Field);
+            Field.Set_Selectable (True);
+            Field.Set_Single_Line_Mode (True);
+            Field.Set_Xalign (0.0);
+            Field.Set_Valign (Gtk.Widget.Align_Center);
+            --  Preserve both ends (including the selection endpoints)
+            --  when GTK shortens a value.
+            Field.Set_Ellipsize (Pango.Layout.Ellipsize_Middle);
             Label.Set_Mnemonic_Widget (Field);
             Field.Set_Name ("coyote-help-status");
             Field.On_Button_Press_Event (On_Help_Event'Access);
@@ -6127,47 +6134,53 @@ package body Coyote_App.Frontend.GUI is
          Status_Help.Set_Name ("coyote-help-status");
          Status_Help.Add_Events (Gdk.Event.Button_Press_Mask);
          Status_Help.On_Button_Press_Event (On_Help_Event'Access);
-         Gtk.Box.Gtk_New_Vbox (F.Status_Content_Box, False, 2);
+         Gtk.Box.Gtk_New_Vbox (F.Status_Content_Box, False, 0);
          Status_Help.Add (F.Status_Content_Box);
          Status_Box.Pack_Start (Status_Help, False, True, 0);
 
-         Add_Group (Activity, 3);
-         Gtk.Scrolled_Window.Gtk_New (F.Status_Scroll);
-         F.Status_Scroll.Set_Policy (Policy_Never, Policy_Always);
-         F.Status_Scroll.Set_Overlay_Scrolling (False);
-         F.Status_Scroll.Set_Size_Request (150, -1);
-         Gtk.Text_View.Gtk_New (F.Status_View);
-         F.Status_View.Set_Name ("coyote-help-status");
-         F.Status_View.On_Button_Press_Event (On_Help_Event'Access);
-         F.Status_View.Set_Editable (False);
-         F.Status_View.Set_Cursor_Visible (False);
-         F.Status_View.Set_Wrap_Mode (Wrap_Word_Char);
-         F.Status_View.Set_Left_Margin (4);
-         F.Status_View.Set_Right_Margin (4);
-         F.Status_Buffer := F.Status_View.Get_Buffer;
-         F.Status_Scroll.Add (F.Status_View);
-         Add_Cell (Activity, F.Status_Scroll);
-         Add_Field (Activity, Tool_Counts, "Tools", 13, 25);
+         Coyote_GUI.Footer_Group.Gtk_New (Groups);
+         --  Space groups farther apart than the fields they contain.
+         Groups.Set_Column_Spacing (24);
+         Groups.Set_Row_Spacing (4);
+         F.Status_Content_Box.Pack_Start
+           (Groups, Expand => False, Fill => True, Padding => 0);
+
+         Add_Group (Activity);
+         Add_Field (Activity, Lifecycle_Status, "Status");
+         Add_Field (Activity, Tool_Counts, "Tools");
          Gtk.Box.Gtk_New_Hbox (Context_Box, False, 4);
-         Gtk.Label.Gtk_New (F.Context_Caption, "Context used:");
+         New_Caption (F.Context_Caption, "Context used");
+         Gtk.Overlay.Gtk_New (Meter);
          Gtk.Progress_Bar.Gtk_New (F.Context_Progress);
-         F.Context_Progress.Set_Show_Text (True);
-         F.Context_Progress.Set_Size_Request (180, -1);
+         F.Context_Progress.Set_Show_Text (False);
+         F.Context_Progress.Set_Valign (Gtk.Widget.Align_Center);
+         Meter.Add (F.Context_Progress);
+         Gtk.Label.Gtk_New (F.Context_Readout);
+         F.Context_Readout.Set_Valign (Gtk.Widget.Align_Center);
+         F.Context_Readout.Set_Margin_Start (4);
+         F.Context_Readout.Set_Margin_End (4);
+         F.Context_Readout.Set_Ellipsize (Pango.Layout.Ellipsize_End);
+         Meter.Add_Overlay (F.Context_Readout);
+         Meter.Set_Overlay_Pass_Through (F.Context_Readout, True);
+         --  GTK3 overlays do not contribute to the meter's size request.
+         --  Share requisitions so the bar fits the readout at any zoom.
+         Gtk.Size_Group.Gtk_New (Meter_Size, Gtk.Size_Group.Both);
+         Meter_Size.Add_Widget (F.Context_Progress);
+         Meter_Size.Add_Widget (F.Context_Readout);
+         Meter_Size.Unref;
          F.Context_Caption.Set_Mnemonic_Widget (F.Context_Progress);
          Context_Box.Pack_Start (F.Context_Caption, False, False, 0);
-         Context_Box.Pack_Start (F.Context_Progress, True, True, 0);
+         Context_Box.Pack_Start (Meter, True, True, 0);
          Add_Cell (Activity, Context_Box);
 
-         Gtk.Separator.Gtk_New_Hseparator (Sep);
-         F.Status_Content_Box.Pack_Start (Sep, False, True, 0);
-         Add_Group (Models, 4);
-         Add_Field (Models, Current_Model, "Current model", 12, 28);
-         Add_Field (Models, Subagent_Model, "Subagent model", 12, 28);
-         Add_Field (Models, Thinking_Level, "Thinking", 6, 9);
-         Add_Field (Models, Sandbox_Profile, "Sandbox", 7, 12);
-         Add_Group (Session, 2);
-         Add_Field (Session, Working_Directory, "Working directory", 20, 46);
-         Add_Field (Session, Session_Identifier, "Session", 13, 38);
+         Add_Group (Models);
+         Add_Field (Models, Current_Model, "Current model");
+         Add_Field (Models, Subagent_Model, "Subagent model");
+         Add_Field (Models, Thinking_Level, "Thinking");
+         Add_Field (Models, Sandbox_Profile, "Sandbox");
+         Add_Group (Session);
+         Add_Field (Session, Working_Directory, "Working directory");
+         Add_Field (Session, Session_Identifier, "Session");
 
          F.Outer_Box.Pack_Start (Status_Box, False, True, 0);
          Show_Selected_Agent_Status (F);

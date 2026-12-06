@@ -15,12 +15,18 @@ with Coyote_GUI.Conversation_Stack.Testing;
 with GNAT.OS_Lib;
 with Glib;
 with Glib.Values;
+with Gtk.Bin;
+with Gtk.Box;
+with Gtk.Flow_Box;
+with Gtk.Flow_Box_Child;
 with Gtk.Text_Buffer;
 with Gtk.Text_Iter;
 with Gtk.Widget;
 
 package body Coyote_App.Frontend.GUI.Testing is
    use type Coyote_App.Agent_Registry.Lifecycle_Status;
+   use type Gtk.Flow_Box.Gtk_Flow_Box;
+   use type Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
    use type Gtk.Tree_Model.Gtk_Tree_Iter;
    use type Gtk.Widget.Gtk_Widget;
 
@@ -31,29 +37,14 @@ package body Coyote_App.Frontend.GUI.Testing is
       return To_String (F.Displayed_Status);
    end Status_Text;
 
-   function Status_Buffer_Text
-     (F : Coyote_App.Frontend.GUI.Instance) return String
-   is
-      Start_Iter : Gtk.Text_Iter.Gtk_Text_Iter;
-      End_Iter   : Gtk.Text_Iter.Gtk_Text_Iter;
-   begin
-      F.Status_Buffer.Get_Start_Iter (Start_Iter);
-      F.Status_Buffer.Get_End_Iter (End_Iter);
-      return F.Status_Buffer.Get_Text (Start_Iter, End_Iter);
-   end Status_Buffer_Text;
-
-   function Status_View_Editable
-     (F : Coyote_App.Frontend.GUI.Instance) return Boolean is
-   begin
-      return F.Status_View.Get_Editable;
-   end Status_View_Editable;
-
    function Status_Fields_Read_Only
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean
    is
    begin
+      --  Footer values are labels, not entries: they cannot be edited, and
+      --  selectable labels remain focusable and copyable.
       for Id in Coyote_App.Frontend.GUI.Status_Field loop
-         if F.Footer_Fields (Id).Get_Editable then
+         if not F.Footer_Fields (Id).Get_Selectable then
             return False;
          end if;
       end loop;
@@ -126,7 +117,7 @@ package body Coyote_App.Frontend.GUI.Testing is
    function Context_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String is
    begin
-      return F.Context_Progress.Get_Text;
+      return F.Context_Readout.Get_Text;
    end Context_Text;
 
    function Context_Tooltip_Text
@@ -195,30 +186,50 @@ package body Coyote_App.Frontend.GUI.Testing is
       return Gtk.Event_Box.Gtk_Event_Box (Parent);
    end Status_Event_Box;
 
+   function Status_Footer_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box
+   is
+      Child : constant Gtk.Widget.Gtk_Widget :=
+        Gtk.Box.Get_Child (F.Status_Content_Box, 0);
+   begin
+      if Child /= null
+        and then Child.all in Gtk.Flow_Box.Gtk_Flow_Box_Record'Class
+      then
+         return Gtk.Flow_Box.Gtk_Flow_Box (Child);
+      end if;
+      return null;
+   end Status_Footer_Group;
+
    procedure Status_Groups
      (F       :     Coyote_App.Frontend.GUI.Instance;
       Activity : out Gtk.Flow_Box.Gtk_Flow_Box;
       Models   : out Gtk.Flow_Box.Gtk_Flow_Box;
       Session  : out Gtk.Flow_Box.Gtk_Flow_Box)
    is
-      Box    : constant Gtk.Box.Gtk_Box := F.Status_Content_Box;
+      Footer : constant Gtk.Flow_Box.Gtk_Flow_Box :=
+        Status_Footer_Group (F);
+      Cell   : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
       Child  : Gtk.Widget.Gtk_Widget;
-      Groups : Natural := 0;
    begin
       Activity := null;
       Models   := null;
       Session  := null;
-      for Index in 0 .. 7 loop
-         Child := Gtk.Box.Get_Child (Box, Glib.Gint (Index));
-         exit when Child = null;
-         if Child.all in Gtk.Flow_Box.Gtk_Flow_Box_Record'Class then
-            Groups := Groups + 1;
-            case Groups is
-               when 1 =>
+      if Footer = null then
+         return;
+      end if;
+      for Index in 0 .. 2 loop
+         Cell := Footer.Get_Child_At_Index (Glib.Gint (Index));
+         exit when Cell = null;
+         Child := Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Cell));
+         if Child /= null
+           and then Child.all in Gtk.Flow_Box.Gtk_Flow_Box_Record'Class
+         then
+            case Index is
+               when 0 =>
                   Activity := Gtk.Flow_Box.Gtk_Flow_Box (Child);
-               when 2 =>
+               when 1 =>
                   Models := Gtk.Flow_Box.Gtk_Flow_Box (Child);
-               when 3 =>
+               when 2 =>
                   Session := Gtk.Flow_Box.Gtk_Flow_Box (Child);
                when others =>
                   null;
@@ -254,20 +265,18 @@ package body Coyote_App.Frontend.GUI.Testing is
       return Session;
    end Status_Session_Group;
 
-   function Status_View
-     (F : Coyote_App.Frontend.GUI.Instance)
-      return Gtk.Text_View.Gtk_Text_View
+   function Status_Value
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label is
+   begin
+      return F.Footer_Fields (Lifecycle_Status);
+   end Status_Value;
+
+   function Copy_Menu_Item
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Menu_Item.Gtk_Menu_Item
    is
    begin
-      return F.Status_View;
-   end Status_View;
-
-   function Status_Scroll
-     (F : Coyote_App.Frontend.GUI.Instance)
-      return Gtk.Scrolled_Window.Gtk_Scrolled_Window is
-   begin
-      return F.Status_Scroll;
-   end Status_Scroll;
+      return F.Copy_Item;
+   end Copy_Menu_Item;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)
@@ -276,6 +285,12 @@ package body Coyote_App.Frontend.GUI.Testing is
    begin
       return F.Context_Progress;
    end Context_Progress;
+
+   function Context_Readout
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label is
+   begin
+      return F.Context_Readout;
+   end Context_Readout;
 
    function Conversation_Prompt_Separator
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Separator.Gtk_Separator

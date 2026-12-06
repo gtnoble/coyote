@@ -45,11 +45,11 @@ with Gtk.Tree_Store;
 with Gtk.Tree_View;
 with Gtk.Button;
 with Gtk.Check_Button;
+with Gtk.Css_Provider;
 with Gtk.Dialog;
 with Gtk.Image;
-with Gtk.GEntry;
 with Gtk.Label;
-with Gtk.Scrolled_Window;with Gtk.Menu_Bar;
+with Gtk.Menu_Bar;
 with Gtk.Progress_Bar;
 with Gtk.Menu_Item;
 with Gtk.Check_Menu_Item;
@@ -301,13 +301,9 @@ private
    package History_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => History_Entry);
 
-   package Status_Messages is new Ada.Containers.Vectors
-     (Index_Type => Positive, Element_Type => Unbounded_String);
-
    type Agent_Status_Entry is record
       Runtime_Id     : Unbounded_String;
       Text           : Unbounded_String;
-      Messages       : Status_Messages.Vector;
       Snapshot       : Coyote_GUI.Status_Snapshot;
       Has_Snapshot   : Boolean := False;
       Context_Tokens : Natural := 0;
@@ -315,9 +311,9 @@ private
    end record;
 
    type Status_Field is
-     (Tool_Counts, Current_Model, Subagent_Model, Thinking_Level,
-      Sandbox_Profile, Working_Directory, Session_Identifier);
-   type Status_Fields is array (Status_Field) of Gtk.GEntry.Gtk_Entry;
+     (Lifecycle_Status, Tool_Counts, Current_Model, Subagent_Model,
+      Thinking_Level, Sandbox_Profile, Working_Directory, Session_Identifier);
+   type Status_Fields is array (Status_Field) of Gtk.Label.Gtk_Label;
    type Status_Captions is array (Status_Field) of Gtk.Label.Gtk_Label;
    package Agent_Status_Vectors is new Ada.Containers.Vectors
      (Index_Type => Positive, Element_Type => Agent_Status_Entry);
@@ -392,13 +388,12 @@ private
       Prompt_Buf              : Gtk.Text_Buffer.Gtk_Text_Buffer;
       Send_Btn                : Gtk.Button.Gtk_Button;
       Stop_Btn                : Gtk.Button.Gtk_Button;
-      Status_View             : Gtk.Text_View.Gtk_Text_View;
-      Status_Scroll           : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
-      Status_Buffer           : Gtk.Text_Buffer.Gtk_Text_Buffer;
       Displayed_Status        : Unbounded_String;
       Footer_Fields           : Status_Fields;
       Footer_Captions         : Status_Captions;
+      Footer_Zoom_Style       : Gtk.Css_Provider.Gtk_Css_Provider;
       Context_Caption         : Gtk.Label.Gtk_Label;
+      Context_Readout         : Gtk.Label.Gtk_Label;
       Status_Content_Box      : Gtk.Box.Gtk_Box;
       Context_Progress        : Gtk.Progress_Bar.Gtk_Progress_Bar;
       Prompt_Box              : Gtk.Box.Gtk_Box;

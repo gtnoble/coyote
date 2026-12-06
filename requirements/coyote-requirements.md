@@ -13,8 +13,8 @@ or PCR-116 evidence. The native-math checkpoint status and open gaps are
 recorded in `plan/native-math-parity-test-report.md`.
 
 **Status footer amendment (2026-12-05):** REQ-CORE-110 now specifies the
-organized, persistent, read-only GTK status footer with its activity, model
-and settings, and session groups, and REQ-CORE-143 now requires the
+organized, persistent, read-only GTK status footer with its status and context,
+model and settings, and session groups, and REQ-CORE-143 now requires the
 always-present effective `Subagent model` field with `(Override)` marking in
 addition to the ephemeral override. Implementation and Help updates are
 recorded as developer work; no test, build, qualification, or acceptance
@@ -828,12 +828,12 @@ The GUI frontend shall open a GTK3 application window containing a
 conversation view, a prompt input area, a menu bar, and a status bar.  The
 status bar shall remain persistent at the bottom of the window and shall
 present organized information in three groups whose text fields are
-read-only, selectable, and copyable: (a) activity — a bounded, vertically
-scrollable non-critical lifecycle message list whose newest entry is the
-current lifecycle state, a tool count reporting tools completed and tools
-running, and a context-window fill indicator captioned `Context used` that
-displays prompt tokens used against the active model context limit and the
-used percentage, or `Unavailable` when the limit is unknown; (b) model and
+read-only, selectable, and copyable: (a) status and context — a single-line
+`Status` field showing the latest lifecycle message without scrollback, a tool
+count reporting tools completed and tools running, and a context-window fill
+indicator captioned `Context used` that displays prompt tokens used against
+the active model context limit and the used percentage inside the meter, or
+`Unavailable` when the limit is unknown; (b) model and
 settings — the current model, the subagent model that a newly launched
 subagent without an explicit `--model` would resolve to (marked `(Override)`
 while the ephemeral coordinator override is active), thinking level, and
@@ -849,7 +849,7 @@ occupancy; provider-reported cache components shall not be double-counted.
 The indicator shall clamp its displayed fraction to [0, 1], display an empty
 fraction when the context window is unavailable, and refresh after
 completed model messages, tool-result batches, compaction, and session
-replay.  Status text, activity history, tool counts, and context occupancy
+replay.  Status text, tool counts, and context occupancy
 shall reflect the selected agent and shall be carried outside the replayable
 transcript: replaying or clearing a conversation shall not overwrite them
 from historical updates.  Session resume may seed the restored session's
@@ -2421,7 +2421,7 @@ STP §4.6.
 | REQ-CORE-100..107 | Retired Acme frontend commands (historical) | D | TC-100..107 |
 | REQ-CORE-108..108b | Retired Acme fork-token interface (historical) | D | TC-108..108b |
 | REQ-CORE-109 | Retired Acme SetDefault command (historical) | D | TC-109 |
-| REQ-CORE-110..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, and the organized per-agent status footer with activity list, tool counts, `Context used` meter, model/settings fields, and session fields | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; DEM-033, DEM-042..044 |
+| REQ-CORE-110..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, and the organized per-agent status footer with a single-line Status field, tool counts, `Context used` meter, model/settings fields, and session fields | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; DEM-033, DEM-042..044 |
 | REQ-CORE-117 | Persistent HTTP low-speed timeout, new-session application, retry and cancellation policy | D/T/I | Settings/queue/HTTP tests; PCR-126 agent wiring, timeout and cancellation cases; offline Plain/RPC lifecycle harness; `plan/evidence/http-timeout-2026-11-07/`; DEM-033 remains interactive qualification |
 | REQ-CORE-115, 115a, 115c | Virtual-agent tree, selected-agent routing, headless subagent RPC, and session-scoped reset/review semantics | D/T/I | DEM-050..053; frontend GUI and RPC service/transport reset tests; source inspection |
 | REQ-CORE-113a..113c | GUI Help menu, Yelp topics, Edit menu, Product Information dialog, menu taxonomy, title, dialog, support-window, lifecycle-status, and desktop interaction conventions | D/T/I | DEM-036..039; Coyote_Help tests; Mallard validation; source inspection |
