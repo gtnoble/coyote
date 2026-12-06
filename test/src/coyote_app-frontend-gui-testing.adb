@@ -90,6 +90,12 @@ package body Coyote_App.Frontend.GUI.Testing is
       return Field_Text (F, Coyote_App.Frontend.GUI.Subagent_Model);
    end Subagent_Model_Text;
 
+   function Subagent_Thinking_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return Field_Text (F, Coyote_App.Frontend.GUI.Subagent_Thinking);
+   end Subagent_Thinking_Text;
+
    function Thinking_Level_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String is
    begin

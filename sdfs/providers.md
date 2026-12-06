@@ -588,3 +588,17 @@ preservation and 0600 modes), LLM.Settings 18/18 (new stored-key precedence
 case incl. removal fallback to models.json), full Xvfb AUnit 1167/1167.
 Evidence: `plan/evidence/providers-api-keys-2026-11-28/`. No live-provider
 requests with stored keys were made.
+
+## 2026-12-06 — Independent defaultSubagentThinkingLevel persistence
+
+`LLM.Settings` exposes `Default_Subagent_Thinking` loaded from
+`defaultSubagentThinkingLevel`. `Save_Preferences` persists the subagent
+thinking level independently from the subagent model pair: clearing
+`defaultSubagentProvider`/`defaultSubagentModel` leaves the thinking value
+intact, and choosing inherit clears only the thinking field. An explicit
+`off` is stored as `"off"` rather than as an empty string. The two Preferences
+shared-picker buttons carry these values as drafts until Save.
+
+The focused settings round-trip test passed. Four offline subprocess
+cases verified the reasoning sent to the loopback OpenRouter Responses
+fixture; no live-provider qualification is claimed.

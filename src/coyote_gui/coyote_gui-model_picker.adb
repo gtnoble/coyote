@@ -5,6 +5,7 @@
 --
 --  Project: coyote
 
+with Ada.Characters.Handling;
 with Ada.Strings;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -14,6 +15,8 @@ with Glib.Values;
 with Gtk.Box;
 with Gtk.Button;
 with Gtk.Cell_Renderer_Text;
+with Gtk.Combo_Box;
+with Gtk.Combo_Box_Text;
 with Gtk.Dialog;
 with Gtk.Enums;
 with Gtk.Label;
@@ -35,6 +38,7 @@ package body Coyote_GUI.Model_Picker is
    use Gtk.List_Store;
    use type Glib.Gint;
    use type Glib.Guint16;
+   use type Gtk.Combo_Box_Text.Gtk_Combo_Box_Text;
    use type Gtk.Dialog.Gtk_Dialog;
    use type Gtk.Label.Gtk_Label;
    use type Gtk.Dialog.Gtk_Response_Type;
@@ -43,6 +47,7 @@ package body Coyote_GUI.Model_Picker is
    use type Gtk.Tree_Model_Filter.Gtk_Tree_Model_Filter;
    use type Gtk.Tree_Model_Sort.Gtk_Tree_Model_Sort;
    use type Gtk.Tree_View.Gtk_Tree_View;
+   use type Gtk.Widget.Gtk_Widget;
 
    Default_Spec : constant String := "__coyote_use_default__";
 
@@ -54,11 +59,15 @@ package body Coyote_GUI.Model_Picker is
       Search : Gtk.Search_Entry.Gtk_Search_Entry           := null;
       Count         : Gtk.Label.Gtk_Label                         := null;
       Refresh_Button : Gtk.Button.Gtk_Button                     := null;
+      Select_Button : Gtk.Widget.Gtk_Widget                       := null;
+      Thinking_Box  : Gtk.Combo_Box_Text.Gtk_Combo_Box_Text       := null;
+      Thinking_Hint : Gtk.Label.Gtk_Label                         := null;
       Dialog        : Gtk.Dialog.Gtk_Dialog                       := null;
       Models        : LLM.Model_Registry.Model_Info_Vectors.Vector;
       Price_Display : LLM.Settings.Price_Display_Mode :=
         LLM.Settings.SI_Prefixes;
       Allow_Default : Boolean := False;
+      Allow_Default_Thinking : Boolean := False;
       Refresh       : Refresh_Request_Handler := null;
       Models_Updated : Models_Updated_Handler := null;
       Query         : Unbounded_String := Null_Unbounded_String;
@@ -70,6 +79,147 @@ package body Coyote_GUI.Model_Picker is
    begin
       State := (others => <>);
    end Clear_State;
+
+   function Canonical_Thinking (Index : Natural) return String is
+   begin
+      case Index is
+         when 0 =>
+            return "off";
+         when 1 =>
+            return "minimal";
+         when 2 =>
+            return "low";
+         when 3 =>
+            return "medium";
+         when 4 =>
+            return "high";
+         when 5 =>
+            return "xhigh";
+         when others =>
+            return "off";
+      end case;
+   end Canonical_Thinking;
+
+   function Thinking_Display (Canonical : String) return String is
+   begin
+      if Canonical = "" then
+         return "Inherit (current/default)";
+      elsif Canonical = "off" then
+         return "Off";
+      elsif Canonical = "minimal" then
+         return "Minimal";
+      elsif Canonical = "low" then
+         return "Low";
+      elsif Canonical = "medium" then
+         return "Medium";
+      elsif Canonical = "high" then
+         return "High";
+      elsif Canonical = "xhigh" then
+         return "X-High";
+      else
+         return "Off";
+      end if;
+   end Thinking_Display;
+
+   function Normalize_Thinking
+     (Text : String; Allow_Inherit : Boolean) return String
+   is
+      Value : constant String :=
+        Ada.Characters.Handling.To_Lower
+          (Ada.Strings.Fixed.Trim (Text, Ada.Strings.Both));
+   begin
+      if Value = "" or else Value = "inherit" or else Value = "default" then
+         return (if Allow_Inherit then "" else "off");
+      elsif Value = "xhigh" or else Value = "x_high"
+        or else Value = "x-high"
+      then
+         return "xhigh";
+      elsif Value = "off" or else Value = "minimal" or else Value = "low"
+        or else Value = "medium" or else Value = "high"
+      then
+         return Value;
+      else
+         return "off";
+      end if;
+   end Normalize_Thinking;
+
+   function Selected_Thinking return String is
+      Active : Glib.Gint;
+   begin
+      if State.Thinking_Box = null then
+         return (if State.Allow_Default_Thinking then "" else "off");
+      end if;
+      Active := State.Thinking_Box.Get_Active;
+      if State.Allow_Default_Thinking and then Active = 0 then
+         return "";
+      elsif Active >= 0 then
+         declare
+            Offset : constant Glib.Gint :=
+              (if State.Allow_Default_Thinking then 1 else 0);
+            Index  : constant Glib.Gint := Active - Offset;
+         begin
+            if Index in 0 .. 5 then
+               return Canonical_Thinking (Natural (Index));
+            end if;
+         end;
+      end if;
+      return "off";
+   end Selected_Thinking;
+
+   procedure Update_Thinking_Hint is
+      Canonical : constant String := Selected_Thinking;
+   begin
+      if State.Thinking_Hint = null then
+         return;
+      end if;
+      if Canonical = "" then
+         State.Thinking_Hint.Set_Text
+           ("Requested: inherit the current/default level.");
+      else
+         State.Thinking_Hint.Set_Text
+           ("Requested: " & Thinking_Display (Canonical)
+            & " (applied when supported).");
+      end if;
+   end Update_Thinking_Hint;
+
+   function Has_Valid_Selection return Boolean is
+      Selection : Gtk.Tree_Selection.Gtk_Tree_Selection;
+      Model     : Gtk.Tree_Model.Gtk_Tree_Model;
+      Iter      : Gtk.Tree_Model.Gtk_Tree_Iter;
+   begin
+      if State.View = null then
+         return False;
+      end if;
+      Selection := State.View.Get_Selection;
+      Selection.Get_Selected (Model, Iter);
+      if Iter = Gtk.Tree_Model.Null_Iter then
+         return False;
+      end if;
+      return Gtk.Tree_Model.Get_String (Model, Iter, 7)'Length > 0;
+   end Has_Valid_Selection;
+
+   procedure Update_Select_Sensitivity is
+   begin
+      if State.Select_Button /= null then
+         State.Select_Button.Set_Sensitive (Has_Valid_Selection);
+      end if;
+   end Update_Select_Sensitivity;
+
+   procedure On_Selection_Changed
+     (Self : access Gtk.Tree_Selection.Gtk_Tree_Selection_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      Update_Select_Sensitivity;
+   end On_Selection_Changed;
+
+   procedure On_Thinking_Changed
+     (Self : access Gtk.Combo_Box.Gtk_Combo_Box_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      Update_Thinking_Hint;
+   end On_Thinking_Changed;
 
    function Price_Sort (Price : Long_Float) return Glib.Gint;
 
@@ -189,17 +339,16 @@ package body Coyote_GUI.Model_Picker is
       end if;
       Selection := State.View.Get_Selection;
       Selection.Get_Selected (Model, Iter);
-      if Iter /= Null_Iter then
-         return;
-      end if;
-      Iter := Get_Iter_First (+State.Sort);
       if Iter = Null_Iter then
-         return;
+         Iter := Get_Iter_First (+State.Sort);
+         if Iter /= Null_Iter then
+            Selection.Select_Iter (Iter);
+            Path := Get_Path (+State.Sort, Iter);
+            State.View.Scroll_To_Cell (Path, null, False, 0.0, 0.0);
+            Path_Free (Path);
+         end if;
       end if;
-      Selection.Select_Iter (Iter);
-      Path := Get_Path (+State.Sort, Iter);
-      State.View.Scroll_To_Cell (Path, null, False, 0.0, 0.0);
-      Path_Free (Path);
+      Update_Select_Sensitivity;
    end Ensure_Selection;
 
    procedure Apply_Filter is
@@ -264,9 +413,8 @@ package body Coyote_GUI.Model_Picker is
       Iter := Initial_Iter (+State.Sort, To_String (Selected));
       if Iter /= Gtk.Tree_Model.Null_Iter then
          Selection.Select_Iter (Iter);
-      else
-         Ensure_Selection;
       end if;
+      Update_Select_Sensitivity;
       if State.Refresh_Button /= null then
          State.Refresh_Button.Set_Sensitive (True);
       end if;
@@ -287,20 +435,6 @@ package body Coyote_GUI.Model_Picker is
          State.Dialog.Response (Gtk.Dialog.Gtk_Response_Cancel);
       end if;
    end On_Search_Stop;
-
-   procedure On_Row_Activated
-     (Self   : access Gtk.Tree_View.Gtk_Tree_View_Record'Class;
-      Path   : Gtk.Tree_Model.Gtk_Tree_Path;
-      Column : not null access Gtk.Tree_View_Column
-        .Gtk_Tree_View_Column_Record'
-        Class)
-   is
-      pragma Unreferenced (Self, Path, Column);
-   begin
-      if State.Dialog /= null then
-         State.Dialog.Response (Gtk.Dialog.Gtk_Response_OK);
-      end if;
-   end On_Row_Activated;
 
    procedure Add_Text_Column
      (View     : not null access Gtk.Tree_View.Gtk_Tree_View_Record'Class;
@@ -379,7 +513,9 @@ package body Coyote_GUI.Model_Picker is
       Initial_Spec  : String  := "";
       Allow_Default : Boolean := False;
       Refresh       : Refresh_Request_Handler := null;
-      Models_Updated : Models_Updated_Handler := null)
+      Models_Updated : Models_Updated_Handler := null;
+      Initial_Thinking       : String  := "off";
+      Allow_Default_Thinking : Boolean := False)
       return Selection_Result
    is
       use Gtk.Dialog;
@@ -392,6 +528,8 @@ package body Coyote_GUI.Model_Picker is
       View       : Gtk_Tree_View;
       Scroll     : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
       Search_Row : Gtk.Box.Gtk_Box;
+      Thinking_Row : Gtk.Box.Gtk_Box;
+      Thinking_Label : Gtk.Label.Gtk_Label;
       Content    : Gtk.Box.Gtk_Box;
       Dialog     : Gtk_Dialog;
       Response   : Gtk_Response_Type;
@@ -403,6 +541,8 @@ package body Coyote_GUI.Model_Picker is
       --  empty Initial_Spec has null bounds (1..0) and cannot later hold
       --  Default_Spec, which raised Constraint_Error on the length check.
       Initial    : Unbounded_String := To_Unbounded_String (Initial_Spec);
+      Thinking_Initial : constant String :=
+        Normalize_Thinking (Initial_Thinking, Allow_Default_Thinking);
    begin
       Gtk.List_Store.Gtk_New
         (Store,
@@ -434,14 +574,15 @@ package body Coyote_GUI.Model_Picker is
       State.Models        := Models;
       State.Price_Display := Price_Display;
       State.Allow_Default := Allow_Default;
+      State.Allow_Default_Thinking := Allow_Default_Thinking;
       State.Refresh       := Refresh;
       State.Models_Updated := Models_Updated;
       Gtk.Tree_Model_Filter.Gtk_New (State.Filter, +Store);
       State.Filter.Set_Visible_Func (Row_Visible'Access);
       Gtk.Tree_Model_Sort.Gtk_New_With_Model (State.Sort, +State.Filter);
       Gtk.Tree_View.Gtk_New (View, +State.Sort);
-      View.On_Row_Activated (On_Row_Activated'Access);
       View.Set_Enable_Search (False);
+      View.Get_Selection.On_Changed (On_Selection_Changed'Access);
       Add_Text_Column (View, "Provider", 0, 0);
       Add_Text_Column (View, "Name", 1, 1);
       Add_Text_Column (View, "Context", 2, 8);
@@ -483,10 +624,14 @@ package body Coyote_GUI.Model_Picker is
          Button : Gtk.Widget.Gtk_Widget;
          pragma Warnings (Off, Button);
       begin
-         Button := Dialog.Add_Button ("_Select", Gtk_Response_OK);
+         State.Select_Button := Dialog.Add_Button ("_Select", Gtk_Response_OK);
          Button := Dialog.Add_Button ("_Cancel", Gtk_Response_Cancel);
+         Button.Set_Can_Default (False);
       end;
-      Dialog.Set_Default_Response (Gtk_Response_OK);
+      --  Deliberately no default response: clicking Select (or its mnemonic)
+      --  is the only confirmation, so a row activation or Enter cannot commit
+      --  before the thinking level is chosen.
+      State.Select_Button.Set_Can_Default (False);
 
       Gtk.Search_Entry.Gtk_New (State.Search);
       State.Search.Set_Placeholder_Text ("Filter models");
@@ -504,6 +649,48 @@ package body Coyote_GUI.Model_Picker is
       Search_Row.Pack_Start (State.Refresh_Button, False, False, 0);
       Search_Row.Pack_Start (State.Count, False, False, 0);
 
+      --  Thinking is a requested level, not a per-model capability filter.
+      --  The registry's Reasoning flag is too unreliable to hide levels, so
+      --  every level stays visible; the hint makes the request explicit.
+      Gtk.Combo_Box_Text.Gtk_New (State.Thinking_Box);
+      if Allow_Default_Thinking then
+         State.Thinking_Box.Append_Text (Thinking_Display (""));
+      end if;
+      for Index in 0 .. 5 loop
+         State.Thinking_Box.Append_Text
+           (Thinking_Display (Canonical_Thinking (Index)));
+      end loop;
+      Gtk.Combo_Box.On_Changed
+        (Gtk.Combo_Box.Gtk_Combo_Box (State.Thinking_Box),
+         On_Thinking_Changed'Access);
+      declare
+         Active : Glib.Gint := 0;
+      begin
+         if Thinking_Initial /= "" then
+            for Index in 0 .. 5 loop
+               if Canonical_Thinking (Index) = Thinking_Initial then
+                  Active := Glib.Gint (Index);
+                  exit;
+               end if;
+            end loop;
+            if Allow_Default_Thinking then
+               Active := Active + 1;
+            end if;
+         end if;
+         State.Thinking_Box.Set_Active (Active);
+      end;
+      Gtk.Label.Gtk_New_With_Mnemonic (Thinking_Label, "_Thinking:");
+      Thinking_Label.Set_Mnemonic_Widget
+        (Gtk.Widget.Gtk_Widget (State.Thinking_Box));
+      Gtk.Label.Gtk_New (State.Thinking_Hint, "");
+      State.Thinking_Hint.Set_Xalign (0.0);
+      Gtk.Box.Gtk_New_Hbox (Thinking_Row, Homogeneous => False, Spacing => 8);
+      Thinking_Row.Set_Border_Width (4);
+      Thinking_Row.Pack_Start (Thinking_Label, False, False, 0);
+      Thinking_Row.Pack_Start (State.Thinking_Box, False, False, 0);
+      Thinking_Row.Pack_Start (State.Thinking_Hint, False, False, 0);
+      Update_Thinking_Hint;
+
       State.View   := View;
       State.Dialog := Dialog;
       State.Query  := Null_Unbounded_String;
@@ -516,15 +703,15 @@ package body Coyote_GUI.Model_Picker is
          Iter      := Initial_Iter (+State.Sort, To_String (Initial));
          if Iter /= Null_Iter then
             Selection.Select_Iter (Iter);
-         else
-            Ensure_Selection;
          end if;
       else
          Ensure_Selection;
       end if;
+      Update_Select_Sensitivity;
 
       Content := Dialog.Get_Content_Area;
       Content.Pack_Start (Search_Row, False, True, 0);
+      Content.Pack_Start (Thinking_Row, False, True, 0);
       Content.Pack_Start (Scroll, True, True, 4);
       Dialog.Show_All;
       State.Search.Grab_Focus;
@@ -535,30 +722,37 @@ package body Coyote_GUI.Model_Picker is
          if Iter /= Null_Iter then
             Gtk.Tree_Model.Get_Value (Model, Iter, 7, Value);
             declare
-               Spec : constant String := Glib.Values.Get_String (Value);
+               Spec     : constant String :=
+                 Glib.Values.Get_String (Value);
+               Thinking : constant String := Selected_Thinking;
             begin
                Glib.Values.Unset (Value);
-               Dialog.Destroy;
-               Clear_State;
                if Spec = Default_Spec then
-                  return (Status => Use_Default);
+                  Clear_State;
+                  Dialog.Destroy;
+                  return
+                    (Status   => Use_Default,
+                     Thinking => To_Unbounded_String (Thinking));
                elsif Spec'Length > 0 then
+                  Clear_State;
+                  Dialog.Destroy;
                   return
                     (Status     => Selected,
-                     Model_Spec => To_Unbounded_String (Spec));
+                     Model_Spec => To_Unbounded_String (Spec),
+                     Thinking   => To_Unbounded_String (Thinking));
                end if;
             end;
          end if;
       end if;
-      Dialog.Destroy;
       Clear_State;
-      return (Status => Cancelled);
+      Dialog.Destroy;
+      return (Status => Cancelled, Thinking => Null_Unbounded_String);
    exception
       when others =>
+         Clear_State;
          if Dialog /= null then
             Dialog.Destroy;
          end if;
-         Clear_State;
          raise;
    end Choose;
 

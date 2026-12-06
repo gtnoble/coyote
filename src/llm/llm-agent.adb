@@ -386,25 +386,60 @@ package body LLM.Agent is
           > 0;
    end Is_Context_Overflow_Error;
 
+   function Parse_Thinking
+     (Text  : String;
+      Level : out LLM.Providers.Thinking_Level) return Boolean
+   is
+      Value : constant String :=
+        Lowercase (Ada.Strings.Fixed.Trim (Text, Ada.Strings.Both));
+   begin
+      if Value = "off" then
+         Level := LLM.Providers.Off;
+      elsif Value = "minimal" then
+         Level := LLM.Providers.Minimal;
+      elsif Value = "low" then
+         Level := LLM.Providers.Low;
+      elsif Value = "medium" then
+         Level := LLM.Providers.Medium;
+      elsif Value = "high" then
+         Level := LLM.Providers.High;
+      elsif Value = "xhigh" or else Value = "x_high" or else Value = "x-high"
+      then
+         Level := LLM.Providers.X_High;
+      else
+         return False;
+      end if;
+
+      return True;
+   end Parse_Thinking;
+
    function Thinking_From_String
      (Text : String) return LLM.Providers.Thinking_Level
    is
-      Value : constant String := Lowercase (Text);
+      Level : LLM.Providers.Thinking_Level;
    begin
-      if Value = "minimal" then
-         return LLM.Providers.Minimal;
-      elsif Value = "low" then
-         return LLM.Providers.Low;
-      elsif Value = "medium" then
-         return LLM.Providers.Medium;
-      elsif Value = "high" then
-         return LLM.Providers.High;
-      elsif Value = "xhigh" or else Value = "x_high" then
-         return LLM.Providers.X_High;
-      else
-         return LLM.Providers.Off;
+      if Parse_Thinking (Text, Level) then
+         return Level;
       end if;
+
+      return LLM.Providers.Off;
    end Thinking_From_String;
+
+   function Canonical_Thinking (Text : String) return String is
+      Level : LLM.Providers.Thinking_Level;
+   begin
+      if Parse_Thinking (Text, Level) then
+         return Thinking_Image (Level);
+      end if;
+
+      return "";
+   end Canonical_Thinking;
+
+   function Canonical_Thinking_Or_Off (Text : String) return String is
+      Result : constant String := Canonical_Thinking (Text);
+   begin
+      return (if Result'Length > 0 then Result else "off");
+   end Canonical_Thinking_Or_Off;
 
    function Thinking_Image (Level : LLM.Providers.Thinking_Level) return String
    is
@@ -547,6 +582,42 @@ package body LLM.Agent is
    begin
       return Effective_Model_Spec_Or_Empty ("", True);
    end Effective_Subagent_Model;
+
+   function Effective_Subagent_Thinking
+     (Parent_Thinking : String) return String
+   is
+      Override : constant String :=
+        Canonical_Thinking
+          (Ada.Environment_Variables.Value
+             ("COYOTE_SUBAGENT_THINKING_LEVEL", ""));
+   begin
+      if Override'Length > 0 then
+         return Override;
+      end if;
+
+      declare
+         Settings_Value : constant LLM.Settings.Settings :=
+           LLM.Settings.Load_Settings;
+         From_Settings  : constant String :=
+           Canonical_Thinking
+             (To_String (Settings_Value.Default_Subagent_Thinking));
+      begin
+         if From_Settings'Length > 0 then
+            return From_Settings;
+         end if;
+      end;
+
+      declare
+         From_Parent : constant String :=
+           Canonical_Thinking (Parent_Thinking);
+      begin
+         if From_Parent'Length > 0 then
+            return From_Parent;
+         end if;
+      end;
+
+      return "off";
+   end Effective_Subagent_Thinking;
 
    function Resolved_Model_Info
      (Spec : String) return LLM.Model_Registry.Model_Info
@@ -1605,6 +1676,24 @@ package body LLM.Agent is
       Settings_Value : constant LLM.Settings.Settings :=
         LLM.Settings.Load_Settings;
 
+      function Subagent_Parent_Thinking return String is
+         Inherited : constant String :=
+           Ada.Environment_Variables.Value ("COYOTE_THINKING_LEVEL", "");
+      begin
+         if Canonical_Thinking (Inherited)'Length > 0 then
+            return Inherited;
+         end if;
+
+         return To_String (Settings_Value.Default_Thinking);
+      end Subagent_Parent_Thinking;
+
+      Initial_Thinking : constant String :=
+        (if Subagent
+         then Effective_Subagent_Thinking (Subagent_Parent_Thinking)
+         else
+           Canonical_Thinking_Or_Off
+             (To_String (Settings_Value.Default_Thinking)));
+
       function Can_Delegate return Boolean is
       begin
          return not No_Tools
@@ -1665,8 +1754,7 @@ package body LLM.Agent is
       S.Subagent_Mode   := Subagent;
       S.Canvas_Attachments := Canvas_Attachments and then not Subagent;
       S.No_Tools        := No_Tools;
-      S.Thinking        :=
-        Thinking_From_String (To_String (Settings_Value.Default_Thinking));
+      S.Thinking        := Thinking_From_String (Initial_Thinking);
       S.Sandbox_Profile :=
         Ada.Strings.Unbounded.To_Unbounded_String
           (To_String (Settings_Value.Default_Sandbox));
@@ -1725,7 +1813,9 @@ package body LLM.Agent is
            ((if Ada.Environment_Variables.Value ("COYOTE_NO_SESSION", "") = "1"
              then LLM.Session_Store.New_UUID
              else LLM.Session_Store.Create_Session
-               (To_String (S.Cwd), S.Session_Log_Path)));
+                    (Cwd            => To_String (S.Cwd),
+                     Path           => S.Session_Log_Path,
+                     Thinking_Level => Initial_Thinking)));
          S.Has_Submitted_Prompts := False;
       end if;
 
@@ -3019,6 +3109,11 @@ package body LLM.Agent is
    begin
       S.Thinking := Level;
    end Set_Thinking;
+
+   function Current_Thinking (S : Session) return String is
+   begin
+      return Thinking_Image (S.Thinking);
+   end Current_Thinking;
 
    procedure Set_Canvas_Target
      (S : in out Session; Target : Coyote_Canvas.Import_Service.Endpoint) is

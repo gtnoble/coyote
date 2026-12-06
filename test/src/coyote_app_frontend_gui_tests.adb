@@ -818,23 +818,29 @@ package body Coyote_App_Frontend_GUI_Tests is
       --  The coordinator's subagent default is a global readout: an
       --  override is marked, a plain default is not, and clearing it
       --  returns the field to unavailable regardless of selection.
-      Coyote_App.Frontend.GUI.Publish_Subagent_Model
-        (Frontend, "test/subagent", False);
+      Coyote_App.Frontend.GUI.Publish_Subagent_Settings
+        (Frontend, "test/subagent", "medium", False, False);
       Drain_Events;
       Assert (Subagent_Model_Text (Frontend) = "test/subagent",
               "the default subagent model is rendered without a marker");
-      Coyote_App.Frontend.GUI.Publish_Subagent_Model
-        (Frontend, "test/subagent", True);
+      Assert (Subagent_Thinking_Text (Frontend) = "medium",
+              "the default subagent thinking has no marker");
+      Coyote_App.Frontend.GUI.Publish_Subagent_Settings
+        (Frontend, "test/subagent", "medium", True, False);
       Drain_Events;
       Assert (Subagent_Model_Text (Frontend) = "test/subagent (Override)",
               "an overridden subagent model is marked");
+      Assert (Subagent_Thinking_Text (Frontend) = "medium",
+              "the model override does not mark the thinking field");
       Select_Agent (Frontend, "worker");
-      Coyote_App.Frontend.GUI.Publish_Subagent_Model
-        (Frontend, "", False);
+      Coyote_App.Frontend.GUI.Publish_Subagent_Settings
+        (Frontend, "", "off", False, True);
       Drain_Events;
       Assert (Subagent_Model_Text (Frontend) = "Unavailable",
               "clearing the subagent default renders unavailable for any "
               & "selected agent");
+      Assert (Subagent_Thinking_Text (Frontend) = "off (Override)",
+              "the thinking override is marked independently of the model");
 
       Apply_Terminal
         (Frontend, RPC_Generation (Frontend), "worker", Completed);

@@ -32,7 +32,7 @@ package body Coyote_App.Headless is
       State            : Coyote_App.App_State;
       Agent_Session    : aliased LLM.Agent.Session;
       Settings : constant LLM.Settings.Settings := LLM.Settings.Load_Settings;
-      Current_Thinking : Unbounded_String := Settings.Default_Thinking;
+      Current_Thinking : Unbounded_String;
       Current_Text     : Unbounded_String;
       Final_Text       : Unbounded_String;
       Final_Error      : Unbounded_String;
@@ -342,16 +342,11 @@ package body Coyote_App.Headless is
             State.Set_Prompt_Filter (To_String (Settings.Prompt_Filter));
          end if;
          declare
-            Inherited_Thinking : constant String :=
-              Ada.Environment_Variables.Value ("COYOTE_THINKING_LEVEL", "");
             Inherited_Session  : constant String :=
               Ada.Environment_Variables.Value ("COYOTE_SESSION_ID", "");
             Parent_Session     : constant String :=
               Ada.Environment_Variables.Value ("COYOTE_PARENT_SESSION", "");
          begin
-            if Inherited_Thinking'Length > 0 then
-               Current_Thinking := To_Unbounded_String (Inherited_Thinking);
-            end if;
             if Parent_Session'Length = 0 and then Inherited_Session'Length > 0
             then
                Ada.Environment_Variables.Set
@@ -485,6 +480,8 @@ package body Coyote_App.Headless is
          No_Tools       => Opts.No_Tools,
          Session_Id     => To_String (Opts.Session_Id),
          Subagent       => Opts.Subagent);
+      Current_Thinking := To_Unbounded_String
+        (LLM.Agent.Current_Thinking (Agent_Session));
       Agent_Ready := True;
       State.Set_Agent_Ready (True);
       Start_Control_Monitor;

@@ -44,6 +44,10 @@ package LLM.Settings is
       Default_Sandbox                 : Ada.Strings.Unbounded.Unbounded_String;
       Default_Subagent_Provider       : Ada.Strings.Unbounded.Unbounded_String;
       Default_Subagent_Model          : Ada.Strings.Unbounded.Unbounded_String;
+      --  Initial thinking level for subagents, from
+      --  defaultSubagentThinkingLevel.  Empty means no subagent-specific
+      --  default.
+      Default_Subagent_Thinking       : Ada.Strings.Unbounded.Unbounded_String;
       --  Maximum number of nested --subagent processes.  A value of zero
       --  disables subagent spawning; the default permits one child level.
       Max_Recursion_Depth             : Natural            := 1;
@@ -122,7 +126,10 @@ package LLM.Settings is
       Termination_Grace_Seconds : Natural               :=
         Default_Termination_Grace_Seconds;
       Low_Speed_Time_Seconds : Natural                  :=
-        Default_Low_Speed_Time_Seconds);
+        Default_Low_Speed_Time_Seconds;
+      --  Persist defaultSubagentThinkingLevel.  The empty string clears
+      --  the key, matching the other string preference arguments.
+      Subagent_Think_Level : String                     := "");
 
    --  Update the persistent sandbox default only when it names Old_Name.
    procedure Rename_Default_Sandbox (Old_Name : String; New_Name : String);

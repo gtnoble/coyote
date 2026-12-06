@@ -1,8 +1,8 @@
 # coyote Requirements Specification (SRS-CORE)
 
 **Component:** coyote (core agent executable and shared libraries)
-**Version:** 1.42
-**Date:** 2026-11-22
+**Version:** 1.43
+**Date:** 2026-12-06
 **Status:** PCR-130/131 Canvas and CLI design accepted; PCR-133 revision display/edit behavior, PCR-134 finger Pencil/Eraser behavior, and PCR-135 live Eraser implemented and developer-tested. Formal and physical-device/performance qualification remain pending. The existing PCR-116 automated qualification remains complete; DEM-060 desktop qualification remains pending.
 
 PCR-101, PCR-103, and PCR-104 closure text below remains historical. This
@@ -19,6 +19,16 @@ always-present effective `Subagent model` field with `(Override)` marking in
 addition to the ephemeral override. Implementation and Help updates are
 recorded as developer work; no test, build, qualification, or acceptance
 claim is made here.
+
+**Shared thinking-picker amendment (2026-12-06):** REQ-CORE-116 and
+REQ-CORE-143 now make the shared model picker the sole GUI thinking-level
+selector, require the two Preferences picker buttons to hold model and thinking
+drafts until Save, and specify independent runtime subagent model and thinking
+overrides. REQ-CORE-110 adds the coordinator-global `Subagent thinking` status
+field, REQ-CORE-132 removes the former thinking-level accelerators, and
+REQ-CORE-117 persists `defaultSubagentThinkingLevel`. These are documentation
+amendments; no source build, test run, qualification, or acceptance claim is
+made here.
 
 **Project Plan:** `plan/project-plan.md`
 **Approved native-math target amendment (2026-10-24, PCR-125):**
@@ -834,11 +844,13 @@ count reporting tools completed and tools running, and a context-window fill
 indicator captioned `Context used` that displays prompt tokens used against
 the active model context limit and the used percentage inside the meter, or
 `Unavailable` when the limit is unknown; (b) model and
-settings — the current model, the subagent model that a newly launched
-subagent without an explicit `--model` would resolve to (marked `(Override)`
-while the ephemeral coordinator override is active), thinking level, and
-sandbox profile; and (c) session — the working directory and the full
-session identifier.  Fields shall remain present when their value is
+settings — the current model and the selected agent's own thinking level;
+the coordinator-global subagent model and subagent thinking level that a
+newly launched subagent without an explicit `--model` would resolve to, each
+marked `(Override)` independently only while its corresponding ephemeral
+runtime override is active; the sandbox profile; and (c) session — the
+working directory and the full session identifier.
+Fields shall remain present when their value is
 unavailable; they shall report `Unavailable`, or the applicable empty state
 such as `None` or `Default`, rather than being omitted.  At narrower window
 widths the status bar may wrap whole fields onto additional lines while
@@ -1153,12 +1165,23 @@ accents. This requirement does not promise full TeX compatibility.
 **REQ-CORE-116** (D)
 The GUI frontend shall provide an `Options → Preferences...` dialog for editing
 persistent defaults without changing the active session. The dialog shall
-expose the default model, default thinking level, default sandbox profile,
-optional default subagent model, automatic compaction enablement, the
-compaction threshold percentage, maximum subagent recursion depth, the shell
-termination grace period, the ordered list of additional skill directories, and
-whether the GTK model picker displays SI-prefixed or dB prices. The threshold
-percentage shall be an integer from 1 through 100 and shall default to 80.
+expose two shared model-picker buttons: default model and default subagent
+model. Each picker shall select a model and a thinking level together, making
+the shared model picker the sole GUI thinking-level selector. The dialog shall
+not provide a standalone thinking field, and the Agent menu shall not provide a
+Thinking Level submenu. The dialog shall also expose the default sandbox
+profile, automatic compaction enablement, the compaction threshold percentage,
+maximum subagent recursion depth, the shell termination grace period, the
+ordered list of additional skill directories, and whether the GTK model picker
+displays SI-prefixed or dB prices. The threshold percentage shall be an integer
+from 1 through 100 and shall default to 80. Model and thinking changes made
+through either picker button shall remain drafts until Save; Cancel shall
+discard them. Save shall persist the default thinking level as
+`defaultThinkingLevel` and the subagent thinking level as
+`defaultSubagentThinkingLevel`. The subagent picker's `Use default model`
+choice shall clear only the persisted subagent model preference, and its
+inherit thinking choice shall clear only `defaultSubagentThinkingLevel`.
+Explicit `Off` shall remain a distinct persisted reasoning level.
 
 **REQ-CORE-117** (D)
 The GUI Preferences dialog shall also provide an HTTP low-speed timeout from 0
@@ -1170,13 +1193,17 @@ agent retry policy, while user cancellation shall remain non-retryable.
 
 When the user saves GUI preferences, the frontend shall persist the default
 model as `defaultProvider` and `defaultModel`, the thinking level as
-`defaultThinkingLevel`, the sandbox profile as `defaultSandboxProfile`, and the
-subagent model as `defaultSubagentProvider` and `defaultSubagentModel` in
+`defaultThinkingLevel`, the sandbox profile as `defaultSandboxProfile`, the
+subagent model as `defaultSubagentProvider` and `defaultSubagentModel`, and the
+subagent thinking level as `defaultSubagentThinkingLevel` in
 `~/.coyote/settings.json`. A no-sandbox selection shall clear the persisted
-sandbox default, and the explicit subagent fallback selection shall clear both
-subagent preference fields. The maximum subagent recursion depth shall be
-persisted as the nonnegative integer `maxRecursionDepth`, with zero disabling
-subagent spawning. The additional skill directories shall be persisted as the
+sandbox default. The explicit subagent `Use default model` selection shall
+clear only `defaultSubagentProvider` and `defaultSubagentModel`; the subagent
+inherit thinking choice shall clear only `defaultSubagentThinkingLevel`.
+Model and thinking selections shall be independent, and an explicit `off`
+shall persist as the string `off` rather than clearing the field. The
+maximum subagent recursion depth shall be persisted as the nonnegative
+integer `maxRecursionDepth`, with zero disabling subagent spawning. The additional skill directories shall be persisted as the
 ordered `skillPaths` JSON array; an empty list shall clear that field. The
 termination grace period shall be persisted as the nonnegative integer
 `shellTerminationGraceSeconds`, in seconds, bounded to 0 through 30 with a
@@ -1244,10 +1271,10 @@ shall include Ctrl+N (New Window), Ctrl+Shift+N (New Session), Ctrl+O (Open
 Session), Ctrl+Q (Exit), Ctrl+X/C/V/A (Cut, Copy, Paste, Select All),
 Ctrl+Shift+D (Deselect All), Ctrl+, (Preferences), Ctrl+Return (Send),
 Ctrl+L (Clear Conversation), Escape (Stop), Ctrl+Shift+P (Pause), Ctrl+R
-(Resume), Ctrl+M (Models), Ctrl+1 through Ctrl+6 (Thinking Level: Off through
-X-High), Ctrl+Shift+S (Sandbox Profile), Ctrl+Shift+C (Compact Context),
-Ctrl+Shift+I (Session Stats), Ctrl+Shift+M (Render Markdown), Ctrl+Shift+A
-(Auto-scroll), Ctrl+F (Find), and Ctrl++/Ctrl+-/Ctrl+0 (Zoom In/Out/Reset).
+(Resume), Ctrl+M (Models), Ctrl+Shift+S (Sandbox Profile), Ctrl+Shift+C
+(Compact Context), Ctrl+Shift+I (Session Stats), Ctrl+Shift+M
+(Render Markdown), Ctrl+Shift+A (Auto-scroll), Ctrl+F (Find), and
+Ctrl++/Ctrl+-/Ctrl+0 (Zoom In/Out/Reset).
 Find shall open an inline search control for case-insensitive text search over
 user requests, assistant responses, and thinking text, with next/previous
 navigation and wraparound. Escape shall dismiss search before invoking Stop.
@@ -1334,27 +1361,40 @@ current output semantics.
 
 **REQ-CORE-143** (D/T/I)
 The GTK frontend shall provide an `Agent → Subagent Model...` action that
-sets an ephemeral, runtime-only model override used by subsequently launched
-subagents of the running coordinator instance. The override shall be
-process-scoped: it shall survive `File → New Session`, shall not be written
-to `~/.coyote/settings.json`, and shall disappear when the coordinator
-exits. The shared model picker shall be reused with a `Use default model`
-row that clears the override and restores the persistent
-`defaultSubagentProvider`/`defaultSubagentModel` behavior. The coordinator
-shall publish the override to child processes as `COYOTE_SUBAGENT_MODEL`,
-which descendants inherit; an explicit `--model` on a subagent invocation
-shall outrank it, and non-subagent sessions shall ignore it. The picker
-shall open with the current override selected, or the `Use default model`
-row when unset. The status bar's `Subagent model` field shall always report
-the model that a newly launched subagent without an explicit `--model` would
-resolve to, in precedence order: the ephemeral coordinator override, then
-the persistent subagent preference when configured, then the ordinary
-normal-launch model fallback. While the ephemeral override is active the
-field shall be labeled `(Override)`; that label shall not appear when the
-value comes from the persistent preference or the normal-launch fallback. A
-change shall be confirmed with an informational notice. Physical windows
-shall clear the variable so they do not inherit coordinator-only subagent
-policy.
+sets ephemeral, runtime-only model and thinking overrides used by subsequently
+launched subagents of the running coordinator instance. The overrides shall be
+process-scoped: they shall survive `File → New Session`, shall not be written
+to `~/.coyote/settings.json`, and shall disappear when the coordinator exits.
+The shared model picker shall be reused with an explicit `Select` action and
+shall present model and thinking as independent choices. Its `Use default
+model` row shall clear only the model override and restore the persistent
+`defaultSubagentProvider`/`defaultSubagentModel` behavior; the thinking
+combo's inherit entry shall clear only the thinking override; an explicit
+`Off` shall be a distinct level, not an inherit request. The coordinator shall
+publish the overrides to child processes as `COYOTE_SUBAGENT_MODEL` and
+`COYOTE_SUBAGENT_THINKING_LEVEL`, which descendants inherit. An explicit
+`--model` on a subagent invocation shall outrank the model override, and
+non-subagent sessions shall ignore both overrides. A valid non-empty
+`COYOTE_SUBAGENT_THINKING_LEVEL` shall outrank the persistent
+`defaultSubagentThinkingLevel`, which shall outrank the coordinator's current
+thinking level, which shall outrank `Off`. The picker shall open with the
+current model override selected, or the `Use default model` row when unset,
+and the current thinking override selected, or the inherit entry when unset.
+The status bar's coordinator-global `Subagent model` and `Subagent thinking`
+fields shall always report what a newly launched subagent without an explicit
+`--model` would resolve to. Model precedence shall be the ephemeral
+coordinator override, then the persistent subagent preference when configured,
+then the ordinary normal-launch model fallback. Thinking precedence shall be
+`COYOTE_SUBAGENT_THINKING_LEVEL`, then the persistent subagent thinking
+preference when configured, then the coordinator's current thinking level,
+then `Off`. Each field shall be labeled `(Override)` independently only while
+its own ephemeral override is active; a preference-derived or fallback value
+shall not be labeled. The selected agent's own `Thinking` field shall remain
+that agent's level and shall not be replaced by the coordinator-global
+subagent values. A change shall be confirmed with an informational notice.
+Physical windows shall clear `COYOTE_SUBAGENT_MODEL` and
+`COYOTE_SUBAGENT_THINKING_LEVEL` so they do not inherit coordinator-only
+subagent policy.
 
 ---
 
@@ -2341,7 +2381,7 @@ STP §4.6.
 | REQ-CORE-012 | Warning on missing CWD | D | TC-012 |
 | REQ-CORE-013 | --model overrides default | T | TC-013 |
 | REQ-CORE-070a | Subagent default model and fallback precedence | T | TC-070a |
-| REQ-CORE-143 | Ephemeral GUI subagent model override, COYOTE_SUBAGENT_MODEL propagation, and the always-present effective `Subagent model` status field with `(Override)` marking | D/T/I | Prompt-queue and agent-precedence tests; DEM-033 |
+| REQ-CORE-143 | Ephemeral GUI subagent model and thinking overrides, `COYOTE_SUBAGENT_MODEL` and `COYOTE_SUBAGENT_THINKING_LEVEL` propagation, and the always-present coordinator-global `Subagent model` and `Subagent thinking` status fields with independent `(Override)` marking | D/T/I | Prompt-queue and agent-precedence tests; DEM-033 |
 | REQ-CORE-014 | --agent TEXT appended to prompt | T | TC-014 |
 | REQ-CORE-015 | --no-tools disables tools | T | TC-015 |
 | REQ-CORE-016 | --no-session suppresses file creation | T | TC-016 |
@@ -2421,7 +2461,7 @@ STP §4.6.
 | REQ-CORE-100..107 | Retired Acme frontend commands (historical) | D | TC-100..107 |
 | REQ-CORE-108..108b | Retired Acme fork-token interface (historical) | D | TC-108..108b |
 | REQ-CORE-109 | Retired Acme SetDefault command (historical) | D | TC-109 |
-| REQ-CORE-110..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, and the organized per-agent status footer with a single-line Status field, tool counts, `Context used` meter, model/settings fields, and session fields | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; DEM-033, DEM-042..044 |
+| REQ-CORE-110..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences with shared-picker model and thinking defaults, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, and the organized per-agent status footer with a single-line Status field, tool counts, `Context used` meter, coordinator-global subagent fields, and session fields | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; DEM-033, DEM-042..044 |
 | REQ-CORE-117 | Persistent HTTP low-speed timeout, new-session application, retry and cancellation policy | D/T/I | Settings/queue/HTTP tests; PCR-126 agent wiring, timeout and cancellation cases; offline Plain/RPC lifecycle harness; `plan/evidence/http-timeout-2026-11-07/`; DEM-033 remains interactive qualification |
 | REQ-CORE-115, 115a, 115c | Virtual-agent tree, selected-agent routing, headless subagent RPC, and session-scoped reset/review semantics | D/T/I | DEM-050..053; frontend GUI and RPC service/transport reset tests; source inspection |
 | REQ-CORE-113a..113c | GUI Help menu, Yelp topics, Edit menu, Product Information dialog, menu taxonomy, title, dialog, support-window, lifecycle-status, and desktop interaction conventions | D/T/I | DEM-036..039; Coyote_Help tests; Mallard validation; source inspection |

@@ -286,10 +286,9 @@ begin
       Ada.Environment_Variables.Clear ("COYOTE_OPENROUTER_SESSION_ID");
       Ada.Environment_Variables.Clear ("COYOTE_NO_SESSION");
       Ada.Environment_Variables.Clear ("COYOTE_RECURSION_DEPTH");
-      --  Physical windows are independent coordinator roots; clear the
-      --  ephemeral subagent-model override so they fall back to the
-      --  persistent Preferences default for their own subagents.
+      Ada.Environment_Variables.Clear ("COYOTE_THINKING_LEVEL");
       Ada.Environment_Variables.Clear ("COYOTE_SUBAGENT_MODEL");
+      Ada.Environment_Variables.Clear ("COYOTE_SUBAGENT_THINKING_LEVEL");
    end if;
 
    --  Establish the inherited process depth before any frontend, session,
@@ -307,13 +306,6 @@ begin
    --  Propagate No_Session to child processes for this invocation.
    if Opts.No_Session then
       Ada.Environment_Variables.Set ("COYOTE_NO_SESSION", "1");
-   end if;
-
-   --  Inherit thinking level from the parent process when spawned as a
-   --  subagent.  The parent sets COYOTE_THINKING_LEVEL before spawning
-   --  so that the thinking level propagates to all descendants.
-   if Ada.Environment_Variables.Exists ("COYOTE_THINKING_LEVEL") then
-      null;  --  Used only for propagation; consumed in Coyote_App.Run
    end if;
 
    --  When resuming a session, change to the working directory that was

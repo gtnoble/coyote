@@ -25,6 +25,7 @@ package Coyote_GUI.Prompt_Queue is
       Sandbox                   : Ada.Strings.Unbounded.Unbounded_String;
       Subagent_Provider         : Ada.Strings.Unbounded.Unbounded_String;
       Subagent_Model            : Ada.Strings.Unbounded.Unbounded_String;
+      Subagent_Thinking         : Ada.Strings.Unbounded.Unbounded_String;
       Max_Recursion_Depth       : Natural                         := 1;
       Termination_Grace_Seconds : Natural                         := 2;
       Low_Speed_Time_Seconds    : Natural                         :=
@@ -48,10 +49,9 @@ package Coyote_GUI.Prompt_Queue is
       Clear,             --  clear the displayed conversation
       New_Window,        --  spawn a fresh coyote GUI window
       New_Session,       --  replace session with a fresh one
-      Set_Model,         --  change the active model
+      Set_Model,         --  change the active model and reasoning level
       Refresh_Models,    --  force a model catalogue refresh
-      Set_Subagent_Model, --  runtime-only override for future subagents
-      Set_Thinking,      --  change the reasoning level
+      Set_Subagent_Model, --  runtime-only overrides for future subagents
       Set_Sandbox,       --  change the sandbox profile
       Switch_Session,    --  load a different session by UUID
       Fork_Session,      --  create a fork and load it in this window
@@ -77,11 +77,11 @@ package Coyote_GUI.Prompt_Queue is
             Images : LLM.Types.User_Images.Vector;
          when Set_Model =>
             Model_Spec : Ada.Strings.Unbounded.Unbounded_String;
+            Level      : LLM.Providers.Thinking_Level;
          when Set_Subagent_Model =>
-            --  Empty clears the override; otherwise "provider/model-id".
-            Override_Spec : Ada.Strings.Unbounded.Unbounded_String;
-         when Set_Thinking =>
-            Level : LLM.Providers.Thinking_Level;
+            --  Empty clears the corresponding override.
+            Override_Spec     : Ada.Strings.Unbounded.Unbounded_String;
+            Override_Thinking : Ada.Strings.Unbounded.Unbounded_String;
          when Set_Sandbox =>
             Profile_Name : Ada.Strings.Unbounded.Unbounded_String;
          when Switch_Session =>

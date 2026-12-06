@@ -1,6 +1,6 @@
 ." Man page for coyote — Native Ada LLM coding agent harness
-." Generated 2026-09-12
-.TH COYOTE 1 "2026-09-12" "coyote 0.1.0" "Coyote Manual"
+." Generated 2026-12-06
+.TH COYOTE 1 "2026-12-06" "coyote 0.1.0" "Coyote Manual"
 .SH NAME
 coyote \- native Ada LLM coding agent harness
 .SH SYNOPSIS
@@ -175,7 +175,22 @@ user selects
 A child subagent uses it only when its own
 .B --model
 is absent; an empty value restores the persistent subagent default. Physical
-windows clear the variable.
+windows clear the variable. The same picker can set an independent thinking
+override through
+.B COYOTE_SUBAGENT_THINKING_LEVEL.
+.TP
+.B COYOTE_SUBAGENT_THINKING_LEVEL
+Ephemeral subagent thinking-level override published by the GTK coordinator.
+A child subagent resolves a valid non-empty value first, then
+.B defaultSubagentThinkingLevel
+from the settings file, then the inherited coordinator thinking level from
+.BR COYOTE_THINKING_LEVEL ,
+and finally
+.BR off .
+An empty value restores the saved and inherited defaults. An explicit
+.B off
+is a distinct level, not an inherit request. Physical windows clear the
+variable.
 .TP
 .B DISPLAY
 When non-empty, selects the GUI frontend unless an explicit frontend or
@@ -213,11 +228,18 @@ ignored and the stored content is handled as Markdown during replay.
 .TP
 .I ~/.coyote/settings.json
 Default provider, model, thinking level, compaction settings, prompt filter,
-sandbox profile, optional subagent provider/model, skill paths, and maximum
-subagent recursion depth. The GTK
+sandbox profile, optional subagent provider/model and thinking level, skill
+paths, and maximum subagent recursion depth. GUI Preferences edits these
+defaults through two shared model-picker buttons whose model and thinking
+choices remain drafts until Save; they are persisted as
+.BR defaultThinkingLevel
+and
+.BR defaultSubagentThinkingLevel .
+The GTK
 .I Agent \(-> Subagent Model...
-action applies an ephemeral child-launch override (`COYOTE_SUBAGENT_MODEL`)
-that is never persisted to this file. In the GTK
+action applies independent ephemeral child-launch model and thinking
+overrides (`COYOTE_SUBAGENT_MODEL` and `COYOTE_SUBAGENT_THINKING_LEVEL`)
+that are never persisted to this file. In the GTK
 frontend, `Options → Sandbox Profiles...` manages multiple in-memory profile
 drafts with one editable form; Save persists all dirty drafts and Cancel
 reloads persisted profiles. Rename and Delete are not provided by the manager.

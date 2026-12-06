@@ -13,8 +13,9 @@
   </section>
   <section id="model">
     <title>Model and Settings</title>
-    <p><gui>Current model</gui> is the model serving the selected agent's conversation. <gui>Subagent model</gui> is the model that a newly launched subagent would use when no explicit <cmd>--model</cmd> is supplied: the ephemeral <gui>Agent</gui> → <gui>Subagent Model</gui> override while one is set, otherwise the persistent Preferences subagent default, otherwise the ordinary normal-launch model fallback. An override is marked <gui>(Override)</gui>.</p>
-    <p><gui>Thinking</gui> shows the reasoning level and <gui>Sandbox</gui> shows the sandbox profile. A field that does not apply shows its empty state, such as <gui>Default</gui> or <gui>None</gui>, rather than disappearing.</p>
+    <p><gui>Current model</gui> is the model serving the selected agent's conversation, and <gui>Thinking</gui> is that selected agent's own reasoning level. These two fields follow the agent selected in the <gui>Agents Window</gui>.</p>
+    <p><gui>Subagent model</gui> and <gui>Subagent thinking</gui> are coordinator-global fields. They report what a newly launched subagent would use when no explicit <cmd>--model</cmd> is supplied. For the model, the ephemeral <gui>Agent</gui> → <gui>Subagent Model</gui> override wins, then the persistent Preferences subagent model default, then the ordinary normal-launch model fallback. For thinking, a valid <code>COYOTE_SUBAGENT_THINKING_LEVEL</code> wins, then the persistent Preferences subagent thinking default, then the coordinator's current thinking level, then <gui>Off</gui>. Each field carries its own <gui>(Override)</gui> marker while its corresponding runtime override is set, so a model override does not mark the thinking field or vice versa. Selecting another agent does not replace these coordinator-global values.</p>
+    <p><gui>Sandbox</gui> shows the sandbox profile. A field that does not apply shows its empty state, such as <gui>Default</gui> or <gui>None</gui>, rather than disappearing.</p>
   </section>
   <section id="session">
     <title>Session</title>

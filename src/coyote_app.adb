@@ -3,7 +3,6 @@
 --  Project: coyote
 --  For revision history, see the project version-control log.
 
-with Ada.Characters.Handling;
 with Ada.Directories;
 with Ada.Environment_Variables;
 with Ada.Exceptions;
@@ -16,7 +15,6 @@ with GNATCOLL.OS.Process;
 with LLM.Compaction;
 with LLM.Agent;
 with LLM.Steering;with LLM.Events;
-with LLM.Providers;
 with LLM.Model_Registry;
 with LLM.Session_Store;
 with LLM.Settings;
@@ -44,19 +42,19 @@ package body Coyote_App is
 
    --  ── Subagent_Model_Override ───────────────────────────────────────────
    --
-   --  Runtime-only ephemeral subagent model override.  The agent task
-   --  sets or clears it and publishes COYOTE_SUBAGENT_MODEL for
-   --  subsequently launched child processes; the GTK task reads it to
-   --  initialise the picker.  Empty means "use the persistent
-   --  Preferences default".  Not persisted to settings.json.
+   --  The agent task publishes runtime overrides to child processes;
+   --  the GTK task reads the overrides to initialise the picker.
 
    protected body Subagent_Model_Override is
 
       function Current return String is (To_String (P_Spec));
 
-      procedure Set (Spec : String) is
+      function Current_Thinking return String is (To_String (P_Thinking));
+
+      procedure Set (Spec : String; Thinking : String := "") is
       begin
          P_Spec := To_Unbounded_String (Spec);
+         P_Thinking := To_Unbounded_String (Thinking);
       end Set;
 
    end Subagent_Model_Override;
@@ -688,20 +686,33 @@ package body Coyote_App is
                   Emit_Session_Info;
                end Emit_Bootstrap;
 
-               --  Publish the subagent model that a newly launched worker
-               --  would resolve to.  Called only at bootstrap and at the
-               --  few settings/catalogue/override boundaries that can change
-               --  the result, never per presentation event.
-               procedure Publish_Effective_Subagent_Model is
-                  Spec : constant String :=
-                    LLM.Agent.Effective_Subagent_Model;
+               procedure Synchronize_Thinking is
                begin
-                  My_Frontend.Publish_Subagent_Model
-                    (Spec       => Spec,
-                     Overridden =>
-                       Ada.Environment_Variables.Value
-                         ("COYOTE_SUBAGENT_MODEL", "")'Length > 0);
-               end Publish_Effective_Subagent_Model;
+                  Current_Thinking := To_Unbounded_String
+                    (LLM.Agent.Current_Thinking (Agent_Session));
+                  State.Set_Thinking (To_String (Current_Thinking));
+                  Ada.Environment_Variables.Set
+                    ("COYOTE_THINKING_LEVEL", To_String (Current_Thinking));
+               end Synchronize_Thinking;
+
+               --  Publish effective settings for future launches only when
+               --  defaults, runtime overrides, or the catalogue can change.
+               procedure Publish_Effective_Subagent_Settings is
+                  Level : constant String :=
+                    LLM.Agent.Effective_Subagent_Thinking
+                      (To_String (Current_Thinking));
+                  Override_Level : constant String :=
+                    LLM.Agent.Canonical_Thinking
+                      (Ada.Environment_Variables.Value
+                         ("COYOTE_SUBAGENT_THINKING_LEVEL", ""));
+               begin
+                  My_Frontend.Publish_Subagent_Settings
+                    (Spec => LLM.Agent.Effective_Subagent_Model,
+                     Thinking => Level,
+                     Model_Overridden => Ada.Environment_Variables.Value
+                       ("COYOTE_SUBAGENT_MODEL", "")'Length > 0,
+                     Thinking_Overridden => Override_Level'Length > 0);
+               end Publish_Effective_Subagent_Settings;
 
                procedure Append_Task_Warning (Message : String) is
                begin
@@ -868,25 +879,12 @@ package body Coyote_App is
                begin
                   Coyote_Process_Control.Set_Grace_Seconds
                     (Settings_Value.Shell_Termination_Grace_Seconds);
-                  Current_Thinking := Settings_Value.Default_Thinking;
                   if Length (Opts.Prompt_Filter) > 0 then
                      State.Set_Prompt_Filter (To_String (Opts.Prompt_Filter));
                   else
                      State.Set_Prompt_Filter
                        (To_String (Settings_Value.Prompt_Filter));
                   end if;
-                  --  Inherit thinking level from parent subagent process.
-                  declare
-                     Think_Level : constant String :=
-                       Ada.Environment_Variables.Value
-                         ("COYOTE_THINKING_LEVEL", "");
-                  begin
-                     if Think_Level'Length > 0 then
-                        Current_Thinking :=
-                          Ada.Strings.Unbounded.To_Unbounded_String
-                            (Think_Level);
-                     end if;
-                  end;
                end;
 
                My_Frontend.Set_Status ("Initializing" & UC_ELLIP);
@@ -946,14 +944,13 @@ package body Coyote_App is
                Ada.Environment_Variables.Set
                  ("COYOTE_OPENROUTER_SESSION_ID",
                   LLM.Agent.OpenRouter_Session_Id (Agent_Session));
-               --  Publish the thinking level for child subagent processes.
-               if Ada.Strings.Unbounded.Length (Current_Thinking) > 0 then
-                  Ada.Environment_Variables.Set
-                    ("COYOTE_THINKING_LEVEL",
-                     Ada.Strings.Unbounded.To_String (Current_Thinking));
-               else
-                  Ada.Environment_Variables.Set ("COYOTE_THINKING_LEVEL", "");
-               end if;
+               Synchronize_Thinking;
+               Subagent_Model_Override_State.Set
+                 (Spec => Ada.Environment_Variables.Value
+                    ("COYOTE_SUBAGENT_MODEL", ""),
+                  Thinking => LLM.Agent.Canonical_Thinking
+                    (Ada.Environment_Variables.Value
+                       ("COYOTE_SUBAGENT_THINKING_LEVEL", "")));
 
                --  Publish the sandbox profile for child subagent processes.
                if Ada.Strings.Unbounded.Length (Current_Sandbox) > 0 then
@@ -973,7 +970,7 @@ package body Coyote_App is
                --  Initial publication: Create above has refreshed the
                --  catalogue and resolved settings, and bootstrap has not
                --  yet emitted the ready status.
-               Publish_Effective_Subagent_Model;
+               Publish_Effective_Subagent_Settings;
                Emit_Bootstrap;
 
                --  If an initial prompt was supplied via --prompt, run it now.
@@ -1135,10 +1132,6 @@ package body Coyote_App is
                                    LLM.Settings.Load_Settings;
                               begin
                                  Ada.Environment_Variables.Set
-                                   ("COYOTE_THINKING_LEVEL",
-                                    To_String
-                                      (Settings_Value.Default_Thinking));
-                                 Ada.Environment_Variables.Set
                                    ("COYOTE_SANDBOX_PROFILE",
                                     To_String
                                       (Settings_Value.Default_Sandbox));
@@ -1147,9 +1140,8 @@ package body Coyote_App is
                                     Agent    => To_String (Opts.Agent),
                                     No_Tools => Opts.No_Tools,
                                     Canvas_Attachments => not Opts.Subagent);
-                                 Current_Thinking :=
-                                   Settings_Value.Default_Thinking;
                               end;
+                              Synchronize_Thinking;
                               Synchronize_Sandbox;
                               My_Frontend.Register_Session
                                 (Agent_Session'Unchecked_Access);
@@ -1185,7 +1177,7 @@ package body Coyote_App is
                               --  Fresh sessions re-read persistent defaults;
                               --  republish the effective worker model and do
                               --  not clear any runtime override.
-                              Publish_Effective_Subagent_Model;
+                              Publish_Effective_Subagent_Settings;
                               Emit_Bootstrap;
                               My_Frontend.Append_Notice
                                 (Coyote_App.Frontend.Info,
@@ -1205,6 +1197,9 @@ package body Coyote_App is
                                  Spec =>
                                    Ada.Strings.Unbounded.To_String
                                      (It.Model_Spec));
+                              LLM.Agent.Set_Thinking (Agent_Session, It.Level);
+                              Synchronize_Thinking;
+                              Publish_Effective_Subagent_Settings;
                               Emit_Model_Select;
                            exception
                               when Ex : others =>
@@ -1220,14 +1215,14 @@ package body Coyote_App is
                               LLM.Model_Registry.Refresh_All (Force_Live => True);
                               My_Frontend.Publish_Model_Registry
                                 (LLM.Model_Registry.Available_Models);
-                              Publish_Effective_Subagent_Model;
+                              Publish_Effective_Subagent_Settings;
                               Publish_Status
                                 (My_Frontend, State, Status_Label);
                            exception
                               when Ex : others =>
                                  My_Frontend.Publish_Model_Registry
                                    (LLM.Model_Registry.Available_Models);
-                                 Publish_Effective_Subagent_Model;
+                                 Publish_Effective_Subagent_Settings;
                                  Append_Task_Warning
                                    ("model catalogue refresh failed: "
                                     & Ada.Exceptions.Exception_Message (Ex));
@@ -1236,47 +1231,16 @@ package body Coyote_App is
                         when Coyote_GUI.Prompt_Queue.Set_Subagent_Model =>
                            declare
                               Spec : constant String :=
-                                Ada.Strings.Unbounded.To_String
-                                  (It.Override_Spec);
+                                To_String (It.Override_Spec);
+                              Level : constant String :=
+                                To_String (It.Override_Thinking);
                            begin
-                              Subagent_Model_Override_State.Set (Spec);
                               Ada.Environment_Variables.Set
                                 ("COYOTE_SUBAGENT_MODEL", Spec);
-                              --  Set or clear changes the effective worker
-                              --  model immediately; publish after the
-                              --  environment update so precedence is intact.
-                              Publish_Effective_Subagent_Model;
-                              My_Frontend.Append_Notice
-                                (Coyote_App.Frontend.Info,
-                                 (if
-                                    Spec'Length > 0
-                                  then
-                                    "Subagent model override set to " & Spec
-                                  else "Subagent model override cleared; using"
-                                    & " Preferences default"));
-                           end;
-
-                        when Coyote_GUI.Prompt_Queue.Set_Thinking =>
-                           begin
-                              Current_Thinking :=
-                                Ada.Strings.Unbounded.To_Unbounded_String
-                                  (Ada.Characters.Handling.To_Lower
-                                     (LLM.Providers.Thinking_Level'Image
-                                        (It.Level)));
-                              LLM.Agent.Set_Thinking
-                                (S => Agent_Session, Level => It.Level);
-                              State.Set_Thinking
-                                (To_String (Current_Thinking));
                               Ada.Environment_Variables.Set
-                                ("COYOTE_THINKING_LEVEL",
-                                 To_String (Current_Thinking));
-                              Publish_Status
-                                (My_Frontend, State, Status_Label);
-                           exception
-                              when Ex : others =>
-                                 Append_Task_Warning
-                                   ("thinking change failed: "
-                                    & Ada.Exceptions.Exception_Message (Ex));
+                                ("COYOTE_SUBAGENT_THINKING_LEVEL", Level);
+                              Subagent_Model_Override_State.Set (Spec, Level);
+                              Publish_Effective_Subagent_Settings;
                            end;
 
                         when Coyote_GUI.Prompt_Queue.Set_Sandbox =>
@@ -1384,9 +1348,10 @@ package body Coyote_App is
                                  Model_Id                  =>
                                    To_String (It.Preferences.Model_Id),
                                  Think_Level               =>
-                                   Ada.Characters.Handling.To_Lower
-                                     (LLM.Providers.Thinking_Level'Image
-                                        (It.Preferences.Thinking)),
+                                   LLM.Agent.Thinking_Image
+                                     (It.Preferences.Thinking),
+                                 Subagent_Think_Level =>
+                                   To_String (It.Preferences.Subagent_Thinking),
                                  Sandbox => To_String (It.Preferences.Sandbox),
                                  Subagent_Provider         =>
                                    To_String
@@ -1414,7 +1379,7 @@ package body Coyote_App is
                               --  The saved subagent default (and recursion
                               --  limit) changes new workers; republish only
                               --  after a successful save.
-                              Publish_Effective_Subagent_Model;
+                              Publish_Effective_Subagent_Settings;
                               My_Frontend.Append_Notice
                                 (Coyote_App.Frontend.Info,
                                  "Preferences saved for new sessions");

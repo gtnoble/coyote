@@ -94,9 +94,15 @@ package Coyote_App.Frontend.GUI is
       Snapshot   :        Coyote_GUI.Status_Snapshot;
       Plain_Text :        String);
 
-   --  Publish the coordinator's default for new subagent launches.
-   procedure Publish_Subagent_Model
-     (F : in out Instance; Spec : String; Overridden : Boolean);   overriding procedure Set_Context_Progress
+   --  Publish the effective settings for future subagent launches.
+   procedure Publish_Subagent_Settings
+     (F                   : in out Instance;
+      Spec                : String;
+      Thinking            : String;
+      Model_Overridden    : Boolean;
+      Thinking_Overridden : Boolean);
+
+   overriding procedure Set_Context_Progress
      (F              : in out Instance;
       Context_Tokens :        Natural;
       Context_Window :        Natural);
@@ -312,7 +318,8 @@ private
 
    type Status_Field is
      (Lifecycle_Status, Tool_Counts, Current_Model, Subagent_Model,
-      Thinking_Level, Sandbox_Profile, Working_Directory, Session_Identifier);
+      Thinking_Level, Subagent_Thinking, Sandbox_Profile, Working_Directory,
+      Session_Identifier);
    type Status_Fields is array (Status_Field) of Gtk.Label.Gtk_Label;
    type Status_Captions is array (Status_Field) of Gtk.Label.Gtk_Label;
    package Agent_Status_Vectors is new Ada.Containers.Vectors

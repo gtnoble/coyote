@@ -3418,3 +3418,40 @@ Kokodi and Adwaita Dark. GTK interactions passed 9/9, the runner containment
 self-test passed, and the Help harness passed. Developer visual review used
 an offline fixture at 640 and 1920 pixels; the previews are in
 `obj/status-preview/`. The installed binary was not updated.
+
+## 2026-12-06 — Shared picker is the sole thinking selector; subagent thinking readout
+
+`Agent → Models...` now opens the shared model picker with the current
+session's model and thinking and enqueues the combined `Set_Model`
+item for the current session. `Agent → Subagent Model...` uses the same
+picker with the default-model and inherit-thinking choices, then enqueues
+the combined `Set_Subagent_Model` item targeting the root coordinator. The
+item carries independent `Override_Spec` and `Override_Thinking` values and
+publishes `COYOTE_SUBAGENT_MODEL` and `COYOTE_SUBAGENT_THINKING_LEVEL`.
+`Use default model` clears only the model override, inherit clears only the
+thinking override, and explicit `Off` is distinct from inherit. The picker
+has no default response: selection commits only through `_Select`.
+
+The Preferences dialog keeps two shared-picker buttons for the default model
+and default subagent model. Their model and thinking choices are drafts until
+Save, which persists `defaultThinkingLevel` and
+`defaultSubagentThinkingLevel`; Cancel discards both. The standalone
+Preferences thinking field and the Agent Thinking Level submenu with
+`Ctrl+1` through `Ctrl+6` are not present.
+
+`Publish_Subagent_Settings` enqueues `Set_Subagent_Settings_Readout` with
+`Text` = effective model and `Text2` = effective subagent thinking; this is
+the current name, superseding the former `Set_Subagent_Model_Readout` name
+recorded in the 2026-12-05 footer entry. Each string
+carries its own `(Override)` marker when its corresponding runtime override
+is active. The footer keeps the selected agent's
+own `Thinking`; `Subagent model` and `Subagent thinking` are
+coordinator-global. New physical windows clear `COYOTE_THINKING_LEVEL`,
+`COYOTE_SUBAGENT_MODEL`, and `COYOTE_SUBAGENT_THINKING_LEVEL`.
+
+Development application and test builds passed. Focused Xvfb AUnit passed
+17/17 (picker, footer, and queue). The GTK interaction and runner checks,
+Help widget tests, Mallard validation/links, and CLI Help checks passed.
+The full Xvfb run was interrupted after a sandbox device-bind assertion
+and a stall; a separate full run without a display timed out during
+provider retry tests. No full-suite pass or visual acceptance is claimed.

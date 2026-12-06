@@ -942,14 +942,19 @@ package body LLM.Session_Store is
       return Session_Lister.Find_Session_File (Session_Id);
    end Session_File_Path;
 
-   function Create_Session (Cwd : String) return String is
+   function Create_Session
+     (Cwd            : String;
+      Thinking_Level : String := "") return String
+   is
       Path : Unbounded_String;
    begin
-      return Create_Session (Cwd, Path);
+      return Create_Session (Cwd, Path, Thinking_Level);
    end Create_Session;
 
    function Create_Session
-     (Cwd : String; Path : out Unbounded_String) return String
+     (Cwd            : String;
+      Path           : out Unbounded_String;
+      Thinking_Level : String := "") return String
    is
       Dir_Path : Unbounded_String;
    begin
@@ -984,12 +989,16 @@ package body LLM.Session_Store is
                      Header.Set_Field ("parentRelation", "subagent");
                   end if;
                end;
-               --  Record the current thinking level in the session header so
-               --  session replayers and SQC tooling can see it.
+               --  Record the resolved initial thinking level in the session
+               --  header so session replayers and SQC tooling can see it.
+               --  An explicit caller value takes precedence; otherwise the
+               --  legacy inherited environment value is used.
                declare
                   Think_Level : constant String :=
-                    Ada.Environment_Variables.Value
-                      ("COYOTE_THINKING_LEVEL", "");
+                    (if Thinking_Level'Length > 0 then Thinking_Level
+                     else
+                       Ada.Environment_Variables.Value
+                         ("COYOTE_THINKING_LEVEL", ""));
                begin
                   if Think_Level'Length > 0 then
                      Header.Set_Field ("thinkingLevel", Think_Level);

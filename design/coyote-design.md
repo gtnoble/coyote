@@ -1,8 +1,8 @@
 # coyote Design Description (SDD-CORE)
 
 **Component:** coyote (core agent executable and shared libraries)
-**Version:** 1.69
-**Date:** 2026-11-22
+**Version:** 1.70
+**Date:** 2026-12-06
 
 **Status:** PCR-114 former-C evidence retained; PCR-116 and PCR-117 qualification results historical; PCR-118 ownership verified; PCR-119 native qualification verified; PCR-120/121 development builds and recorded tests verified; DEM-060 desktop qualification pending; PCR-133 direct Canvas editing and PCR-134 finger editing developer-tested; PCR-135 live Eraser developer-tested; physical-device and performance qualification pending.
 **Requirements:** `requirements/coyote-requirements.md` (SRS-CORE)
@@ -30,6 +30,17 @@ cancellation restores ink without an edit or revision switch. CAN-GUI-01 and
 CAN-TOUCH-01 add pixel-exact commit/cancel, crop/alpha, and performance checks.
 Automated evidence is in the Frontends development log. Physical-device
 and end-to-end performance qualification remain open.
+
+**Shared thinking-picker amendment (2026-12-06):** The shared model picker is
+the sole GUI thinking-level selector. `Agent → Models...` carries the current
+session's model and thinking through `Set_Model`; `Agent → Subagent Model...`
+carries independent runtime-only model and thinking overrides through
+`Set_Subagent_Model`. The two Preferences picker buttons remain drafts until
+Save and persist `defaultThinkingLevel` and `defaultSubagentThinkingLevel`.
+The footer keeps the selected agent's own `Thinking` and adds the
+coordinator-global `Subagent thinking` beside `Subagent model`, each with an
+independent `(Override)` marker. Documentation only; no test, build,
+qualification, or acceptance claim is made here.
 
 **Canvas and subcommands (PCR-130/131):** The product owner accepted the
 Canvas design in §5.51 and [SDD-CANVAS](coyote-canvas-design.md) on 2026-11-21.
@@ -599,6 +610,7 @@ not wait for the complete user turn.
 | `LLM_Auth_Concurrency_Tests` | Cross-process auth locking and credential-store concurrency tests | `test/src/llm_auth_concurrency_tests.ads/.adb` |
 | `Auth_Test_Worker` | Subprocess helper for credential-lock and auth concurrency tests | `test/tools/auth_test_worker.adb` |
 | GTK interaction harness | Isolated conversation interaction worker, bounded runner and offline process-containment self-test | `test/tools/gtk_interaction_worker.adb`, `test/tools/check-gtk-interactions.py`, `test/tools/check-gtk-interaction-runner.py` |
+| Subagent thinking regression | Real child requests against a loopback provider and matching session headers | `test/tools/check-subagent-thinking.py` |
 | `Help_Test_Worker` | Isolated real Help launcher and parent-environment assertions | `test/tools/help_test_worker.adb` |
 | `Coyote_App.Frontend.GUI.Help_Tests` | Display-backed Help menu and viewer-independent Product Information widget checks | `test/src/coyote_app-frontend-gui-help_tests.ads/.adb` |
 | Help qualification scripts | Bounded fake-Yelp launch matrix and repeatable AUnit/Mallard/CLI workflow | `test/tools/check-help-launch.sh`, `test/check-help.sh` |
@@ -929,8 +941,11 @@ window label, while New Window starts a fresh session. Both launches pass the
 current working directory to the detached-spawn wrapper and omit
 `--subagent`, so they create independent interactive GTK processes rather
 than coordinator virtual agents. The entry point clears inherited RPC,
-agent-runtime, session-lineage, no-session, and recursion-depth variables for
-physical windows before frontend and session initialization.
+agent-runtime, session-lineage, no-session, recursion-depth, coordinator
+thinking, and subagent runtime override variables for physical windows before
+frontend and session initialization. In particular it clears
+`COYOTE_THINKING_LEVEL`, `COYOTE_SUBAGENT_MODEL`, and
+`COYOTE_SUBAGENT_THINKING_LEVEL`.
 
 **Purpose:** CLI argument parsing and GUI/Plain frontend selection.
 
@@ -2035,6 +2050,8 @@ made by the GUI Preferences dialog. Plain execution does not persist settings th
   `defaultProvider` and `defaultModel`.
 - `Default_Thinking` — the configured thinking level from
   `defaultThinkingLevel`.
+- `Default_Subagent_Thinking` — the configured subagent thinking level from
+  `defaultSubagentThinkingLevel`; empty means inherit the coordinator level.
 - `Default_Sandbox` — optional sandbox profile from
   `defaultSandboxProfile`; empty means no default sandbox.
 - `Append_System_Prompt` — additional system-prompt text from
@@ -2067,9 +2084,14 @@ made by the GUI Preferences dialog. Plain execution does not persist settings th
 empty/default values. A malformed or absent file does not prevent startup.
 
 **`Save_Preferences` operation:** Updates the model, thinking, sandbox,
-optional subagent-model, automatic compaction enablement, compaction threshold
-percentage, maximum recursion depth, completion-notification, `priceDisplay`,
-and `skillPaths` preference fields while preserving unrelated JSON fields. The
+optional subagent-model and subagent-thinking, automatic compaction enablement,
+compaction threshold percentage, maximum recursion depth,
+completion-notification, `priceDisplay`, and `skillPaths` preference fields
+while preserving unrelated JSON fields. The subagent model and thinking fields
+are independent: clearing the subagent model leaves
+`defaultSubagentThinkingLevel` intact, and choosing inherit clears only the
+subagent thinking field. An explicit `off` is persisted as `"off"` rather than
+as an empty string. The
 file is written through an atomic same-directory replacement. The compaction
 fields are persisted as `autoCompaction` and `compactionThresholdPercent`;
 missing or malformed values load as enabled and 80 percent respectively.
@@ -2088,7 +2110,12 @@ model argument still wins; next the ephemeral coordinator override
 and never persisted), then the configured subagent model, then the ordinary
 default model; ordinary sessions ignore the subagent-only preference and the
 override. An absent or incomplete
-subagent preference falls back to the ordinary default-model rules. An
+subagent preference falls back to the ordinary default-model rules. For
+subagent thinking, a valid non-empty `COYOTE_SUBAGENT_THINKING_LEVEL`
+overrides `defaultSubagentThinkingLevel`, which overrides the coordinator's
+inherited `COYOTE_THINKING_LEVEL` (itself falling back to
+`defaultThinkingLevel`), and `Off` is the final fallback. An explicit `off` is
+a valid level and wins over later fallbacks rather than meaning inherit. An
 inherited runtime sandbox profile
 (`COYOTE_SANDBOX_PROFILE`) overrides `defaultSandboxProfile`. When resuming or
 switching sessions, the session header's sandbox profile is authoritative;
@@ -2739,8 +2766,11 @@ startup and is the sole GTK conversation presentation (see §5.15).
     meter width. It shows `used of limit tokens (P%)` using SI counts, fills
     from `min(tokens, limit) / limit`, and shows `Unavailable` with an empty
     fraction when the context limit is unknown.
-  - **Model and settings** carries `Current model`, `Subagent model`,
-    `Thinking`, and `Sandbox`.
+  - **Model and settings** carries the selected agent's `Current model` and
+    `Thinking`, the coordinator-global `Subagent model` and `Subagent
+    thinking`, and `Sandbox`. The subagent fields describe a new launch and
+    do not change when another agent is selected; each shows ` (Override)`
+    independently while its corresponding runtime override is active.
   - **Session** carries `Working directory` and the full `Session`.
 
   Context and status updates are typed `Coyote_GUI.Update` values applied only
@@ -2794,27 +2824,38 @@ startup and is the sole GTK conversation presentation (see §5.15).
   on the GTK main task.
 - `Read_Prompt` — blocks on `Coyote_GUI.Prompt_Queue.Dequeue`.
 - **Preferences dialog:** `Options → Preferences...` is constructed and operated
-  on the GTK main task. It edits persistent defaults for model, thinking level,
-  sandbox profile, subagent model, maximum subagent recursion depth,
-  completion notifications, price-display mode, and the ordered additional
-  skill-directory list without mutating the active `LLM.Agent.Session`. The
-  price-display combo offers SI prefixes ($/tok) and dB ($/tok), and the
-  selected mode applies when the Change Model dialog is next opened. The
-  directory list uses a
+  on the GTK main task. Its two shared-picker buttons edit the default model
+  and default subagent model; each picker selects a model and thinking level
+  together. There is no standalone thinking control. Picker clicks update only
+  draft state and the button label; no queue item is sent until Save, and
+  Cancel discards every draft. Save enqueues one typed `Set_Preferences`
+  record carrying `Thinking` and `Subagent_Thinking`, so the agent task
+  persists `defaultThinkingLevel` and `defaultSubagentThinkingLevel` without
+  mutating the active `LLM.Agent.Session`. In the subagent picker, `Use
+  default model` clears only the model draft and the thinking inherit choice
+  clears only the thinking draft; explicit `Off` is distinct from inherit.
+  The dialog also edits persistent defaults for sandbox profile, maximum
+  subagent recursion depth, completion notifications, price-display mode, and
+  the ordered additional skill-directory list. The price-display combo offers
+  SI prefixes ($/tok) and dB ($/tok), and the selected mode applies when the
+  Change Model dialog is next opened. The directory list uses a
   single-selection list, a folder chooser for `Add Directory...`, and explicit
-  `Remove Selected`, `Move Up`, and `Move Down` actions. The callback enqueues
-  a typed `Set_Preferences` item; the agent task performs
-  the atomic settings-file update and sends a success or failure notice back
-  through the frontend. On
-  successful persistence, the notification setting is applied to the current
-  GUI through `Coyote_GUI.Updates`.
+  `Remove Selected`, `Move Up`, and `Move Down` actions. The agent task
+  performs the atomic settings-file update and sends a success or failure
+  notice back through the frontend. On successful persistence, the
+  notification setting is applied to the current GUI through
+  `Coyote_GUI.Updates`.
 - **Menu and window conventions:** The main menu is ordered `File`, `Edit`,
   `View`, `Agent`, `Options`, `Help`, with Help rightmost. The Edit menu
   provides Cut, Copy, Paste, Select All, and Deselect All. The View menu
   includes the check item `Agents Window`, which shows or hides the modeless
   `coyote : Agents` support window. Agent Stop, Pause, and Resume are disabled
-  when they cannot apply. Support windows close or hide on Ctrl+W without
-  shutting down the main application. The main title identifies coyote and an
+  when they cannot apply. Agent provides `Models...` for the current session
+  and `Subagent Model...` for coordinator-wide future-launch overrides; there
+  is no Thinking Level submenu or `Ctrl+1` through `Ctrl+6` accelerator. The
+  shared model picker is the sole GUI thinking-level selector. Support windows
+  close or hide on Ctrl+W without shutting down the main application. The main
+  title identifies coyote and an
   optional instance label without lifecycle status. Dialogs and support
   windows other than the Agents Window use application-prefixed titles and are
   transient for the main window; the Agents Window is an independent
@@ -2887,35 +2928,52 @@ startup and is the sole GTK conversation presentation (see §5.15).
   click in the prompt converts the pointer to a buffer iterator and pastes
   PRIMARY asynchronously at that position without selecting the inserted text.
 - **Model picker:** `Coyote_GUI.Model_Picker` owns the shared modal
-  searchable and sortable `GtkTreeView` used by both `Agent → Models...`
-  (`Ctrl+M`) and the two model controls in Preferences. A `GtkSearchEntry`
-  filters rows through `GtkTreeModelFilter` + `GtkTreeModelSort` using
-  `Model_Row_Matches` on provider, display name, and hidden `provider/id`.
-  The picker returns a typed selection and never changes agent state or saves
-  settings. Its optional `Use default model` row is used by the subagent
-  preference and by `Agent → Subagent Model...`. The caller separately
-  enqueues `Set_Model`, `Set_Subagent_Model`, or `Set_Preferences`.
-  **Subagent model readout:** `Agent → Subagent Model...` sets a runtime-only
-  ephemeral override for subsequently launched subagents. The agent task
-  stores it in the package-level `Subagent_Model_Override_State` protected
-  object, sets and clears `COYOTE_SUBAGENT_MODEL` in the process environment,
+  searchable and sortable `GtkTreeView` used by `Agent → Models...`
+  (`Ctrl+M`), `Agent → Subagent Model...`, and the two model buttons in
+  Preferences. Model and thinking are chosen together in one dialog. A
+  `GtkSearchEntry` filters rows through `GtkTreeModelFilter` +
+  `GtkTreeModelSort` using `Model_Row_Matches` on provider, display name, and
+  hidden `provider/id`. The thinking combo offers `Off`, `Minimal`, `Low`,
+  `Medium`, `High`, and `X-High`; the subagent and Preferences-subagent
+  invocations also offer an inherit entry. `Off` is an explicit level and is
+  distinct from inherit. The dialog deliberately has no default response:
+  selection commits only when the `_Select` button is activated, so Enter or
+  row activation cannot bypass the thinking choice. The optional `Use default
+  model` row returns a `Use_Default` result and clears only the caller's model
+  selection; the chosen thinking value is returned separately. The picker
+  returns a typed selection and never changes agent state or saves settings.
+  `Agent → Models...` opens with the coordinator's current model and
+  thinking and enqueues `Set_Model` with both values for the current session.
+  `Agent → Subagent Model...` targets the root coordinator, opens with the
+  current runtime model and thinking overrides (or the default/inherit
+  entries), and enqueues `Set_Subagent_Model` with `Override_Spec` and
+  `Override_Thinking`. Preferences invokes the same picker for its default
+  model and default subagent model buttons; clicks update only draft state
+  until Save enqueues `Set_Preferences`.
+  **Subagent settings readout:** `Agent → Subagent Model...` sets independent
+  runtime-only overrides for subsequently launched subagents. The agent task
+  stores them in the package-level `Subagent_Model_Override_State` protected
+  object, sets `COYOTE_SUBAGENT_MODEL` and `COYOTE_SUBAGENT_THINKING_LEVEL` in
+  the process environment (empty strings clear the corresponding override),
   and confirms the change with a notice. After each override change and at
-  bootstrap, New Session, settings-save, and catalogue-refresh boundaries
-  that can alter the result, the agent task calls
-  `LLM.Agent.Effective_Subagent_Model`
-  (`Effective_Model_Spec_Or_Empty ("", True)`) and publishes it as a
-  `Set_Subagent_Model_Readout` update. That resolution is read-only and
-  follows the child precedence: `COYOTE_SUBAGENT_MODEL`, then the persistent
+  bootstrap, New Session, settings-save, catalogue-refresh, and coordinator
+  model/thinking-change boundaries that can alter the result, the agent task
+  calls `LLM.Agent.Effective_Subagent_Model` and
+  `LLM.Agent.Effective_Subagent_Thinking` and publishes
+  `Publish_Subagent_Settings`. That operation enqueues
+  `Set_Subagent_Settings_Readout` with `Text` = effective model and `Text2` =
+  effective thinking, each carrying its own ` (Override)` marker. Model
+  resolution remains read-only and follows the child precedence:
+  `COYOTE_SUBAGENT_MODEL`, then the persistent
   `defaultSubagentProvider`/`defaultSubagentModel` pair, then the ordinary
   default provider/model, then a slash-qualified `defaultModel`, then the
-  first catalogue entry; it returns `""` rather than raising when
-  nothing resolves. The GTK drain applies the readout to the `Subagent model`
-  field regardless of the selected agent, appending ` (Override)` only while
-  `COYOTE_SUBAGENT_MODEL` is non-empty. Because the value describes the model
-  a *new* launch would use, the field is independent of the currently
-  selected agent's own model; `Current model` continues to come from that
-  agent's status snapshot. The field therefore always reports the effective
-  worker model, not only while an override is set.
+  first catalogue entry; it returns `""` rather than raising when nothing
+  resolves. Thinking resolution follows `COYOTE_SUBAGENT_THINKING_LEVEL`, then
+  `defaultSubagentThinkingLevel`, then the coordinator's current thinking
+  level, then `off`. The GTK drain applies both readouts regardless of the
+  selected agent. Because they describe a *new* launch, the subagent fields
+  are independent of the selected agent's own model and thinking, which
+  continue to come from that agent's status snapshot.
   Typeahead is disabled; a count label shows `N models` or `N matches`; Escape
   clears a non-empty query, then cancels the dialog. The search row also contains
   the IRIX-compliant `_Refresh` pushbutton. It queues `Refresh_Models`, leaving
@@ -2974,9 +3032,8 @@ startup and is the sole GTK conversation presentation (see §5.15).
   Ctrl+Q (Exit), Ctrl+X/C/V/A (Cut, Copy, Paste, Select All),
   Ctrl+Shift+D (Deselect All), Ctrl+, (Preferences), Ctrl+Return (Send),
   Ctrl+L (Clear Conversation), Escape (Stop), Ctrl+Shift+P (Pause), Ctrl+R
-  (Resume), Ctrl+M (Models), Ctrl+1 through Ctrl+6 (Thinking Level: Off
-  through X-High), Ctrl+Shift+S (Sandbox Profile), Ctrl+Shift+C (Compact
-  Context), Ctrl+Shift+I (Session Stats), Ctrl+Shift+M (Render Markdown),
+  (Resume), Ctrl+M (Models), Ctrl+Shift+S (Sandbox Profile), Ctrl+Shift+C
+  (Compact Context), Ctrl+Shift+I (Session Stats), Ctrl+Shift+M (Render Markdown),
   Ctrl+Shift+A (Auto-scroll), Ctrl+F (Find conversation text), and
   Ctrl++/Ctrl+-/Ctrl+0 (Zoom In/Out/Reset).
   These primary accelerators use `Accel_Visible`; every menu and menu entry
@@ -3107,7 +3164,7 @@ enumeration and the `Update` discriminated record.
 `Set_Source_Directory`, `Set_Status`, `Set_Status_Snapshot`,
 `Set_Context_Progress`, `Reset_Agents`, `Set_Session_Identity`, `Resume_Canvas`,
 `Canvas_Prompt_Result`, `Canvas_Model`, `Model_Registry_Refreshed`,
-`Set_Subagent_Model_Readout`, `Rpc_Frame`, `Steering_Result`, and `Shutdown`.
+`Set_Subagent_Settings_Readout`, `Rpc_Frame`, `Steering_Result`, and `Shutdown`.
 
 **`Update` record:** Discriminant is `Update_Kind`. Each variant carries the
 payload fields appropriate to that kind. `Set_Stats` carries a typed
@@ -3118,8 +3175,10 @@ and cumulative token/cost totals; `Clear_Stats` carries no payload.
 working directory, session identifier, and tool completed/running counts;
 context occupancy is deliberately excluded and travels as the separate
 `Set_Context_Progress` update carrying `Context_Tokens` and `Context_Window`.
-`Set_Subagent_Model_Readout` carries the effective subagent model string in
-`Text` and sets `Enabled` while the ephemeral override is active.
+`Set_Subagent_Settings_Readout` carries the effective subagent model in
+`Text` and the effective subagent thinking level in `Text2`; either string may
+include an independent ` (Override)` marker when its corresponding runtime
+override is active.
 
 ---
 
@@ -3176,20 +3235,23 @@ turns), and `Shutdown` (unblocks any waiting `Dequeue`).
 | `Compact` | — | Trigger manual context compaction |
 | `New_Window` | — | Spawn a fresh coyote GUI window |
 | `New_Session` | — | Replace the in-window session with a fresh one |
-| `Set_Model` | `Model_Spec` | Change the active model |
-| `Set_Subagent_Model` | `Override_Spec` | Set or clear (empty) the runtime-only ephemeral subagent-model override used by subsequently launched subagents; publishes `COYOTE_SUBAGENT_MODEL` |
-| `Set_Thinking` | `Level` | Change the reasoning level |
+| `Set_Model` | `Model_Spec`, `Level` | Change the current session's model and reasoning level together |
+| `Set_Subagent_Model` | `Override_Spec`, `Override_Thinking` | Set or clear (empty) the independent runtime-only subagent model and thinking overrides used by subsequently launched subagents; publishes `COYOTE_SUBAGENT_MODEL` and `COYOTE_SUBAGENT_THINKING_LEVEL` |
 | `Set_Sandbox` | `Profile_Name` | Change the sandbox profile |
 | `Switch_Session` | `Session_UUID` | Load a different session by UUID |
-| `Set_Preferences` | Preferences record | Persist model, thinking, sandbox, automatic compaction, threshold percentage, recursion-depth, notification, and skill-path defaults without changing the active session |
+| `Set_Preferences` | Preferences record | Persist model, thinking, subagent model and thinking, sandbox, automatic compaction, threshold percentage, recursion-depth, notification, price-display, and skill-path defaults without changing the active session |
 | `Shutdown_Item` | — | Queue is closing; `Agent_Task` should exit |
 
-The `Preferences record` contains the selected provider/model, thinking level,
-sandbox profile, maximum subagent recursion depth, completion-notification,
-price-display mode, and the ordered Skill_Paths vector. Empty strings represent
-explicit clearing
-of string defaults; zero recursion depth disables subagent spawning. An empty
-Skill_Paths vector clears `skillPaths`. The GTK task never writes settings
+The `Preferences record` contains the selected
+provider/model and thinking level, the optional subagent provider/model and
+subagent thinking level, sandbox profile, maximum subagent recursion depth,
+completion-notification, price-display mode, and the ordered Skill_Paths
+vector. Model and thinking fields are independent: an empty subagent model
+clears only `defaultSubagentProvider`/`defaultSubagentModel`, while an empty
+subagent thinking string clears only `defaultSubagentThinkingLevel`. Empty
+strings represent explicit clearing of string defaults except that an explicit
+`off` thinking value is persisted as `off`; zero recursion depth disables
+subagent spawning. An empty Skill_Paths vector clears `skillPaths`. The GTK task never writes settings
 directly; persistence remains owned by the agent task.
 
 ---
@@ -3805,7 +3867,7 @@ planned qualification; no end-to-end qualification or product acceptance is clai
 | REQ-CORE-070–076 | `LLM.Agent`, `LLM.Settings`, `LLM.Model_Registry`, all providers |
 | REQ-CORE-080–089 | `LLM.Session_Store`, `LLM.Agent`, `Coyote_App`, `Session_Lister` |
 | REQ-CORE-113f–113i | `Coyote_App.Frontend.GUI`, `Coyote_GUI.Sandbox_Profile_Window`, `Coyote_GUI.Prompt_Queue`, `LLM.Tools.Sandbox` |
-| REQ-CORE-143 | `Coyote_App.Frontend.GUI` (status area and `Subagent model` readout), `Coyote_GUI.Prompt_Queue`, `Coyote_App` (`Subagent_Model_Override_State`), `LLM.Agent` (`Effective_Subagent_Model`) |
+| REQ-CORE-143 | `Coyote_App.Frontend.GUI` (status area and `Publish_Subagent_Settings`/`Set_Subagent_Settings_Readout`), `Coyote_GUI.Model_Picker`, `Coyote_GUI.Prompt_Queue`, `Coyote_App` (`Subagent_Model_Override_State`), `LLM.Agent` (`Effective_Subagent_Model`, `Effective_Subagent_Thinking`) |
 | REQ-CORE-235 | `LLM.Tools.Sandbox`, `LLM.Settings`, `LLM.Tools.Shell` |
 | REQ-CORE-235a | `LLM.Tools.Sandbox`, `LLM.Tools.Shell`, `Coyote_GUI.Sandbox_Profile_Window` |
 | REQ-CORE-260–262, 270–271 (planned) | `Coyote_GUI.Canvas`, `Coyote_Canvas.Document`, `Images`, `Store`; SDD-CANVAS §§4–5 |
