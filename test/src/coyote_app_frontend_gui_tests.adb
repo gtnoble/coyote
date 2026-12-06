@@ -95,6 +95,8 @@ with Gtk.Tree_Model;
 with Gtk.Tree_View;
 with Gtk.Widget;
 with Gtk.Window;
+with Pango.Context;
+with Pango.Enums;
 with Pango.Font;
 with Pango.Layout;
 
@@ -205,6 +207,13 @@ package body Coyote_App_Frontend_GUI_Tests is
 
    procedure Test_Layout_And_Shutdown_Lifecycle (T : in out Test) is
       use Coyote_App.Frontend.GUI.Testing;
+      use type Pango.Enums.Weight;
+
+      function Font_Weight (Widget : Gtk.Widget.Gtk_Widget)
+        return Pango.Enums.Weight
+      is
+        (Pango.Font.Get_Weight
+           (Pango.Context.Get_Font_Description (Widget.Get_Pango_Context)));
       Frontend             : Coyote_App.Frontend.GUI.Instance;
       Outer                : Gtk.Box.Gtk_Box;
       Prompt               : Gtk.Box.Gtk_Box;
@@ -215,6 +224,7 @@ package body Coyote_App_Frontend_GUI_Tests is
       Activity             : Gtk.Flow_Box.Gtk_Flow_Box;
       Models               : Gtk.Flow_Box.Gtk_Flow_Box;
       Session_Group        : Gtk.Flow_Box.Gtk_Flow_Box;
+      Groups               : array (1 .. 3) of Gtk.Flow_Box.Gtk_Flow_Box;
       Progress             : Gtk.Progress_Bar.Gtk_Progress_Bar;
       Conv_Prompt          : Gtk.Separator.Gtk_Separator;
       Prompt_Status        : Gtk.Separator.Gtk_Separator;
@@ -236,6 +246,7 @@ package body Coyote_App_Frontend_GUI_Tests is
       Activity             := Status_Activity_Group (Frontend);
       Models               := Status_Models_Group (Frontend);
       Session_Group        := Status_Session_Group (Frontend);
+      Groups               := (Activity, Models, Session_Group);
       Progress             := Context_Progress (Frontend);
       Conv_Prompt          := Conversation_Prompt_Separator (Frontend);
       Prompt_Status        := Prompt_Status_Separator (Frontend);
@@ -314,7 +325,7 @@ package body Coyote_App_Frontend_GUI_Tests is
          "no separator divides the width-adaptive footer groups");
       Assert
         (Footer.Get_Column_Spacing = 24
-         and then Footer.Get_Row_Spacing = 2,
+         and then Footer.Get_Row_Spacing = 4,
          "the outer footer uses wide column gaps and tight row gaps");
       Assert
         (Flow_Child_Count (Footer) = 3,
@@ -331,15 +342,28 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Footer, 2)))
            = Gtk.Widget.Gtk_Widget (Session_Group),
          "session group is the last framed footer child");
+      for Group of Groups loop
+         Assert (Group /= null, "each status group is a flow box");
+         Assert
+           (Group.Get_Column_Spacing = 16 and then Group.Get_Row_Spacing = 4,
+            "footer fields have room between columns and wrapped rows");
+         for Index in 0 .. Flow_Child_Count (Group) - 1 loop
+            declare
+               Cell : constant Gtk.Box.Gtk_Box := Gtk.Box.Gtk_Box
+                 (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin
+                    (Flow_Child (Group, Index))));
+               Caption : constant Gtk.Widget.Gtk_Widget := Cell.Get_Child (0);
+            begin
+               Assert
+                 (Font_Weight (Caption) = Pango.Enums.Pango_Weight_Bold,
+                  "every status caption is bold, including the meter");
+            end;
+         end loop;
+      end loop;
       Assert
-        (Activity.Get_Column_Spacing = 8
-         and then Models.Get_Column_Spacing = 8
-         and then Session_Group.Get_Column_Spacing = 8,
-         "inner footer groups retain their field spacing");
-      Assert (Activity /= null, "activity group is a flow box");
-      Assert
-        (Models /= null and then Session_Group /= null,
-         "model and session groups are flow boxes");
+        (Font_Weight (Gtk.Widget.Gtk_Widget (Status_Value (Frontend)))
+           < Pango.Enums.Pango_Weight_Bold,
+         "status values do not receive the caption weight");
       Assert
         (Activity /= null
          and then Gtk.Widget.Is_Ancestor
@@ -952,9 +976,10 @@ package body Coyote_App_Frontend_GUI_Tests is
                   Rows := 1;
                   X := 0;
                else
-                  X := Used + 24;
+                  X := Used + Glib.Gint (Footer.Get_Column_Spacing);
                   if X + Width > Available then
-                     Y := Y + Row_Height + 2;
+                     Y := Y + Row_Height
+                       + Glib.Gint (Footer.Get_Row_Spacing);
                      X := 0;
                      Row_Height := 0;
                      Rows := Rows + 1;
@@ -1032,7 +1057,8 @@ package body Coyote_App_Frontend_GUI_Tests is
                   Assert (Y = Previous_Y,
                           Name & " cells share the wide row");
                   Assert
-                    (abs (X - (Previous_X + Previous_Width) - 8) <= 1,
+                    (abs (X - Previous_X - Previous_Width
+                       - Glib.Gint (Group.Get_Column_Spacing)) <= 1,
                      Name & " adjacent cells use only column spacing");
                end if;
                Previous_X := X;
@@ -1059,10 +1085,6 @@ package body Coyote_App_Frontend_GUI_Tests is
             and then Content.Get_Child (1) = null,
             "the outer footer is the content box's sole child");
          Assert
-           (Footer.Get_Column_Spacing = 24
-            and then Footer.Get_Row_Spacing = 2,
-            "the outer footer uses 24-pixel columns and 2-pixel rows");
-         Assert
            (Flow_Child_Count (Footer) = 3,
             "the outer footer frames the three field groups");
          Assert
@@ -1082,10 +1104,12 @@ package body Coyote_App_Frontend_GUI_Tests is
             "each inner footer group measures a natural row");
 
          First_Two_Natural :=
-           Cell_Natural (0) + 24 + Cell_Natural (1);
+           Cell_Natural (0) + Glib.Gint (Footer.Get_Column_Spacing)
+           + Cell_Natural (1);
          Footer.Get_Preferred_Width (Minimum, Footer_Natural);
          Assert
-           (Footer_Natural = First_Two_Natural + 24 + Cell_Natural (2),
+           (Footer_Natural = First_Two_Natural
+              + Glib.Gint (Footer.Get_Column_Spacing) + Cell_Natural (2),
             "the outer footer natural width sums three whole fields");
          Wide_Width := Glib.Gint'Max (Footer_Natural, 560) + 128;
          One_Line_Width := Wide_Width;

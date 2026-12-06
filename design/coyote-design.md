@@ -2696,8 +2696,11 @@ startup and is the sole GTK conversation presentation (see §5.15).
 - The main window uses one vertical `Gtk.Box` with the expanding conversation
   scroller first, followed by a horizontal `Gtk.Separator`, a padded prompt
   control area, a second horizontal `Gtk.Separator`, and a padded persistent
-  status area. The three groups share an outer `Coyote_GUI.Footer_Group`,
-  with larger gaps between groups than between fields. The outer flow wraps
+  status area. Bold captions distinguish field names from their values
+  without changing theme colors or adding borders. A small caption-to-value
+  gap keeps each pair together. The three groups share an outer
+  `Coyote_GUI.Footer_Group`, with larger gaps between groups than between
+  fields and extra space between wrapped rows. The outer flow wraps
   whole groups when they do not fit side by side. An individual group too
   wide for a line takes the available width and wraps its whole fields.
   Both levels use natural widths for the current font and theme and leave

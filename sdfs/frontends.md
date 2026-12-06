@@ -3394,3 +3394,19 @@ GUI suite passed 153/153; the compact footer and layout regressions also
 passed on Kokodi. GTK interactions passed 9/9, the runner containment
 self-test passed, and the Help harness passed. The installed binary was
 not updated.
+
+## 2026-12-06 — More readable GTK status captions
+
+Bold captions distinguish all nine field names, including `Context used`,
+from their values. A 4-pixel gap still pairs each caption with its value;
+16-pixel gaps separate fields within a group, and 24-pixel gaps separate
+groups. Wrapped rows at both levels have 4-pixel gaps. The footer keeps
+its theme colors, borderless values, natural-width wrapping, tooltips,
+and copy behavior.
+
+Both development builds passed, as did 153/153 GUI tests under Xvfb with
+GTK criticals fatal. The layout and compact-footer tests also passed with
+Kokodi and Adwaita Dark. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. Developer visual review used
+an offline fixture at 640 and 1920 pixels; the previews are in
+`obj/status-preview/`. The installed binary was not updated.

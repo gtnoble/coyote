@@ -4923,6 +4923,7 @@ package body Coyote_App.Frontend.GUI is
       use Gtk.Style_Provider;
       CSS : constant String :=
         "label, progressbar { font-size:" & Integer'Image (Points) & "pt; }"
+        & " label.coyote-status-caption { font-weight: bold; }"
         & " progressbar trough, progressbar progress { min-height: 1.4em; }";
       Attach : constant Boolean := F.Footer_Zoom_Style = null;
 
@@ -6085,8 +6086,19 @@ package body Coyote_App.Frontend.GUI is
          procedure Add_Group (Group : out Gtk.Flow_Box.Gtk_Flow_Box) is
          begin
             Coyote_GUI.Footer_Group.Gtk_New (Group);
+            Group.Set_Column_Spacing (16);
+            Group.Set_Row_Spacing (4);
             Add_Cell (Groups, Group);
          end Add_Group;
+
+         procedure New_Caption
+           (Label : out Gtk.Label.Gtk_Label; Caption : String)
+         is
+         begin
+            Gtk.Label.Gtk_New (Label, Caption & ":");
+            Gtk.Style_Context.Get_Style_Context (Label).Add_Class
+              ("coyote-status-caption");
+         end New_Caption;
 
          procedure Add_Field
            (Group : Gtk.Flow_Box.Gtk_Flow_Box; Id : Status_Field;
@@ -6097,7 +6109,7 @@ package body Coyote_App.Frontend.GUI is
             Label : Gtk.Label.Gtk_Label renames F.Footer_Captions (Id);
          begin
             Gtk.Box.Gtk_New_Hbox (Cell, False, 4);
-            Gtk.Label.Gtk_New (Label, Caption & ":");
+            New_Caption (Label, Caption);
             Gtk.Label.Gtk_New (Field);
             Field.Set_Selectable (True);
             Field.Set_Single_Line_Mode (True);
@@ -6129,6 +6141,7 @@ package body Coyote_App.Frontend.GUI is
          Coyote_GUI.Footer_Group.Gtk_New (Groups);
          --  Space groups farther apart than the fields they contain.
          Groups.Set_Column_Spacing (24);
+         Groups.Set_Row_Spacing (4);
          F.Status_Content_Box.Pack_Start
            (Groups, Expand => False, Fill => True, Padding => 0);
 
@@ -6136,7 +6149,7 @@ package body Coyote_App.Frontend.GUI is
          Add_Field (Activity, Lifecycle_Status, "Status");
          Add_Field (Activity, Tool_Counts, "Tools");
          Gtk.Box.Gtk_New_Hbox (Context_Box, False, 4);
-         Gtk.Label.Gtk_New (F.Context_Caption, "Context used:");
+         New_Caption (F.Context_Caption, "Context used");
          Gtk.Overlay.Gtk_New (Meter);
          Gtk.Progress_Bar.Gtk_New (F.Context_Progress);
          F.Context_Progress.Set_Show_Text (False);
