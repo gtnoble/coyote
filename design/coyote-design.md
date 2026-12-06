@@ -41,7 +41,7 @@ attachment submission and replay (§5.51). Desktop and live-provider
 qualification remain pending.
 
 **Status footer amendment (2026-12-05):** The status bar is now an organized,
-persistent GTK footer in three groups. Section 5.34 records the activity list,
+persistent GTK footer in three groups. Section 5.34 records the single-line Status field,
 tool counts, the `Context used` meter and its unavailable state, read-only
 copyable fields with empty-state values, per-agent caching independent of
 transcript replay, and the always-present effective `Subagent model` readout
@@ -2684,24 +2684,20 @@ startup and is the sole GTK conversation presentation (see §5.15).
   scroller first, followed by a horizontal `Gtk.Separator`, a padded prompt
   control area, a second horizontal `Gtk.Separator`, and a padded persistent
   status area. The status area is a vertical box of `Gtk.Flow_Box` groups
-  with a thin `Gtk.Separator` between the activity group and the remaining
+  with a thin `Gtk.Separator` between the status and context group and the remaining
   groups. Each group sets `Gtk.Flow_Box.Set_Min_Children_Per_Line (1)` and a
   group-specific maximum (three, four, and two children), so a narrow window
   wraps whole fields onto additional lines rather than clipping or dropping
   them. Every text field value is a read-only, selectable and copyable
   `GtkEntry` with a mnemonic caption and a full-value tooltip; the field set
   is fixed, and an unavailable value is never removed.
-  - **Activity** carries a 150-pixel-wide `Gtk.Scrolled_Window` with an
-    always-visible vertical scrollbar and no horizontal scrolling. Inside it
-    a non-editable wrapping `Gtk.Text_View` lists recent non-critical
-    lifecycle messages, newest first, retaining at most 60 entries; that cap
-    bounds the list length. The current lifecycle state is the newest entry.
-    The adjustment returns to the top when the footer is rebuilt for a
-    selection or reset, not on every appended message. The group also carries
-    the tool count field (`N completed, M running`) and the `Context used`
-    `Gtk.Progress_Bar`. The meter shows `used of limit tokens (P%)` using SI
-    counts, fills from `min(tokens, limit) / limit`, and shows `Unavailable`
-    with an empty fraction when the context limit is unknown.
+  - **Status and context** carries the selected agent's latest lifecycle
+    message in a single-line `Status` entry and a `Tools` count field
+    (`N completed, M running`). The `Context used` meter overlays a label on
+    the native `Gtk.Progress_Bar` so no separate text row is needed. It
+    shows `used of limit tokens (P%)` using SI counts, fills from
+    `min(tokens, limit) / limit`, and shows `Unavailable` with an empty
+    fraction when the context limit is unknown.
   - **Model and settings** carries `Current model`, `Subagent model`,
     `Thinking`, and `Sandbox`.
   - **Session** carries `Working directory` and the full `Session`.
@@ -2710,8 +2706,8 @@ startup and is the sole GTK conversation presentation (see §5.15).
   by the GTK main-task drain; the conversation footer remains independent.
   `Set_Status_Snapshot` replaces the typed model/thinking/sandbox/cwd/session/
   tool snapshot for one runtime agent, and `Set_Context_Progress` remains a
-  separate update. Live status, its bounded message history, the tool counts
-  and the context occupancy are cached per runtime agent and are not built
+  separate update. The latest status message, tool counts,
+  and context occupancy are cached per runtime agent and are not built
   from retained conversation history, so replay and clear cannot overwrite
   them with historical status text; session resume still emits one fresh
   context update for the restored session. The selected agent's cache is

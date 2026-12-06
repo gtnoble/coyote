@@ -12,12 +12,12 @@ with Gtk.Check_Menu_Item;
 with Gtk.Dialog;
 with Gtk.Event_Box;
 with Gtk.Flow_Box;
+with Gtk.GEntry;
+with Gtk.Label;
 with Gtk.Image;
 with Gtk.Menu_Item;
 with Gtk.Progress_Bar;
-with Gtk.Scrolled_Window;
 with Gtk.Separator;
-with Gtk.Text_View;
 with Gtk.Tree_View;
 with Gtk.Window;
 
@@ -25,16 +25,6 @@ package Coyote_App.Frontend.GUI.Testing is
 
    function Status_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
-
-   --  Retained activity/status messages for the selected agent, rendered
-   --  newest first with a capitalised leading letter.
-   function Status_Buffer_Text
-     (F : Coyote_App.Frontend.GUI.Instance) return String;
-
-   --  Native status widgets are presentation-only; these report whether
-   --  the history view and every typed footer entry reject user edits.
-   function Status_View_Editable
-     (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
 
    function Status_Fields_Read_Only
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean;
@@ -112,16 +102,15 @@ package Coyote_App.Frontend.GUI.Testing is
    function Status_Session_Group
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
 
-   --  Activity history viewport.
-   function Status_View
-     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Text_View.Gtk_Text_View;
-   function Status_Scroll
-     (F : Coyote_App.Frontend.GUI.Instance)
-      return Gtk.Scrolled_Window.Gtk_Scrolled_Window;
+   function Status_Entry
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.GEntry.Gtk_Entry;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)
      return Gtk.Progress_Bar.Gtk_Progress_Bar;
+
+   function Context_Readout
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label;
 
    function Conversation_Prompt_Separator
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Separator.Gtk_Separator;

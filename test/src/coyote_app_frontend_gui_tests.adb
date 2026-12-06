@@ -103,6 +103,7 @@ package body Coyote_App_Frontend_GUI_Tests is
    use type Glib.Object.GObject;
    use type Gtk.Enums.Gtk_Orientation;
    use type Gtk.Box.Gtk_Box;
+   use type Gtk.GEntry.Gtk_Entry;
    use type Gtk.Dialog.Gtk_Dialog;
    use type Gtk.Image.Gtk_Image;
    use type Gtk.Image.Gtk_Image_Type;
@@ -279,19 +280,11 @@ package body Coyote_App_Frontend_GUI_Tests is
             Gtk.Widget.Gtk_Widget (Activity)),
          "the context meter sits in the activity group");
       Assert
-        (Activity /= null
-         and then Status_View (Frontend) /= null
+        (Status_Entry (Frontend) /= null
          and then Gtk.Widget.Is_Ancestor
-           (Gtk.Widget.Gtk_Widget (Status_View (Frontend)),
+           (Gtk.Widget.Gtk_Widget (Status_Entry (Frontend)),
             Gtk.Widget.Gtk_Widget (Activity)),
-         "the scrolled activity history sits in the activity group");
-      Assert
-        (Activity /= null
-         and then Status_Scroll (Frontend) /= null
-         and then Gtk.Widget.Is_Ancestor
-           (Gtk.Widget.Gtk_Widget (Status_Scroll (Frontend)),
-            Gtk.Widget.Gtk_Widget (Activity)),
-         "the activity history viewport sits in the activity group");
+         "the activity group presents status as a single-line entry");
       Assert
         (Activity.Get_Max_Children_Per_Line = 3
          and then Models.Get_Max_Children_Per_Line = 4
@@ -299,7 +292,7 @@ package body Coyote_App_Frontend_GUI_Tests is
          "each status group keeps its column count");
       Assert
         (Progress.Get_Fraction = 0.0
-         and then Progress.Get_Text = "Unavailable"
+         and then Context_Text (Frontend) = "Unavailable"
          and then Progress.Get_Tooltip_Text = "Context limit unavailable",
          "context meter starts empty and reports an unavailable limit");
 
@@ -661,8 +654,8 @@ package body Coyote_App_Frontend_GUI_Tests is
          and then Tool_Counts_Text (Frontend) = "Unavailable"
          and then Context_Text (Frontend) = "Unavailable",
          "a worker without a snapshot renders unavailable readouts");
-      Assert (Status_Buffer_Text (Frontend) = "Starting",
-              "the activity history starts from the worker fallback");
+      Assert (Status_Entry (Frontend).Get_Text = "Starting",
+              "the Status field starts from the worker fallback");
       Assert (Status_Fields_Visible (Frontend),
               "the model and session groups stay visible for any agent");
 
@@ -690,8 +683,8 @@ package body Coyote_App_Frontend_GUI_Tests is
       Select_Agent (Frontend, "worker");
       Assert (Status_Text (Frontend) = "worker status",
               "selecting the worker displays its latest status");
-      Assert (Status_Buffer_Text (Frontend) = "Worker status",
-              "the worker activity history is replayed on selection");
+      Assert (Status_Entry (Frontend).Get_Text = "Worker status",
+              "the Status field shows the selected worker message");
       Assert (Current_Model_Text (Frontend) = "test/model-b"
               and then Thinking_Level_Text (Frontend) = "low"
               and then Sandbox_Profile_Text (Frontend) = "read-only"
@@ -701,9 +694,8 @@ package body Coyote_App_Frontend_GUI_Tests is
               "the worker typed snapshot is shown while it is selected");
       Assert (Context_Text (Frontend) = "5k of 200k tokens (2%)",
               "the worker context usage is isolated from the root");
-      Assert (Status_View_Editable (Frontend) = False
-              and then Status_Fields_Read_Only (Frontend),
-              "the status history and typed readouts are read-only");
+      Assert (Status_Fields_Read_Only (Frontend),
+              "the status message and typed readouts are read-only");
 
       Apply_Event
         (Frontend, "root", 4, Status, "{""text"":""another root""}");
@@ -717,10 +709,8 @@ package body Coyote_App_Frontend_GUI_Tests is
               and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
               "selecting root restores its typed snapshot and context");
       Assert
-        (Status_Buffer_Text (Frontend)
-           = "Another root" & ASCII.LF & "Updated root" & ASCII.LF
-             & "Root status",
-         "selecting root restores its retained activity scrollback");
+        (Status_Entry (Frontend).Get_Text = "Another root",
+         "selecting root restores only its latest status message");
 
       --  The coordinator's subagent default is a global readout: an
       --  override is marked, a plain default is not, and clearing it
@@ -755,10 +745,10 @@ package body Coyote_App_Frontend_GUI_Tests is
       Drain_Events;
       Assert (Status_Text (Frontend) = "ready",
               "reset clears cached status and shows root lifecycle fallback");
-      Assert (Status_Buffer_Text (Frontend) = "Ready"
+      Assert (Status_Entry (Frontend).Get_Text = "Ready"
               and then Selected_Agent (Frontend) = "root"
               and then Registry_Count (Frontend) = 1,
-              "reset clears the scrollback and reselects the root");
+              "reset clears the Status field and reselects the root");
       Assert (Current_Model_Text (Frontend) = "Unavailable"
               and then Context_Text (Frontend) = "Unavailable",
               "reset clears the typed snapshot and context readouts");
@@ -767,102 +757,76 @@ package body Coyote_App_Frontend_GUI_Tests is
       Main_Window (Frontend).Destroy;
    end Test_Selected_Agent_Status;
 
-   procedure Test_Status_Activity_Scrollback (T : in out Test) is
+   procedure Test_Compact_Status_Footer (T : in out Test) is
       use Coyote_App.Agent_RPC;
       use Coyote_App.Frontend.GUI.Testing;
-      use type Gtk.Enums.Gtk_Policy_Type;
-      Frontend  : Coyote_App.Frontend.GUI.Instance;
-      View      : Gtk.Text_View.Gtk_Text_View;
-      Scroll    : Gtk.Scrolled_Window.Gtk_Scrolled_Window;
-      H_Policy  : Gtk.Enums.Gtk_Policy_Type;
-      V_Policy  : Gtk.Enums.Gtk_Policy_Type;
+      use Ada.Real_Time;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
    begin
       if not T.Display_Available then
          return;
       end if;
 
       Coyote_App.Frontend.GUI.Create
-        (Frontend, "coyote status scrollback test", Pop_Under => True);
-      View   := Status_View (Frontend);
-      Scroll := Status_Scroll (Frontend);
-
-      Assert (View /= null and then Scroll /= null,
-              "the activity group owns a scrolled history view");
-      Assert (View.Get_Editable = False
-              and then View.Get_Cursor_Visible = False,
-              "the native activity view rejects edits and hides the caret");
-      Assert (Status_Fields_Read_Only (Frontend),
-              "every typed footer entry is read-only");
-      Assert (Status_Fields_Visible (Frontend),
-              "the model and session readouts are always rendered");
-
-      Scroll.Get_Policy (H_Policy, V_Policy);
-      Assert (H_Policy = Gtk.Enums.Policy_Never
-              and then V_Policy = Gtk.Enums.Policy_Always,
-              "the activity viewport hides horizontal scrolling and keeps "
-              & "a vertical scrollbar");
-
+        (Frontend, "coyote compact status footer test", Pop_Under => True);
       Apply_Event (Frontend, "root", 1, Status, "{""text"":""one""}");
-      Apply_Event (Frontend, "root", 2, Status, "{""text"":""two""}");
-      Apply_Event (Frontend, "root", 3, Status, "{""text"":""three""}");
-      Assert (Status_Text (Frontend) = "three",
-              "the latest status replaces the selected-agent text");
-      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
-                & "Two" & ASCII.LF & "One",
-              "the activity history shows every earlier message newest first");
-
-      --  A repeated identical status is not appended twice.
-      Apply_Event (Frontend, "root", 4, Status, "{""text"":""three""}");
-      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
-                & "Two" & ASCII.LF & "One",
-              "an unchanged status does not duplicate the activity entry");
-
-      --  Background worker status stays out of the root's scrollback.
-      Apply_Handshake (Frontend, "worker", "root", "worker");
+      Apply_Event (Frontend, "root", 2, Status,
+                   "{""text"":""two\nthree""}");
       Apply_Event
-        (Frontend, "worker", 1, Status, "{""text"":""worker""}");
-      Assert (Status_Buffer_Text (Frontend) = "Three" & ASCII.LF
-                & "Two" & ASCII.LF & "One",
-              "a background worker status does not alter the root history");
+        (Frontend, "root", 3, Context_Update,
+         "{""contextTokens"":1000,""contextWindow"":100000}");
 
       declare
-         use Ada.Real_Time;
          Win : constant Gtk.Window.Gtk_Window := Main_Window (Frontend);
-         Adjustment : constant Gtk.Adjustment.Gtk_Adjustment :=
-           Scroll.Get_Vadjustment;
+         Field : constant Gtk.GEntry.Gtk_Entry := Status_Entry (Frontend);
          Models : constant Gtk.Flow_Box.Gtk_Flow_Box :=
            Status_Models_Group (Frontend);
+         Bar : constant Gtk.Progress_Bar.Gtk_Progress_Bar :=
+           Context_Progress (Frontend);
+         Readout : constant Gtk.Label.Gtk_Label := Context_Readout (Frontend);
          Deadline : constant Time := Clock + Seconds (2);
          Target_Width : constant Glib.Gint := 560;
+         Label_X, Label_Y : Glib.Gint;
+         Inside_Bar : Boolean;
       begin
-         for I in 5 .. 16 loop
-            Apply_Event
-              (Frontend, "root", I, Status,
-               "{""text"":""Activity" & Natural'Image (I) & """}");
-         end loop;
+         Assert (not Field.Get_Editable
+                 and then Field.Get_Text = "Two three"
+                 and then Field.Get_Tooltip_Text = "Two three",
+                 "Status shows the latest message on a single line");
+         Field.Select_Region (0, -1);
+         Field.Copy_Clipboard;
+         Assert (Gtk.Clipboard.Get.Wait_For_Text = "Two three",
+                 "the read-only Status field can be copied");
+
          Win.Resize (Target_Width, 700);
-         loop
+         Wait_For_Layout : loop
             Drain_Events;
-            exit when Win.Get_Allocated_Width = Target_Width
-              and then Adjustment.Get_Upper > Adjustment.Get_Page_Size;
-            exit when Clock >= Deadline;
+            exit Wait_For_Layout when Win.Get_Allocated_Width = Target_Width;
+            exit Wait_For_Layout when Clock >= Deadline;
             delay 0.01;
-         end loop;
+         end loop Wait_For_Layout;
          Assert (Win.Get_Allocated_Width = Target_Width,
                  "readouts do not force a wide minimum window size");
          Assert (Models.Get_Allocated_Height >
                    Models.Get_Child_At_Index (0).Get_Allocated_Height,
                  "at narrow widths model fields wrap as whole units");
-         Assert (Adjustment.Get_Upper > Adjustment.Get_Page_Size,
-                 "older messages overflow into the vertical scrollback");
-         Adjustment.Set_Value (Adjustment.Get_Upper);
-         Assert (Adjustment.Get_Value > 0.0,
-                 "scrolling reaches earlier activity messages");
+         Assert (Status_Fields_Visible (Frontend),
+                 "all footer fields remain visible at narrow widths");
+         Readout.Translate_Coordinates
+           (Bar, 0, 0, Label_X, Label_Y, Inside_Bar);
+         Assert (not Bar.Get_Show_Text and then Readout.Get_Mapped
+                 and then Context_Text (Frontend) = "1k of 100k tokens (1%)"
+                 and then Bar.Get_Fraction = 0.01
+                 and then Inside_Bar and then Label_X >= 0
+                 and then Label_Y >= 0
+                 and then Label_Y + Readout.Get_Allocated_Height
+                            <= Bar.Get_Allocated_Height,
+                 "the context readout is inside the meter, not above it");
       end;
 
       Frontend.Request_Shutdown;
       Main_Window (Frontend).Destroy;
-   end Test_Status_Activity_Scrollback;
+   end Test_Compact_Status_Footer;
 
    procedure Test_Reset_Agents_Rejects_Old_Generation
      (T : in out Test)
@@ -6840,9 +6804,9 @@ package body Coyote_App_Frontend_GUI_Tests is
               .Test_Selected_Agent_Status'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
-           ("Coyote.GUI status activity scrollback",
+           ("Coyote.GUI compact status footer",
             Coyote_App_Frontend_GUI_Tests
-              .Test_Status_Activity_Scrollback'Access));
+              .Test_Compact_Status_Footer'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI agent reset rejects old RPC generation",

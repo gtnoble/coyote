@@ -3322,3 +3322,20 @@ The existing path editor now supports Allow devices. Device rows participate
 in draft comparison, validation, Save, and reload without changing the
 active-session chooser. The path dialog explains that all commands using the
 profile can use granted devices; built-in Help describes the same boundary.
+
+## 2026-12-06 — Compact GTK status and context footer
+
+The selected agent's latest lifecycle message now appears in a single-line,
+read-only `Status` entry with selection, copy, and a full-value tooltip.
+The activity scrollbar and message history were removed. Agent selection,
+reset, and replay isolation retain their existing behavior. The context
+meter draws the token counts and percentage inside the native progress bar
+instead of using a separate row. The exact-count tooltip and the empty
+`Unavailable` state are unchanged. The Help, requirements, and design
+text describe the new footer.
+
+Both development builds passed. The Xvfb `Coyote.GUI` suite passed 153/153
+with GTK criticals fatal, including copy, wrapping at 560 pixels, and the
+inline meter layout. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. The installed binary was
+not updated.

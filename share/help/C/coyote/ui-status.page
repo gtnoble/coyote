@@ -5,11 +5,11 @@
     <desc>Interpret the coyote status area.</desc>
   </info>
   <title>Status Area</title>
-  <p>The status area is the persistent strip at the bottom of the main window. It reports live state for the selected agent and organizes its information into three groups. Its text values are read-only; select one with the mouse or keyboard to copy it, and hover over it to see the complete value when the field is narrow.</p>
-  <section id="activity">
-    <title>Activity</title>
-    <p><gui>Activity</gui> collects non-critical lifecycle messages in a short, vertically scrollable list. The newest message is first, and the current state is normally the top line. This list is a convenience record, not the conversation transcript; errors and warnings still appear in the conversation.</p>
-    <p>The <gui>Tools</gui> value reports how many tool calls have completed and how many are running. The <gui>Context used</gui> meter reports prompt-context tokens used against the active model's context limit and the percentage used. When the limit is not known it shows <gui>Unavailable</gui> with an empty meter. Generated output and reasoning tokens do not count toward this occupancy.</p>
+  <p>The status area is the persistent strip at the bottom of the main window. It reports live state for the selected agent and organizes its information into three groups. Its text values are read-only; select one with the mouse or keyboard to copy it, and hover over a value to see its full-value tooltip.</p>
+  <section id="status">
+    <title>Status and context</title>
+    <p>The <gui>Status</gui> field shows the selected agent's latest lifecycle message on a single line. It is read-only but selectable, so you can copy the message. Its full-value tooltip shows the complete text when the message is wider than the field. Only the latest message is shown; earlier lifecycle messages are not kept in the status area. Errors and warnings still appear in the conversation.</p>
+    <p>The <gui>Tools</gui> value reports how many tool calls have completed and how many are running. The <gui>Context used</gui> meter reports prompt-context tokens used against the active model's context limit and the percentage used; the token counts and percentage are displayed inside the meter. When the limit is not known it shows <gui>Unavailable</gui> with an empty meter. Generated output and reasoning tokens do not count toward this occupancy.</p>
   </section>
   <section id="model">
     <title>Model and Settings</title>
@@ -22,7 +22,7 @@
   </section>
   <section id="scope">
     <title>Selected agent and wrapping</title>
-    <p>Status, activity, tool counts, and context occupancy belong to the selected agent. Selecting another agent in the <gui>Agents Window</gui> shows that agent's live status. Replaying or clearing a conversation does not replace the selected agent's status.</p>
-    <p>In a narrow window the groups wrap onto additional lines so that fields stay visible. Step and turn summary rows inside the conversation are historical metadata for completed assistant or tool steps; they are not live progress indicators.</p>
+    <p>The Status message, tool counts, and context occupancy belong to the selected agent. Selecting another agent in the <gui>Agents Window</gui> shows that agent's live status. Replaying or clearing a conversation does not replace the selected agent's status.</p>
+    <p>In a narrow window the groups wrap onto additional lines so that fields stay visible. The Status field remains a single line; hover over it to see its full value. Step and turn summary rows inside the conversation are historical metadata for completed assistant or tool steps; they are not live progress indicators.</p>
   </section>
 </page>

@@ -31,23 +31,6 @@ package body Coyote_App.Frontend.GUI.Testing is
       return To_String (F.Displayed_Status);
    end Status_Text;
 
-   function Status_Buffer_Text
-     (F : Coyote_App.Frontend.GUI.Instance) return String
-   is
-      Start_Iter : Gtk.Text_Iter.Gtk_Text_Iter;
-      End_Iter   : Gtk.Text_Iter.Gtk_Text_Iter;
-   begin
-      F.Status_Buffer.Get_Start_Iter (Start_Iter);
-      F.Status_Buffer.Get_End_Iter (End_Iter);
-      return F.Status_Buffer.Get_Text (Start_Iter, End_Iter);
-   end Status_Buffer_Text;
-
-   function Status_View_Editable
-     (F : Coyote_App.Frontend.GUI.Instance) return Boolean is
-   begin
-      return F.Status_View.Get_Editable;
-   end Status_View_Editable;
-
    function Status_Fields_Read_Only
      (F : Coyote_App.Frontend.GUI.Instance) return Boolean
    is
@@ -126,7 +109,7 @@ package body Coyote_App.Frontend.GUI.Testing is
    function Context_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String is
    begin
-      return F.Context_Progress.Get_Text;
+      return F.Context_Readout.Get_Text;
    end Context_Text;
 
    function Context_Tooltip_Text
@@ -254,20 +237,11 @@ package body Coyote_App.Frontend.GUI.Testing is
       return Session;
    end Status_Session_Group;
 
-   function Status_View
-     (F : Coyote_App.Frontend.GUI.Instance)
-      return Gtk.Text_View.Gtk_Text_View
-   is
+   function Status_Entry
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.GEntry.Gtk_Entry is
    begin
-      return F.Status_View;
-   end Status_View;
-
-   function Status_Scroll
-     (F : Coyote_App.Frontend.GUI.Instance)
-      return Gtk.Scrolled_Window.Gtk_Scrolled_Window is
-   begin
-      return F.Status_Scroll;
-   end Status_Scroll;
+      return F.Footer_Fields (Lifecycle_Status);
+   end Status_Entry;
 
    function Context_Progress
      (F : Coyote_App.Frontend.GUI.Instance)
@@ -276,6 +250,12 @@ package body Coyote_App.Frontend.GUI.Testing is
    begin
       return F.Context_Progress;
    end Context_Progress;
+
+   function Context_Readout
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label is
+   begin
+      return F.Context_Readout;
+   end Context_Readout;
 
    function Conversation_Prompt_Separator
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Separator.Gtk_Separator
