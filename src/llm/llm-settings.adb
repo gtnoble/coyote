@@ -311,6 +311,9 @@ package body LLM.Settings is
          Default_Subagent_Model          =>
            To_Unbounded_String
              (Get_String_Field (Root, "defaultSubagentModel")),
+         Default_Subagent_Thinking       =>
+           To_Unbounded_String
+             (Get_String_Field (Root, "defaultSubagentThinkingLevel")),
          Max_Recursion_Depth             =>
            Get_Natural_Field (Root, "maxRecursionDepth", 1),
          Shell_Termination_Grace_Seconds =>
@@ -437,7 +440,8 @@ package body LLM.Settings is
         LLM.Compaction.Default_Threshold_Percent;
       Skill_Paths : String_Vectors.Vector := String_Vectors.Empty_Vector;
       Termination_Grace_Seconds : Natural := Default_Termination_Grace_Seconds;
-      Low_Speed_Time_Seconds : Natural := Default_Low_Speed_Time_Seconds)
+      Low_Speed_Time_Seconds : Natural := Default_Low_Speed_Time_Seconds;
+      Subagent_Think_Level : String := "")
    is
       Path     : constant String                   := Settings_Path;
       Existing : constant GNATCOLL.JSON.JSON_Value := Load_Json_File (Path);
@@ -484,6 +488,13 @@ package body LLM.Settings is
          Root.Set_Field ("defaultSubagentModel", Subagent_Model);
       else
          Root.Unset_Field ("defaultSubagentModel");
+      end if;
+
+      if Subagent_Think_Level'Length > 0 then
+         Root.Set_Field
+           ("defaultSubagentThinkingLevel", Subagent_Think_Level);
+      else
+         Root.Unset_Field ("defaultSubagentThinkingLevel");
       end if;
 
       Root.Set_Field ("maxRecursionDepth", Long_Integer (Max_Recursion_Depth));

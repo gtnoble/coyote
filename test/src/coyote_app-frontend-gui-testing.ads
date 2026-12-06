@@ -45,6 +45,9 @@ package Coyote_App.Frontend.GUI.Testing is
    function Subagent_Model_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 
+   function Subagent_Thinking_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
    function Thinking_Level_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 

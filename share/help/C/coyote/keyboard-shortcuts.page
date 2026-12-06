@@ -28,8 +28,7 @@
       <item><title><key>Return</key> or <key>Ctrl</key>+<key>Return</key></title><p>Send the prompt to the selected live agent; while that agent is active, this may be a steering message. Keypad Enter is also accepted.</p></item>
       <item><title><key>Ctrl</key>+<key>Shift</key>+<key>P</key></title><p>Pause the session.</p></item>
       <item><title><key>Ctrl</key>+<key>R</key></title><p>Resume the session.</p></item>
-      <item><title><key>Ctrl</key>+<key>M</key></title><p>Change the model.</p></item>
-      <item><title><key>Ctrl</key>+<key>1</key> … <key>Ctrl</key>+<key>6</key></title><p>Set thinking level Off through X-High.</p></item>
+      <item><title><key>Ctrl</key>+<key>M</key></title><p>Open the shared model picker to change the current session's model and thinking level. Choose a row and thinking level, then activate <gui>Select</gui>.</p></item>
       <item><title><key>Ctrl</key>+<key>Shift</key>+<key>S</key></title><p>Choose a sandbox profile for the active session using the quick chooser. Use Options → Sandbox Profiles... to edit multiple profile drafts and save or cancel them together; Rename and Delete are not provided there.</p></item>
       <item><title><key>Ctrl</key>+<key>Shift</key>+<key>C</key></title><p>Compact context.</p></item>
       <item><title><key>Ctrl</key>+<key>Shift</key>+<key>I</key></title><p>Show session stats.</p></item>
@@ -58,8 +57,8 @@
   </section>
   <section id="dialogs">
     <title>Dialogs and support windows</title>
-    <p>Open Session and Sandbox Profile select their first available row and accept the selected row with Enter, keypad Enter, Space, or row activation. Change Model selects the first visible model; its search field receives initial focus, and Escape clears a non-empty query before cancelling an empty-query dialog.</p>
-    <p>Preferences gives initial focus to Default model and uses Save as the default response. Its labels expose mnemonics for the editable controls; Escape cancels.</p>
+    <p>Open Session and Sandbox Profile select their first available row and accept the selected row with Enter, keypad Enter, Space, or row activation. Change Model is the shared model picker: its search field receives initial focus, it selects the first visible model, and it commits only when <gui>Select</gui> is activated. Escape clears a non-empty query before cancelling an empty-query dialog.</p>
+    <p>Preferences gives initial focus to the Default model picker button and uses Save as the default response. Its two model-picker buttons change draft model and thinking choices only; Save applies them, and Cancel discards them. Its labels expose mnemonics for the editable controls; Escape cancels.</p>
     <p>Open Tool Call Details from a tool card's View Details action. It is a modeless window for inspecting that call's captured arguments and result. File → Close or Ctrl+W closes the inspector; Escape also closes it. Ctrl+W closes other support windows; Escape closes or hides them. Visible Close and Help actions remain available in the Tool Call Details window, and its menus provide Close, Copy, Select All, and Help.</p>
   </section>
 </page>

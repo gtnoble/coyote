@@ -20,6 +20,12 @@ package LLM_Agent_Tests is
      (T : in out Test);
    procedure Test_Create_Without_Model_Spec_Uses_Settings_Default
      (T : in out Test);
+   procedure Test_Thinking_Canonical_Images (T : in out Test);
+   procedure Test_Effective_Subagent_Thinking_Resolution (T : in out Test);
+   procedure Test_Create_Thinking_Resolution (T : in out Test);
+   procedure Test_Create_Records_Resolved_Thinking_In_Header
+     (T : in out Test);
+   procedure Test_Request_Carries_Resolved_Thinking (T : in out Test);
    --  The ephemeral COYOTE_SUBAGENT_MODEL override outranks the
    --  persistent subagent default but not an explicit model; non-
    --  subagent sessions ignore it entirely.

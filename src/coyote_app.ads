@@ -241,10 +241,10 @@ package Coyote_App is
 
    --  ── Subagent_Model_Override ──────────────────────────────────────────
    --
-   --  Runtime-only ephemeral subagent model override used by
+   --  Runtime-only ephemeral subagent overrides used by
    --  subsequently launched subagents of this GUI coordinator instance.
    --  Empty means no override: children fall back to the persistent
-   --  subagent default and then the ordinary default-model rules.  The
+   --  subagent defaults and then the ordinary fallback rules. The
    --  object is process-scoped: it survives File → New Session and is
    --  never written to ~/.coyote/settings.json.
 
@@ -252,13 +252,15 @@ package Coyote_App is
 
       --  Return the current override ("" when unset).
       function Current return String;
+      function Current_Thinking return String;
 
-      --  Set the override; an empty string clears it.
-      procedure Set (Spec : String);
+      --  Set or independently clear the overrides.
+      procedure Set (Spec : String; Thinking : String := "");
 
    private
       P_Spec : Ada.Strings.Unbounded.Unbounded_String :=
         Ada.Strings.Unbounded.Null_Unbounded_String;
+      P_Thinking : Ada.Strings.Unbounded.Unbounded_String;
    end Subagent_Model_Override;
 
    --  Package-wide coordinator subagent-model override.

@@ -23,6 +23,7 @@ with LLM.System_Prompt;
 with LLM.Types;
 with LLM.User_Images;
 with LLM.Model_Registry;
+with LLM.Providers;
 with Coyote_Canvas.Import_Service;
 with Coyote_Canvas.Composite;
 with Coyote_Canvas.Revisions;
@@ -248,7 +249,8 @@ package body LLM_Agent_Tests is
       Default_Model     : String := "";
       Default_Thinking  : String := "";
       Subagent_Provider : String := "";
-      Subagent_Model    : String := "")
+      Subagent_Model    : String := "";
+      Subagent_Thinking : String := "")
    is
    begin
       Write_File
@@ -257,8 +259,22 @@ package body LLM_Agent_Tests is
          & """,""defaultModel"":""" & Default_Model
          & """,""defaultThinkingLevel"":""" & Default_Thinking
          & """,""defaultSubagentProvider"":""" & Subagent_Provider
-         & """,""defaultSubagentModel"":""" & Subagent_Model & """}");
+         & """,""defaultSubagentModel"":""" & Subagent_Model
+         & """,""defaultSubagentThinkingLevel"":""" & Subagent_Thinking
+         & """}");
    end Write_Settings_File;
+
+   function First_Line (Path : String) return String is
+      Content : constant String := Read_File (Path);
+      Lf      : constant Natural :=
+        Ada.Strings.Fixed.Index (Content, String'(1 => ASCII.LF));
+   begin
+      if Lf = 0 then
+         return Content;
+      end if;
+
+      return Content (Content'First .. Lf - 1);
+   end First_Line;
 
    procedure Write_OpenRouter_Models_File (Home : String; Api_Key : String) is
    begin
@@ -8282,6 +8298,553 @@ package body LLM_Agent_Tests is
          raise;
    end Test_Stop_While_Paused;
 
+   --  ── Thinking resolution ───────────────────────────────────────────────
+
+   procedure Test_Thinking_Canonical_Images (T : in out Test) is
+      pragma Unreferenced (T);
+      use type LLM.Providers.Thinking_Level;
+   begin
+      Assert
+        (LLM.Agent.Thinking_Image (LLM.Providers.Off) = "off",
+         "Off should render as off");
+      Assert
+        (LLM.Agent.Thinking_Image (LLM.Providers.Minimal) = "minimal",
+         "Minimal should render as minimal");
+      Assert
+        (LLM.Agent.Thinking_Image (LLM.Providers.Low) = "low",
+         "Low should render as low");
+      Assert
+        (LLM.Agent.Thinking_Image (LLM.Providers.Medium) = "medium",
+         "Medium should render as medium");
+      Assert
+        (LLM.Agent.Thinking_Image (LLM.Providers.High) = "high",
+         "High should render as high");
+      Assert
+        (LLM.Agent.Thinking_Image (LLM.Providers.X_High) = "xhigh",
+         "X_High should render as xhigh");
+
+      Assert
+        (LLM.Agent.Thinking_From_String ("OFF") = LLM.Providers.Off,
+         "parse should accept case-insensitive off");
+      Assert
+        (LLM.Agent.Thinking_From_String ("minimal")
+         = LLM.Providers.Minimal,
+         "parse should accept minimal");
+      Assert
+        (LLM.Agent.Thinking_From_String ("xhigh")
+         = LLM.Providers.X_High,
+         "parse should accept xhigh");
+      Assert
+        (LLM.Agent.Thinking_From_String ("x_high")
+         = LLM.Providers.X_High,
+         "parse should accept x_high");
+      Assert
+        (LLM.Agent.Thinking_From_String ("unsupported")
+         = LLM.Providers.Off,
+         "unknown images should parse as Off");
+      Assert
+        (LLM.Agent.Thinking_From_String ("") = LLM.Providers.Off,
+         "empty images should parse as Off");
+   end Test_Thinking_Canonical_Images;
+
+   procedure Test_Effective_Subagent_Thinking_Resolution
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+
+      Home : constant String :=
+        "/tmp/coyote_llm_agent_subagent_thinking_resolution";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Env_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Old_Env : constant String :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_SUBAGENT_THINKING_LEVEL", "");
+   begin
+      Prepare_Test_Home (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Clear
+        ("COYOTE_SUBAGENT_THINKING_LEVEL");
+
+      Write_Settings_File
+        (Home              => Home,
+         Default_Thinking  => "low",
+         Subagent_Thinking => "medium");
+      Assert
+        (LLM.Agent.Effective_Subagent_Thinking ("high") = "medium",
+         "settings subagent default should outrank the parent");
+
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "xhigh");
+      Assert
+        (LLM.Agent.Effective_Subagent_Thinking ("low") = "xhigh",
+         "subagent environment override should outrank settings");
+
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "OFF");
+      Assert
+        (LLM.Agent.Effective_Subagent_Thinking ("high") = "off",
+         "an explicit Off environment override should be honoured");
+
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "bogus");
+      Assert
+        (LLM.Agent.Effective_Subagent_Thinking ("high") = "medium",
+         "an invalid environment override should fall through");
+
+      Ada.Environment_Variables.Clear
+        ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Write_Settings_File
+        (Home              => Home,
+         Default_Thinking  => "low",
+         Subagent_Thinking => "bogus");
+      Assert
+        (LLM.Agent.Effective_Subagent_Thinking ("XHIGH") = "xhigh",
+         "an invalid settings default should fall through to the parent");
+
+      Write_Settings_File
+        (Home             => Home,
+         Default_Thinking => "high");
+      Assert
+        (LLM.Agent.Effective_Subagent_Thinking ("") = "off",
+         "the ordinary default thinking should not seed subagents");
+      Assert
+        (LLM.Agent.Effective_Subagent_Thinking ("bogus") = "off",
+         "an invalid parent with no other source should resolve to off");
+
+      Restore_Env
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", Env_Was_Set, Old_Env);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env
+           ("COYOTE_SUBAGENT_THINKING_LEVEL", Env_Was_Set, Old_Env);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Effective_Subagent_Thinking_Resolution;
+
+   procedure Test_Create_Thinking_Resolution (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home : constant String :=
+        "/tmp/coyote_llm_agent_create_thinking";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Think_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_THINKING_LEVEL");
+      Old_Think : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_THINKING_LEVEL", "");
+      Sub_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Old_Sub : constant String :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_SUBAGENT_THINKING_LEVEL", "");
+      Refresh_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH");
+      Old_Refresh : constant String :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "");
+      No_Session_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_NO_SESSION");
+      Old_No_Session : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_NO_SESSION", "");
+
+      procedure Create_And_Expect
+        (Expected    : String;
+         As_Subagent : Boolean)
+      is
+         S : LLM.Agent.Session;
+      begin
+         LLM.Agent.Create
+           (S          => S,
+            Model_Spec => "openrouter/test/default-model",
+            No_Tools   => True,
+            Subagent   => As_Subagent);
+         Assert
+           (LLM.Agent.Current_Thinking (S) = Expected,
+            "expected " & Expected & ", got "
+            & LLM.Agent.Current_Thinking (S));
+      end Create_And_Expect;
+   begin
+      Prepare_Test_Home (Home);
+      Write_Settings_File
+        (Home             => Home,
+         Default_Provider => "openrouter",
+         Default_Model    => "test/default-model",
+         Default_Thinking => "low");
+      Write_OpenRouter_Models_File (Home, "settings-key");
+      Write_Minimal_OpenRouter_Cache
+        (Home => Home, Model_Id => "test/default-model");
+
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set
+        ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "1");
+      Ada.Environment_Variables.Clear ("COYOTE_NO_SESSION");
+      Ada.Environment_Variables.Clear
+        ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Ada.Environment_Variables.Set ("COYOTE_THINKING_LEVEL", "high");
+
+      Create_And_Expect ("low", False);
+
+      Create_And_Expect ("high", True);
+
+      Write_Settings_File
+        (Home              => Home,
+         Default_Provider  => "openrouter",
+         Default_Model     => "test/default-model",
+         Default_Thinking  => "low",
+         Subagent_Thinking => "medium");
+      Create_And_Expect ("medium", True);
+
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "xhigh");
+      Create_And_Expect ("xhigh", True);
+
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "off");
+      Create_And_Expect ("off", True);
+
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "bogus");
+      Create_And_Expect ("medium", True);
+
+      Ada.Environment_Variables.Clear
+        ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Ada.Environment_Variables.Clear ("COYOTE_THINKING_LEVEL");
+      Write_Settings_File
+        (Home             => Home,
+         Default_Provider => "openrouter",
+         Default_Model    => "test/default-model",
+         Default_Thinking => "bogus");
+      Create_And_Expect ("off", True);
+      Create_And_Expect ("off", False);
+
+      Restore_Env ("COYOTE_NO_SESSION", No_Session_Was_Set, Old_No_Session);
+      Restore_Env
+        ("COYOTE_TEST_NO_CATALOGUE_REFRESH", Refresh_Was_Set, Old_Refresh);
+      Restore_Env
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", Sub_Was_Set, Old_Sub);
+      Restore_Env ("COYOTE_THINKING_LEVEL", Think_Was_Set, Old_Think);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("COYOTE_NO_SESSION", No_Session_Was_Set, Old_No_Session);
+         Restore_Env
+           ("COYOTE_TEST_NO_CATALOGUE_REFRESH", Refresh_Was_Set, Old_Refresh);
+         Restore_Env
+           ("COYOTE_SUBAGENT_THINKING_LEVEL", Sub_Was_Set, Old_Sub);
+         Restore_Env ("COYOTE_THINKING_LEVEL", Think_Was_Set, Old_Think);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Create_Thinking_Resolution;
+
+   procedure Test_Create_Records_Resolved_Thinking_In_Header
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+
+      Home : constant String :=
+        "/tmp/coyote_llm_agent_create_thinking_header";
+      Root_Session : LLM.Agent.Session;
+      Child_Session : LLM.Agent.Session;
+      Inherited_Session : LLM.Agent.Session;
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Think_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_THINKING_LEVEL");
+      Old_Think : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_THINKING_LEVEL", "");
+      Sub_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Old_Sub : constant String :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_SUBAGENT_THINKING_LEVEL", "");
+      Refresh_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH");
+      Old_Refresh : constant String :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "");
+      No_Session_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_NO_SESSION");
+      Old_No_Session : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_NO_SESSION", "");
+
+      function Header_Thinking (Session_Id : String) return String is
+         Parsed : constant GNATCOLL.JSON.Read_Result :=
+           GNATCOLL.JSON.Read
+             (First_Line
+                (LLM.Session_Store.Session_File_Path (Session_Id)));
+         Header : constant GNATCOLL.JSON.JSON_Value := Parsed.Value;
+      begin
+         if not Parsed.Success
+           or else not Header.Has_Field ("thinkingLevel")
+         then
+            return "";
+         end if;
+
+         return Header.Get ("thinkingLevel").Get;
+      end Header_Thinking;
+   begin
+      Prepare_Test_Home (Home);
+      Write_Settings_File
+        (Home             => Home,
+         Default_Provider => "openrouter",
+         Default_Model    => "test/default-model",
+         Default_Thinking => "low");
+      Write_OpenRouter_Models_File (Home, "settings-key");
+      Write_Minimal_OpenRouter_Cache
+        (Home => Home, Model_Id => "test/default-model");
+
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set
+        ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "1");
+      Ada.Environment_Variables.Clear ("COYOTE_NO_SESSION");
+      Ada.Environment_Variables.Clear
+        ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Ada.Environment_Variables.Set ("COYOTE_THINKING_LEVEL", "high");
+
+      LLM.Agent.Create
+        (S          => Root_Session,
+         Model_Spec => "openrouter/test/default-model",
+         No_Tools   => True);
+      Assert
+        (LLM.Agent.Current_Thinking (Root_Session) = "low",
+         "non-subagent Create should use the settings thinking level");
+      Assert
+        (Header_Thinking (LLM.Agent.Session_Id (Root_Session)) = "low",
+         "header should record the resolved non-subagent level, not the"
+         & " inherited environment");
+
+      Write_Settings_File
+        (Home              => Home,
+         Default_Provider  => "openrouter",
+         Default_Model     => "test/default-model",
+         Default_Thinking  => "low",
+         Subagent_Thinking => "minimal");
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "off");
+      LLM.Agent.Create
+        (S          => Child_Session,
+         Model_Spec => "openrouter/test/default-model",
+         No_Tools   => True,
+         Subagent   => True);
+      Assert
+        (LLM.Agent.Current_Thinking (Child_Session) = "off",
+         "explicit Off should win over settings and the parent");
+      Assert
+        (Header_Thinking (LLM.Agent.Session_Id (Child_Session)) = "off",
+         "header should record an explicit Off instead of the inherited"
+         & " environment value");
+
+      Ada.Environment_Variables.Clear
+        ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Write_Settings_File
+        (Home             => Home,
+         Default_Provider => "openrouter",
+         Default_Model    => "test/default-model",
+         Default_Thinking => "low");
+      Ada.Environment_Variables.Set ("COYOTE_THINKING_LEVEL", "medium");
+      LLM.Agent.Create
+        (S          => Inherited_Session,
+         Model_Spec => "openrouter/test/default-model",
+         No_Tools   => True,
+         Subagent   => True);
+      Assert
+        (LLM.Agent.Current_Thinking (Inherited_Session) = "medium",
+         "subagent Create should inherit a valid parent level");
+      Assert
+        (Header_Thinking
+           (LLM.Agent.Session_Id (Inherited_Session)) = "medium",
+         "header should record the resolved inherited level");
+
+      Restore_Env ("COYOTE_NO_SESSION", No_Session_Was_Set, Old_No_Session);
+      Restore_Env
+        ("COYOTE_TEST_NO_CATALOGUE_REFRESH", Refresh_Was_Set, Old_Refresh);
+      Restore_Env
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", Sub_Was_Set, Old_Sub);
+      Restore_Env ("COYOTE_THINKING_LEVEL", Think_Was_Set, Old_Think);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("COYOTE_NO_SESSION", No_Session_Was_Set, Old_No_Session);
+         Restore_Env
+           ("COYOTE_TEST_NO_CATALOGUE_REFRESH", Refresh_Was_Set, Old_Refresh);
+         Restore_Env
+           ("COYOTE_SUBAGENT_THINKING_LEVEL", Sub_Was_Set, Old_Sub);
+         Restore_Env ("COYOTE_THINKING_LEVEL", Think_Was_Set, Old_Think);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Create_Records_Resolved_Thinking_In_Header;
+
+   procedure Test_Request_Carries_Resolved_Thinking (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Home : constant String :=
+        "/tmp/coyote_llm_agent_request_thinking";
+      Port : constant Positive := 19_131;
+      Agent_Session : LLM.Agent.Session;
+      Captured_Path : constant String := Home & "/captured_request.json";
+      Saw_Request   : Boolean := False;
+      Server_Stopped : Boolean := False;
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Url_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_OLLAMA_BASE_URL");
+      Old_Url : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_OLLAMA_BASE_URL", "");
+      Key_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("OLLAMA_API_KEY");
+      Old_Key : constant String :=
+        Ada.Environment_Variables.Value ("OLLAMA_API_KEY", "");
+      Sub_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_SUBAGENT_THINKING_LEVEL");
+      Old_Sub : constant String :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_SUBAGENT_THINKING_LEVEL", "");
+      Refresh_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH");
+      Old_Refresh : constant String :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "");
+      No_Session_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("COYOTE_NO_SESSION");
+      Old_No_Session : constant String :=
+        Ada.Environment_Variables.Value ("COYOTE_NO_SESSION", "");
+
+      procedure Ignore_Event (E : LLM.Events.Agent_Event'Class) is
+         pragma Unreferenced (E);
+      begin
+         null;
+      end Ignore_Event;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request;
+         Res : out Test_HTTP_Server.Response)
+      is
+         Path : constant String := To_String (Req.Path);
+      begin
+         if Path = "/v1/responses" then
+            Saw_Request := True;
+            Write_File (Captured_Path, To_String (Req.Body_Data));
+            Res.Status := 200;
+            Add_SSE_Header (Res);
+            Append (Res.Body_Data, Text_SSE_Payload ("captured", 8, 4));
+         else
+            Res.Status := 404;
+         end if;
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server
+        (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OLLAMA_API_KEY", "ollama-test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OLLAMA_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port) & "/v1/");
+      Ada.Environment_Variables.Set
+        ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "1");
+      Ada.Environment_Variables.Clear ("COYOTE_NO_SESSION");
+      Ada.Environment_Variables.Set
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", "high");
+
+      LLM.Agent.Create
+        (S          => Agent_Session,
+         Model_Spec => "ollama/test-model",
+         No_Tools   => True,
+         Subagent   => True);
+      Assert
+        (LLM.Agent.Current_Thinking (Agent_Session) = "high",
+         "Create should resolve the subagent thinking override");
+
+      Srv.Bind (Port);
+
+      LLM.Agent.Run_Prompt
+        (S        => Agent_Session,
+         Prompt   => "Capture the reasoning request",
+         On_Event => Ignore_Event'Access);
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert (Saw_Request, "the provider request should be captured");
+      declare
+         Parsed : constant GNATCOLL.JSON.Read_Result :=
+           GNATCOLL.JSON.Read (Read_File (Captured_Path));
+      begin
+         Assert (Parsed.Success, "captured request should parse as JSON");
+         declare
+            Request : constant GNATCOLL.JSON.JSON_Value := Parsed.Value;
+         begin
+            Assert
+              (Request.Has_Field ("reasoning"),
+               "resolved thinking should reach the request");
+            declare
+               Reasoning : constant GNATCOLL.JSON.JSON_Value :=
+                 Request.Get ("reasoning");
+            begin
+               Assert
+                 (Reasoning.Has_Field ("effort")
+                  and then String'(Reasoning.Get ("effort").Get) = "high",
+                  "request reasoning effort should match the resolved level");
+            end;
+         end;
+      end;
+
+      Restore_Env ("COYOTE_NO_SESSION", No_Session_Was_Set, Old_No_Session);
+      Restore_Env
+        ("COYOTE_TEST_NO_CATALOGUE_REFRESH", Refresh_Was_Set, Old_Refresh);
+      Restore_Env
+        ("COYOTE_SUBAGENT_THINKING_LEVEL", Sub_Was_Set, Old_Sub);
+      Restore_Env ("OLLAMA_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("COYOTE_OLLAMA_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env ("COYOTE_NO_SESSION", No_Session_Was_Set, Old_No_Session);
+         Restore_Env
+           ("COYOTE_TEST_NO_CATALOGUE_REFRESH", Refresh_Was_Set, Old_Refresh);
+         Restore_Env
+           ("COYOTE_SUBAGENT_THINKING_LEVEL", Sub_Was_Set, Old_Sub);
+         Restore_Env ("OLLAMA_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("COYOTE_OLLAMA_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Request_Carries_Resolved_Thinking;
+
    --  ── Sandbox ──────────────────────────────────────────────────────────
 
    procedure Test_Sandbox_Set_And_Get (T : in out Test) is
@@ -9264,6 +9827,28 @@ package body LLM_Agent_Tests is
         (LLM_Agent_Caller.Create
            ("LLM.Agent ephemeral COYOTE_SUBAGENT_MODEL override precedence",
             LLM_Agent_Tests.Test_Subagent_Model_Env_Override'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent thinking images canonicalise including Off",
+            LLM_Agent_Tests.Test_Thinking_Canonical_Images'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent subagent thinking resolution precedence",
+            LLM_Agent_Tests.Test_Effective_Subagent_Thinking_Resolution'
+              Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent Create resolves subagent and root thinking",
+            LLM_Agent_Tests.Test_Create_Thinking_Resolution'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent session header records resolved thinking",
+            LLM_Agent_Tests.Test_Create_Records_Resolved_Thinking_In_Header'
+              Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent request carries the resolved thinking level",
+            LLM_Agent_Tests.Test_Request_Carries_Resolved_Thinking'Access));
       Result.Add_Test
         (LLM_Agent_Caller.Create
            ("LLM.Agent memory enabled by COYOTE_ENABLE_MEMORY=1",

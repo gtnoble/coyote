@@ -41,6 +41,14 @@ package LLM.Agent is
    --  COYOTE_SUBAGENT_MODEL environment value (the GUI's ephemeral
    --  coordinator override) is selected before the persistent subagent
    --  default from ~/.coyote/settings.json.
+   --
+   --  Thinking is resolved at Create time.  A non-subagent session uses
+   --  defaultThinkingLevel from settings.json.  A subagent resolves
+   --  COYOTE_SUBAGENT_THINKING_LEVEL, then defaultSubagentThinkingLevel,
+   --  then a valid inherited COYOTE_THINKING_LEVEL (falling back to
+   --  defaultThinkingLevel), then Off.  The resolved level is recorded in
+   --  the header of a newly created session.
+   --
    --  Canvas_Attachments indicates that the GUI root can receive drawings.
    procedure Create
      (S             :    out Session;
@@ -142,6 +150,32 @@ package LLM.Agent is
    --  Change the requested thinking level for subsequent prompts.
    procedure Set_Thinking
      (S : in out Session; Level : LLM.Providers.Thinking_Level);
+
+   --  Return the active thinking level as its canonical lower-case image,
+   --  including "off".
+   function Current_Thinking (S : Session) return String;
+
+   --  Parse a case-insensitive thinking-level image.  Recognised values
+   --  are "off", "minimal", "low", "medium", "high", "xhigh", and
+   --  "x_high"; any other value, including "", yields Off.
+   function Thinking_From_String
+     (Text : String) return LLM.Providers.Thinking_Level;
+
+   --  Return the canonical lower-case image for Level, including "off".
+   function Thinking_Image
+     (Level : LLM.Providers.Thinking_Level) return String;
+
+   --  Return a canonical thinking level, or "" for unrecognised input.
+   function Canonical_Thinking (Text : String) return String;
+
+   --  Resolve the initial thinking level for a subagent and return its
+   --  canonical image.  Precedence:
+   --    1. a valid non-empty COYOTE_SUBAGENT_THINKING_LEVEL value;
+   --    2. a valid non-empty defaultSubagentThinkingLevel setting;
+   --    3. Parent_Thinking when it is a valid level;
+   --    4. "off".
+   function Effective_Subagent_Thinking
+     (Parent_Thinking : String) return String;
 
    --  Change the sandbox profile for shell tool commands.
    --  Pass "" to disable sandboxing.

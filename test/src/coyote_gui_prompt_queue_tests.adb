@@ -25,6 +25,7 @@ package body Coyote_GUI_Prompt_Queue_Tests is
             (Provider                  => To_Unbounded_String ("openrouter"),
              Model_Id                  => To_Unbounded_String ("test/model"),
              Thinking                  => LLM.Providers.High,
+             Subagent_Thinking         => To_Unbounded_String ("off"),
              Sandbox                   => To_Unbounded_String ("restricted"),
              Subagent_Provider         => To_Unbounded_String ("openrouter"),
              Subagent_Model => To_Unbounded_String ("test/fast-model"),
@@ -59,6 +60,8 @@ package body Coyote_GUI_Prompt_Queue_Tests is
       Assert
         (To_String (Got.Preferences.Subagent_Model) = "test/fast-model",
          "subagent model should survive queue transport");
+      Assert (To_String (Got.Preferences.Subagent_Thinking) = "off",
+              "explicit Off should survive as a saved subagent default");
       Assert
         (Got.Preferences.Max_Recursion_Depth = 3,
          "recursion depth should survive queue transport");
@@ -89,6 +92,7 @@ package body Coyote_GUI_Prompt_Queue_Tests is
                (Provider                  => Null_Unbounded_String,
                 Model_Id                  => Null_Unbounded_String,
                 Thinking                  => LLM.Providers.Off,
+                Subagent_Thinking         => Null_Unbounded_String,
                 Sandbox                   => Null_Unbounded_String,
                 Subagent_Provider         => Null_Unbounded_String,
                 Subagent_Model            => Null_Unbounded_String,
@@ -119,6 +123,7 @@ package body Coyote_GUI_Prompt_Queue_Tests is
             (Provider                  => Null_Unbounded_String,
              Model_Id                  => Null_Unbounded_String,
              Thinking                  => LLM.Providers.Off,
+             Subagent_Thinking         => Null_Unbounded_String,
              Sandbox                   => Null_Unbounded_String,
              Subagent_Provider         => Null_Unbounded_String,
              Subagent_Model            => Null_Unbounded_String,
@@ -270,7 +275,8 @@ package body Coyote_GUI_Prompt_Queue_Tests is
         ((Kind            => Set_Subagent_Model,
           Target_Agent_Id => To_Unbounded_String ("root"),
           Override_Spec   =>
-            To_Unbounded_String ("openrouter/anthropic/claude-haiku")));
+            To_Unbounded_String ("openrouter/anthropic/claude-haiku"),
+          Override_Thinking => Null_Unbounded_String));
       Queue.Dequeue (Got);
       Assert
         (Got.Kind = Set_Subagent_Model,
@@ -281,11 +287,14 @@ package body Coyote_GUI_Prompt_Queue_Tests is
       Assert
         (To_String (Got.Override_Spec) = "openrouter/anthropic/claude-haiku",
          "override spec should survive queue transport");
+      Assert (Length (Got.Override_Thinking) = 0,
+              "the model override can inherit thinking");
 
       Queue.Enqueue
         ((Kind            => Set_Subagent_Model,
           Target_Agent_Id => Null_Unbounded_String,
-          Override_Spec   => Null_Unbounded_String));
+          Override_Spec     => Null_Unbounded_String,
+          Override_Thinking => To_Unbounded_String ("off")));
       Queue.Dequeue (Got);
       Assert
         (Got.Kind = Set_Subagent_Model,
@@ -293,6 +302,8 @@ package body Coyote_GUI_Prompt_Queue_Tests is
       Assert
         (Length (Got.Override_Spec) = 0,
          "empty override spec should represent an explicit clear");
+      Assert (To_String (Got.Override_Thinking) = "off",
+              "explicit Off can override a fallback model");
    end Test_Set_Subagent_Model_Round_Trips;
 
    procedure Test_Shutdown_Releases_Dequeue (T : in out Test) is

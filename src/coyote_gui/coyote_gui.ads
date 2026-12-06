@@ -156,6 +156,8 @@ package Coyote_GUI is
    --                        Text2 = action kind ("fork");
    --                        Text3 = action data JSON (uuid, turn, step, pid)
    --    Set_Status         Text = status bar text
+   --    Set_Subagent_Settings_Readout Text = model; Text2 = thinking
+   --                                  (with any override markers)
    --    Set_Status_Snapshot Text = lifecycle status text;
    --                       Snapshot = typed model/thinking/sandbox/cwd/
    --                       session/tool data (context stays separate)
@@ -234,7 +236,8 @@ package Coyote_GUI is
       Completion_Notification,
       Show_Detail,
       Model_Registry_Refreshed,
-      Set_Subagent_Model_Readout,      Rpc_Frame,
+      Set_Subagent_Settings_Readout,
+      Rpc_Frame,
       Steering_Result,
       Shutdown);
 

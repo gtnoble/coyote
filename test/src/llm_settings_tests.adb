@@ -980,6 +980,77 @@ package body LLM_Settings_Tests is
          raise;
    end Test_Save_Preferences_Preserves_And_Clears;
 
+   procedure Test_Subagent_Thinking_Load_And_Save (T : in out Test) is
+      pragma Unreferenced (T);
+      Home         : constant String  :=
+        "/tmp/coyote_llm_settings_test_subagent_thinking";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String  :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Loaded       : LLM.Settings.Settings;
+      Root         : GNATCOLL.JSON.JSON_Value;
+   begin
+      Cleanup_Test_Home (Home);
+      Ensure_Test_Home (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+
+      Write_File
+        (Home & "/.coyote/settings.json",
+         "{""defaultSubagentThinkingLevel"":""high""}");
+      Loaded := LLM.Settings.Load_Settings;
+      Assert
+        (To_String (Loaded.Default_Subagent_Thinking) = "high",
+         "defaultSubagentThinkingLevel should load from settings.json");
+
+      Write_File (Home & "/.coyote/settings.json", "{}");
+      Loaded := LLM.Settings.Load_Settings;
+      Assert
+        (To_String (Loaded.Default_Subagent_Thinking) = "",
+         "absent defaultSubagentThinkingLevel should be empty");
+
+      LLM.Settings.Save_Preferences
+        (Provider             => "",
+         Model_Id             => "",
+         Think_Level          => "",
+         Sandbox              => "",
+         Price_Display        => LLM.Settings.SI_Prefixes,
+         Subagent_Think_Level => "low");
+      Root := LLM.Settings.Load_Json_File (Home & "/.coyote/settings.json");
+      Assert
+        (Coyote_App.Utils.Get_String
+           (Root, "defaultSubagentThinkingLevel") = "low",
+         "Save_Preferences should write defaultSubagentThinkingLevel");
+      Loaded := LLM.Settings.Load_Settings;
+      Assert
+        (To_String (Loaded.Default_Subagent_Thinking) = "low",
+         "saved subagent thinking level should survive reload");
+
+      LLM.Settings.Save_Preferences
+        (Provider             => "",
+         Model_Id             => "",
+         Think_Level          => "",
+         Sandbox              => "",
+         Price_Display        => LLM.Settings.SI_Prefixes,
+         Subagent_Think_Level => "");
+      Root := LLM.Settings.Load_Json_File (Home & "/.coyote/settings.json");
+      Assert
+        (not Root.Has_Field ("defaultSubagentThinkingLevel"),
+         "empty Subagent_Think_Level should clear the persisted field");
+      Loaded := LLM.Settings.Load_Settings;
+      Assert
+        (To_String (Loaded.Default_Subagent_Thinking) = "",
+         "cleared subagent thinking level should load as empty");
+
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Subagent_Thinking_Load_And_Save;
+
    package LLM_Settings_Caller is new AUnit.Test_Caller
      (LLM_Settings_Tests.Test);
 
@@ -1062,6 +1133,10 @@ package body LLM_Settings_Tests is
         (LLM_Settings_Caller.Create
            ("LLM.Settings price display load, default, and save",
             LLM_Settings_Tests.Test_Price_Display_Load_And_Default'Access));
+      Result.Add_Test
+        (LLM_Settings_Caller.Create
+           ("LLM.Settings subagent thinking level load and save",
+            LLM_Settings_Tests.Test_Subagent_Thinking_Load_And_Save'Access));
 
       return Result;
    end Suite;

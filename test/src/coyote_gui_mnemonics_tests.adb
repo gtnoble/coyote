@@ -66,7 +66,6 @@ package body Coyote_GUI_Mnemonics_Tests is
       Sandbox_File        : Registry;
       Preferences_Context : Registry;
    begin
-      Reserve (Agent_Context, "_Thinking Level", "Agent menu");
       Reserve (Agent_Context, "Sess_ion Stats", "Agent menu");
       Reserve (Sandbox_File, "Cance_l", "Sandbox File menu");
       Reserve (Sandbox_File, "_Close", "Sandbox File menu");
@@ -74,7 +73,6 @@ package body Coyote_GUI_Mnemonics_Tests is
       Reserve (Preferences_Context, "_Cancel", "Preferences");
       Reserve (Preferences_Context, "_Default model:", "Preferences");
       Reserve (Preferences_Context, "Default subagent _model:", "Preferences");
-      Reserve (Preferences_Context, "_Thinking level:", "Preferences");
       Reserve (Preferences_Context, "Default sandbo_x:", "Preferences");
       Reserve (Preferences_Context, "_Price display:", "Preferences");
       Reserve

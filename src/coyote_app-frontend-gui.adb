@@ -89,7 +89,6 @@ with Gtk.Tree_Store;
 with Session_Lister;
 with GNATCOLL.JSON;
 with LLM.Agent;
-with LLM.Providers;
 with Coyote_App.Utils;
 with Coyote_Help;
 with Coyote_GUI.Footer_Group;
@@ -2683,11 +2682,11 @@ package body Coyote_App.Frontend.GUI is
             --  Live status is routed directly to its agent cache, not replayed.
             null;
 
-         when Set_Subagent_Model_Readout =>
+         when Set_Subagent_Settings_Readout =>
             Set_Footer_Value
-              (F.Footer_Fields (Subagent_Model), To_String (U.Text)
-               & (if U.Enabled and then Length (U.Text) > 0 then " (Override)"
-                  else ""));
+              (F.Footer_Fields (Subagent_Model), To_String (U.Text));
+            Set_Footer_Value
+              (F.Footer_Fields (Subagent_Thinking), To_String (U.Text2));
 
          when Set_Mode =>
             if Is_Local_Agent (F, To_String (U.Runtime_Agent_Id)) then
@@ -2918,7 +2917,7 @@ package body Coyote_App.Frontend.GUI is
       elsif U.Kind in Coyote_GUI.Reset_Agents | Coyote_GUI.Set_Session_Identity
         | Coyote_GUI.Resume_Canvas | Coyote_GUI.Canvas_Model
         | Coyote_GUI.Canvas_Prompt_Result | Coyote_GUI.Steering_Result
-        | Coyote_GUI.Set_Subagent_Model_Readout | Coyote_GUI.Shutdown
+        | Coyote_GUI.Set_Subagent_Settings_Readout | Coyote_GUI.Shutdown
       then
          --  Session boundaries and coordinator settings do not depend on
          --  agent selection and are not replayed with the conversation.
@@ -3832,19 +3831,31 @@ package body Coyote_App.Frontend.GUI is
       if Current_Frontend = null then
          return;
       end if;
-      Result :=
-        Coyote_GUI.Model_Picker.Choose
-          (Parent        => Current_Frontend.Win,
-           Models        => Models,
-           Price_Display => Settings_Value.Price_Display,
-           Initial_Spec  => "",
-           Refresh       => On_Model_Refresh_Requested'Access);
-      if Result.Status = Coyote_GUI.Model_Picker.Selected then
-         Current_Frontend.PQ.Enqueue
-           ((Set_Model,
-             Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-             Model_Spec      => Result.Model_Spec));
-      end if;
+      declare
+         F : Instance renames Current_Frontend.all;
+         Position : constant Agent_Status_Vectors.Extended_Index :=
+           Agent_Status_Index (F, To_String (F.Root_Agent_Id));
+         Snapshot : constant Coyote_GUI.Status_Snapshot :=
+           (if Position = Agent_Status_Vectors.No_Index then (others => <>)
+            else F.Agent_Statuses.Element (Position).Snapshot);
+      begin
+         Result :=
+           Coyote_GUI.Model_Picker.Choose
+             (Parent           => F.Win,
+              Models           => Models,
+              Price_Display    => Settings_Value.Price_Display,
+              Initial_Spec     => To_String (Snapshot.Current_Model),
+              Initial_Thinking => To_String (Snapshot.Thinking),
+              Refresh          => On_Model_Refresh_Requested'Access);
+         if Result.Status = Coyote_GUI.Model_Picker.Selected then
+            F.PQ.Enqueue
+              ((Kind            => Set_Model,
+                Target_Agent_Id => F.Root_Agent_Id,
+                Model_Spec      => Result.Model_Spec,
+                Level           => LLM.Agent.Thinking_From_String
+                  (To_String (Result.Thinking))));
+         end if;
+      end;
    end On_Change_Model_Activate;
 
    procedure On_Change_Subagent_Model_Activate
@@ -3869,102 +3880,20 @@ package body Coyote_App.Frontend.GUI is
            Price_Display => Settings_Value.Price_Display,
            Initial_Spec  => Coyote_App.Subagent_Model_Override_State.Current,
            Allow_Default => True,
-           Refresh       => On_Model_Refresh_Requested'Access);
-      case Result.Status is
-         when Coyote_GUI.Model_Picker.Selected =>
-            Current_Frontend.PQ.Enqueue
-              ((Set_Subagent_Model,
-                Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-                Override_Spec   => Result.Model_Spec));
-         when Coyote_GUI.Model_Picker.Use_Default =>
-            Current_Frontend.PQ.Enqueue
-              ((Set_Subagent_Model,
-                Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-                Override_Spec => Ada.Strings.Unbounded.Null_Unbounded_String));
-         when Coyote_GUI.Model_Picker.Cancelled =>
-            null;
-      end case;
+           Refresh       => On_Model_Refresh_Requested'Access,
+           Initial_Thinking =>
+             Coyote_App.Subagent_Model_Override_State.Current_Thinking,
+           Allow_Default_Thinking => True);
+      if Result.Status /= Coyote_GUI.Model_Picker.Cancelled then
+         Current_Frontend.PQ.Enqueue
+           ((Kind              => Set_Subagent_Model,
+             Target_Agent_Id   => Current_Frontend.Root_Agent_Id,
+             Override_Spec     =>
+               (if Result.Status = Coyote_GUI.Model_Picker.Selected
+                then Result.Model_Spec else Null_Unbounded_String),
+             Override_Thinking => Result.Thinking));
+      end if;
    end On_Change_Subagent_Model_Activate;
-
-   --  ── Thinking level handlers ───────────────────────────────────────────
-
-   procedure On_Thinking_Off_Activate
-     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   is
-      pragma Unreferenced (Self);
-   begin
-      if Current_Frontend /= null then
-         Current_Frontend.PQ.Enqueue
-           ((Kind            => Set_Thinking,
-             Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-             Level           => LLM.Providers.Off));
-      end if;
-   end On_Thinking_Off_Activate;
-
-   procedure On_Thinking_Minimal_Activate
-     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   is
-      pragma Unreferenced (Self);
-   begin
-      if Current_Frontend /= null then
-         Current_Frontend.PQ.Enqueue
-           ((Kind            => Set_Thinking,
-             Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-             Level           => LLM.Providers.Minimal));
-      end if;
-   end On_Thinking_Minimal_Activate;
-
-   procedure On_Thinking_Low_Activate
-     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   is
-      pragma Unreferenced (Self);
-   begin
-      if Current_Frontend /= null then
-         Current_Frontend.PQ.Enqueue
-           ((Kind            => Set_Thinking,
-             Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-             Level           => LLM.Providers.Low));
-      end if;
-   end On_Thinking_Low_Activate;
-
-   procedure On_Thinking_Medium_Activate
-     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   is
-      pragma Unreferenced (Self);
-   begin
-      if Current_Frontend /= null then
-         Current_Frontend.PQ.Enqueue
-           ((Kind            => Set_Thinking,
-             Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-             Level           => LLM.Providers.Medium));
-      end if;
-   end On_Thinking_Medium_Activate;
-
-   procedure On_Thinking_High_Activate
-     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   is
-      pragma Unreferenced (Self);
-   begin
-      if Current_Frontend /= null then
-         Current_Frontend.PQ.Enqueue
-           ((Kind            => Set_Thinking,
-             Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-             Level           => LLM.Providers.High));
-      end if;
-   end On_Thinking_High_Activate;
-
-   procedure On_Thinking_X_High_Activate
-     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
-   is
-      pragma Unreferenced (Self);
-   begin
-      if Current_Frontend /= null then
-         Current_Frontend.PQ.Enqueue
-           ((Kind            => Set_Thinking,
-             Target_Agent_Id => Current_Frontend.Root_Agent_Id,
-             Level           => LLM.Providers.X_High));
-      end if;
-   end On_Thinking_X_High_Activate;
 
    --  ── Sandbox Profile dialog ────────────────────────────────────────────
 
@@ -4081,6 +4010,8 @@ package body Coyote_App.Frontend.GUI is
       Price_Display_Combo : Gtk.Combo_Box_Text.Gtk_Combo_Box_Text := null;
       Primary_Spec        : Unbounded_String;
       Subagent_Spec       : Unbounded_String;
+      Primary_Thinking    : Unbounded_String;
+      Subagent_Thinking   : Unbounded_String;
       Primary_Button      : Gtk.Button.Gtk_Button                 := null;
       Subagent_Button     : Gtk.Button.Gtk_Button                 := null;
    end record;
@@ -4117,37 +4048,28 @@ package body Coyote_App.Frontend.GUI is
       return To_Unbounded_String (Model_Spec (Models.First_Element));
    end First_Model_Spec;
 
-   function Model_Button_Text (Spec : Unbounded_String) return String is
+   function Model_Button_Text
+     (Spec : Unbounded_String; Thinking : Unbounded_String;
+      Allow_Default : Boolean := False) return String
+   is
+      Model_Text : constant String :=
+        (if Length (Spec) > 0 then To_String (Spec)
+         elsif Allow_Default then "Use default model"
+         else "(no model available)");
+      Level : constant String :=
+        (if Allow_Default and then Length (Thinking) = 0 then "inherit"
+         else LLM.Agent.Thinking_Image
+           (LLM.Agent.Thinking_From_String (To_String (Thinking))));
    begin
-      if Length (Spec) = 0 then
-         return "(no model available)";
-      end if;
-      return To_String (Spec);
+      return Model_Text & " (thinking: " & Level & ")";
    end Model_Button_Text;
 
    procedure On_Models_Updated
      (Models : LLM.Model_Registry.Model_Info_Vectors.Vector)
    is
    begin
+      --  Catalogue refresh is not a selection; keep both drafts intact.
       Preferences_Models.Models := Models;
-      if not Has_Model (Models, To_String (Preferences_Models.Primary_Spec))
-      then
-         Preferences_Models.Primary_Spec := First_Model_Spec (Models);
-         if Preferences_Models.Primary_Button /= null then
-            Preferences_Models.Primary_Button.Set_Label
-              (Model_Button_Text (Preferences_Models.Primary_Spec));
-         end if;
-      end if;
-      if Length (Preferences_Models.Subagent_Spec) > 0
-        and then not Has_Model
-          (Models, To_String (Preferences_Models.Subagent_Spec))
-      then
-         Preferences_Models.Subagent_Spec := Null_Unbounded_String;
-         if Preferences_Models.Subagent_Button /= null then
-            Preferences_Models.Subagent_Button.Set_Label
-              ("Use default model");
-         end if;
-      end if;
    end On_Models_Updated;
 
    procedure On_Default_Model_Clicked
@@ -4167,11 +4089,15 @@ package body Coyote_App.Frontend.GUI is
                (Preferences_Models.Price_Display_Combo.Get_Active),
            Initial_Spec  => To_String (Preferences_Models.Primary_Spec),
            Refresh       => On_Model_Refresh_Requested'Access,
-           Models_Updated => On_Models_Updated'Access);
+           Models_Updated => On_Models_Updated'Access,
+           Initial_Thinking => To_String (Preferences_Models.Primary_Thinking));
       if Result.Status = Coyote_GUI.Model_Picker.Selected then
          Preferences_Models.Primary_Spec := Result.Model_Spec;
+         Preferences_Models.Primary_Thinking := Result.Thinking;
          Button.Set_Label
-           (Model_Button_Text (Preferences_Models.Primary_Spec));
+           (Model_Button_Text
+                 (Preferences_Models.Primary_Spec,
+                  Preferences_Models.Primary_Thinking));
       end if;
    end On_Default_Model_Clicked;
 
@@ -4193,18 +4119,20 @@ package body Coyote_App.Frontend.GUI is
            Initial_Spec  => To_String (Preferences_Models.Subagent_Spec),
            Allow_Default => True,
            Refresh       => On_Model_Refresh_Requested'Access,
-           Models_Updated => On_Models_Updated'Access);
-      case Result.Status is
-         when Coyote_GUI.Model_Picker.Selected =>
-            Preferences_Models.Subagent_Spec := Result.Model_Spec;
-            Button.Set_Label
-              (Model_Button_Text (Preferences_Models.Subagent_Spec));
-         when Coyote_GUI.Model_Picker.Use_Default =>
-            Preferences_Models.Subagent_Spec := Null_Unbounded_String;
-            Button.Set_Label ("Use default model");
-         when Coyote_GUI.Model_Picker.Cancelled =>
-            null;
-      end case;
+           Models_Updated => On_Models_Updated'Access,
+           Initial_Thinking => To_String (Preferences_Models.Subagent_Thinking),
+           Allow_Default_Thinking => True);
+      if Result.Status /= Coyote_GUI.Model_Picker.Cancelled then
+         Preferences_Models.Subagent_Spec :=
+           (if Result.Status = Coyote_GUI.Model_Picker.Selected
+            then Result.Model_Spec else Null_Unbounded_String);
+         Preferences_Models.Subagent_Thinking := Result.Thinking;
+         Button.Set_Label
+           (Model_Button_Text
+              (Preferences_Models.Subagent_Spec,
+               Preferences_Models.Subagent_Thinking,
+               Allow_Default => True));
+      end if;
    end On_Default_Subagent_Model_Clicked;
 
    --  ── Persistent GUI preferences ───────────────────────────────────────
@@ -4424,7 +4352,6 @@ package body Coyote_App.Frontend.GUI is
       Dialog                : Gtk.Dialog.Gtk_Dialog := null;
       Content               : Gtk.Box.Gtk_Box;
       Form                  : Gtk.Box.Gtk_Box;
-      Thinking_C            : Gtk.Combo_Box_Text.Gtk_Combo_Box_Text;
       Sandbox_C             : Gtk.Combo_Box_Text.Gtk_Combo_Box_Text;
       Price_Display_C       : Gtk.Combo_Box_Text.Gtk_Combo_Box_Text;
       Recursion_C           : Gtk.Spin_Button.Gtk_Spin_Button;
@@ -4437,7 +4364,6 @@ package body Coyote_App.Frontend.GUI is
       Resp                  : Gtk.Dialog.Gtk_Response_Type;
       Btn                   : Gtk.Widget.Gtk_Widget;
       Mnemonic_Context      : Coyote_GUI.Mnemonics.Registry;
-      Thinking_Index        : Glib.Gint := 0;
       Sandbox_Index         : Glib.Gint := 0;
       Target_Model          : constant String :=
         To_String (Settings_Value.Default_Provider) & "/"
@@ -4463,8 +4389,6 @@ package body Coyote_App.Frontend.GUI is
         (Mnemonic_Context, "_Default model:", "Preferences");
       Coyote_GUI.Mnemonics.Reserve
         (Mnemonic_Context, "Default subagent _model:", "Preferences");
-      Coyote_GUI.Mnemonics.Reserve
-        (Mnemonic_Context, "_Thinking level:", "Preferences");
       Coyote_GUI.Mnemonics.Reserve
         (Mnemonic_Context, "Default sandbo_x:", "Preferences");
       Coyote_GUI.Mnemonics.Reserve
@@ -4508,6 +4432,10 @@ package body Coyote_App.Frontend.GUI is
       Gtk.Box.Gtk_New_Vbox (Form, Homogeneous => False, Spacing => 6);
       Form.Set_Border_Width (10);
 
+      Preferences_Models.Primary_Thinking := Settings_Value.Default_Thinking;
+      Preferences_Models.Subagent_Thinking := To_Unbounded_String
+        (LLM.Agent.Canonical_Thinking
+           (To_String (Settings_Value.Default_Subagent_Thinking)));
       Preferences_Models.Dialog        := Dialog;
       Preferences_Models.Models        := Models;
       Preferences_Models.Primary_Spec  :=
@@ -4532,7 +4460,9 @@ package body Coyote_App.Frontend.GUI is
          Row.Pack_Start (Label, False, False, 0);
          Gtk.Button.Gtk_New
            (Preferences_Models.Primary_Button,
-            Model_Button_Text (Preferences_Models.Primary_Spec));
+            Model_Button_Text
+              (Preferences_Models.Primary_Spec,
+               Preferences_Models.Primary_Thinking));
          Preferences_Models.Primary_Button.On_Clicked
            (On_Default_Model_Clicked'Access);
          Label.Set_Mnemonic_Widget (Preferences_Models.Primary_Button);
@@ -4549,40 +4479,14 @@ package body Coyote_App.Frontend.GUI is
          Row.Pack_Start (Label, False, False, 0);
          Gtk.Button.Gtk_New
            (Preferences_Models.Subagent_Button,
-            (if
-               Length (Preferences_Models.Subagent_Spec) = 0
-             then
-               "Use default model"
-             else Model_Button_Text (Preferences_Models.Subagent_Spec)));
+            Model_Button_Text
+              (Preferences_Models.Subagent_Spec,
+               Preferences_Models.Subagent_Thinking,
+               Allow_Default => True));
          Preferences_Models.Subagent_Button.On_Clicked
            (On_Default_Subagent_Model_Clicked'Access);
          Label.Set_Mnemonic_Widget (Preferences_Models.Subagent_Button);
          Row.Pack_Start (Preferences_Models.Subagent_Button, True, True, 0);
-         Form.Pack_Start (Row, False, False, 0);
-      end;
-
-      declare
-         Row   : Gtk.Box.Gtk_Box;
-         Label : Gtk.Label.Gtk_Label;
-      begin
-         Gtk.Box.Gtk_New_Hbox (Row, Homogeneous => False, Spacing => 8);
-         Gtk.Label.Gtk_New_With_Mnemonic (Label, "_Thinking level:");
-         Row.Pack_Start (Label, False, False, 0);
-         Gtk.Combo_Box_Text.Gtk_New (Thinking_C);
-         Label.Set_Mnemonic_Widget (Thinking_C);
-         for Level in LLM.Providers.Thinking_Level loop
-            Thinking_C.Append_Text
-              (Ada.Characters.Handling.To_Lower
-                 (LLM.Providers.Thinking_Level'Image (Level)));
-            if Ada.Characters.Handling.To_Lower
-                (LLM.Providers.Thinking_Level'Image (Level))
-              = To_String (Settings_Value.Default_Thinking)
-            then
-               Thinking_Index := LLM.Providers.Thinking_Level'Pos (Level);
-            end if;
-         end loop;
-         Thinking_C.Set_Active (Thinking_Index);
-         Row.Pack_Start (Thinking_C, True, True, 0);
          Form.Pack_Start (Row, False, False, 0);
       end;
 
@@ -4816,7 +4720,10 @@ package body Coyote_App.Frontend.GUI is
                   (Provider                  => Provider,
                    Model_Id                  => Model_Id,
                    Thinking                  =>
-                     LLM.Providers.Thinking_Level'Val (Thinking_Index),
+                     LLM.Agent.Thinking_From_String
+                       (To_String (Preferences_Models.Primary_Thinking)),
+                   Subagent_Thinking         =>
+                     Preferences_Models.Subagent_Thinking,
                    Sandbox                   =>
                      To_Unbounded_String
                        (if Sand = "None (no sandbox)" then "" else Sand),
@@ -5611,68 +5518,6 @@ package body Coyote_App.Frontend.GUI is
          Gdk.Types.Keysyms.GDK_LC_m,
          Gdk.Types.Control_Mask,
          Gtk.Accel_Group.Accel_Visible);
-      declare
-         Thinking_Menu      : Gtk.Menu.Gtk_Menu;
-         Thinking_Head      : Gtk.Menu_Item.Gtk_Menu_Item;
-         Thinking_Mnemonics : Coyote_GUI.Mnemonics.Registry;
-      begin
-         Gtk.Menu.Gtk_New (Thinking_Menu);
-         Coyote_GUI.Mnemonics.Reserve
-           (Agent_Mnemonics, "_Thinking Level", "Agent menu");
-         Gtk.Menu_Item.Gtk_New_With_Mnemonic
-           (Thinking_Head, "_Thinking Level");
-         Thinking_Head.Set_Submenu (Thinking_Menu);
-         Gtk.Menu_Shell.Append
-           (Gtk.Menu_Shell.Gtk_Menu_Shell (Agent_Menu), Thinking_Head);
-         Item := Make_Item ("_Off", Thinking_Menu, Thinking_Mnemonics);
-         Item.On_Activate (On_Thinking_Off_Activate'Access);
-         Item.Add_Accelerator
-           ("activate",
-            F.Accel_Group,
-            Gdk.Types.Keysyms.GDK_1,
-            Gdk.Types.Control_Mask,
-            Gtk.Accel_Group.Accel_Visible);
-         Item := Make_Item ("_Minimal", Thinking_Menu, Thinking_Mnemonics);
-         Item.On_Activate (On_Thinking_Minimal_Activate'Access);
-         Item.Add_Accelerator
-           ("activate",
-            F.Accel_Group,
-            Gdk.Types.Keysyms.GDK_2,
-            Gdk.Types.Control_Mask,
-            Gtk.Accel_Group.Accel_Visible);
-         Item := Make_Item ("_Low", Thinking_Menu, Thinking_Mnemonics);
-         Item.On_Activate (On_Thinking_Low_Activate'Access);
-         Item.Add_Accelerator
-           ("activate",
-            F.Accel_Group,
-            Gdk.Types.Keysyms.GDK_3,
-            Gdk.Types.Control_Mask,
-            Gtk.Accel_Group.Accel_Visible);
-         Item := Make_Item ("Medi_um", Thinking_Menu, Thinking_Mnemonics);
-         Item.On_Activate (On_Thinking_Medium_Activate'Access);
-         Item.Add_Accelerator
-           ("activate",
-            F.Accel_Group,
-            Gdk.Types.Keysyms.GDK_4,
-            Gdk.Types.Control_Mask,
-            Gtk.Accel_Group.Accel_Visible);
-         Item := Make_Item ("_High", Thinking_Menu, Thinking_Mnemonics);
-         Item.On_Activate (On_Thinking_High_Activate'Access);
-         Item.Add_Accelerator
-           ("activate",
-            F.Accel_Group,
-            Gdk.Types.Keysyms.GDK_5,
-            Gdk.Types.Control_Mask,
-            Gtk.Accel_Group.Accel_Visible);
-         Item := Make_Item ("_X-High", Thinking_Menu, Thinking_Mnemonics);
-         Item.On_Activate (On_Thinking_X_High_Activate'Access);
-         Item.Add_Accelerator
-           ("activate",
-            F.Accel_Group,
-            Gdk.Types.Keysyms.GDK_6,
-            Gdk.Types.Control_Mask,
-            Gtk.Accel_Group.Accel_Visible);
-      end;
       Item := Make_Item ("Sand_box Profile...", Agent_Menu, Agent_Mnemonics);
       Item.On_Activate (On_Sandbox_Profile_Activate'Access);
       Item.Add_Accelerator
@@ -6175,8 +6020,9 @@ package body Coyote_App.Frontend.GUI is
 
          Add_Group (Models);
          Add_Field (Models, Current_Model, "Current model");
-         Add_Field (Models, Subagent_Model, "Subagent model");
          Add_Field (Models, Thinking_Level, "Thinking");
+         Add_Field (Models, Subagent_Model, "Subagent model");
+         Add_Field (Models, Subagent_Thinking, "Subagent thinking");
          Add_Field (Models, Sandbox_Profile, "Sandbox");
          Add_Group (Session);
          Add_Field (Session, Working_Directory, "Working directory");
@@ -6259,16 +6105,23 @@ package body Coyote_App.Frontend.GUI is
       Enqueue_Update (F, U);
    end Set_Status_Snapshot;
 
-   procedure Publish_Subagent_Model
-     (F : in out Instance; Spec : String; Overridden : Boolean)
+   procedure Publish_Subagent_Settings
+     (F                   : in out Instance;
+      Spec                : String;
+      Thinking            : String;
+      Model_Overridden    : Boolean;
+      Thinking_Overridden : Boolean)
    is
+      function Readout (Value : String; Overridden : Boolean) return String is
+        (Value & (if Overridden and then Value'Length > 0 then " (Override)"
+                  else ""));
       U : Coyote_GUI.Update;
    begin
-      U.Kind := Coyote_GUI.Set_Subagent_Model_Readout;
-      U.Text := To_Unbounded_String (Spec);
-      U.Enabled := Overridden;
+      U.Kind := Coyote_GUI.Set_Subagent_Settings_Readout;
+      U.Text := To_Unbounded_String (Readout (Spec, Model_Overridden));
+      U.Text2 := To_Unbounded_String (Readout (Thinking, Thinking_Overridden));
       Enqueue_Update (F, U);
-   end Publish_Subagent_Model;
+   end Publish_Subagent_Settings;
 
    overriding procedure Set_Context_Progress
      (F              : in out Instance;

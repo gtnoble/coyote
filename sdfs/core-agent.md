@@ -2067,3 +2067,27 @@ adds each requested node to the existing private `/dev`. Host permissions
 apply; no default profiles or default execution boundaries changed. See
 `plan/evidence/sandbox-devices-2026-12-05/` for verification and the outstanding
 host KVM check.
+
+## 2026-12-06 — Subagent thinking resolution and combined runtime overrides
+
+`LLM.Agent.Effective_Subagent_Thinking` resolves a subagent's initial level
+from a valid non-empty `COYOTE_SUBAGENT_THINKING_LEVEL`, then a valid
+`defaultSubagentThinkingLevel`, then the caller-supplied coordinator thinking
+level (from `COYOTE_THINKING_LEVEL` or `defaultThinkingLevel`), then `Off`.
+An explicit `off` is a valid winning value, not an inherit request.
+
+Runtime selection uses combined queue items. `Set_Model` carries the
+coordinator's current-session `Model_Spec` and `Level`. `Set_Subagent_Model`
+carries independent `Override_Spec` and `Override_Thinking` values for future
+subagent launches; an empty value clears only its own override. The agent task
+publishes `COYOTE_SUBAGENT_MODEL` and `COYOTE_SUBAGENT_THINKING_LEVEL`, and
+`Coyote_App.Publish_Subagent_Settings` reports both effective values through
+`Set_Subagent_Settings_Readout`. New physical windows clear
+`COYOTE_THINKING_LEVEL`, `COYOTE_SUBAGENT_MODEL`, and
+`COYOTE_SUBAGENT_THINKING_LEVEL`.
+
+Five focused agent tests passed, covering level parsing, precedence,
+session creation, header metadata, and the outgoing provider request.
+`python3 test/tools/check-subagent-thinking.py` passed four actual child
+process cases against a loopback provider, checking request and header
+agreement. No live-provider qualification is claimed.
