@@ -12,11 +12,20 @@ with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with Coyote_Utils;
 with GNAT.OS_Lib;
+with Interfaces.C;
 
 package body LLM.Tools.Sandbox is
 
    use type Ada.Directories.File_Kind;
    use type GNATCOLL.JSON.JSON_Value_Type;
+   use type Interfaces.C.int;
+
+   Dev_Prefix : constant String := "/dev/";
+
+   function Is_Character_Device (Path : Interfaces.C.char_array)
+      return Interfaces.C.int
+     with Import, Convention => C,
+          External_Name => "coyote_sandbox_is_character_device";
 
    function Home_Dir return String is
    begin
@@ -70,6 +79,51 @@ package body LLM.Tools.Sandbox is
 
       return Has_Alpha_Numeric;
    end Is_Valid_Profile_Name;
+
+   function Under_Dev (Path : String) return Boolean is
+     (Path'Length >= Dev_Prefix'Length
+      and then Path (Path'First .. Path'First + Dev_Prefix'Length - 1)
+        = Dev_Prefix);
+
+   function Is_Valid_Device_Path (Path : String) return Boolean is
+   begin
+      if not Under_Dev (Path) or else Path'Length = Dev_Prefix'Length then
+         return False;
+      end if;
+
+      declare
+         First : Positive := Path'First + Dev_Prefix'Length;
+      begin
+         for Index in First .. Path'Last loop
+            if Path (Index) = '/' then
+               if Index = First or else Path (First .. Index - 1) = "."
+                 or else Path (First .. Index - 1) = ".."
+               then
+                  return False;
+               end if;
+               First := Index + 1;
+            elsif Character'Pos (Path (Index)) < 32
+              or else Character'Pos (Path (Index)) = 127
+              or else Path (Index) in '\' | '*' | '?' | '[' | ']'
+            then
+               return False;
+            end if;
+         end loop;
+         return First <= Path'Last
+           and then Path (First .. Path'Last) /= "."
+           and then Path (First .. Path'Last) /= "..";
+      end;
+   end Is_Valid_Device_Path;
+
+   procedure Validate_Device_Paths (Paths : String_Vectors.Vector) is
+   begin
+      for Path of Paths loop
+         if not Is_Valid_Device_Path (Path) then
+            raise Sandbox_Error with "invalid allowDevices path: '"
+              & Path & "' (expected an exact absolute /dev path)";
+         end if;
+      end loop;
+   end Validate_Device_Paths;
 
    function Profile_Path (Name : String) return String is
       Dir : constant String := Profiles_Dir;
@@ -132,11 +186,13 @@ package body LLM.Tools.Sandbox is
 
    function Profile_JSON (Value : Profile) return GNATCOLL.JSON.JSON_Value is
       Root : constant GNATCOLL.JSON.JSON_Value := GNATCOLL.JSON.Create_Object;
-      Allow_Write : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
-      Deny_Write  : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
-      Deny_Read   : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
-      Allow_Read  : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
+      Allow_Write   : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
+      Deny_Write    : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
+      Deny_Read     : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
+      Allow_Read    : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
+      Allow_Devices : GNATCOLL.JSON.JSON_Array := GNATCOLL.JSON.Empty_Array;
    begin
+      Validate_Device_Paths (Value.Allow_Devices);
       Append_JSON_Array (Allow_Write, Value.Allow_Write);
       Append_JSON_Array (Deny_Write, Value.Deny_Write);
       Append_JSON_Array (Deny_Read, Value.Deny_Read);
@@ -145,6 +201,8 @@ package body LLM.Tools.Sandbox is
       Root.Set_Field ("denyWrite", Deny_Write);
       Root.Set_Field ("denyRead", Deny_Read);
       Root.Set_Field ("allowRead", Allow_Read);
+      Append_JSON_Array (Allow_Devices, Value.Allow_Devices);
+      Root.Set_Field ("allowDevices", Allow_Devices);
       return Root;
    end Profile_JSON;
 
@@ -188,10 +246,12 @@ package body LLM.Tools.Sandbox is
          raise Sandbox_Error with "profile JSON must be an object";
       end if;
 
-      Result.Allow_Write := Parse_Array (Root, "allowWrite");
-      Result.Deny_Write  := Parse_Array (Root, "denyWrite");
-      Result.Deny_Read   := Parse_Array (Root, "denyRead");
-      Result.Allow_Read  := Parse_Array (Root, "allowRead");
+      Result.Allow_Write   := Parse_Array (Root, "allowWrite");
+      Result.Deny_Write    := Parse_Array (Root, "denyWrite");
+      Result.Deny_Read     := Parse_Array (Root, "denyRead");
+      Result.Allow_Read    := Parse_Array (Root, "allowRead");
+      Result.Allow_Devices := Parse_Array (Root, "allowDevices");
+      Validate_Device_Paths (Result.Allow_Devices);
       return Result;
    end Parse_Profile;
 
@@ -461,17 +521,27 @@ package body LLM.Tools.Sandbox is
                     Ada.Strings.Unbounded.To_Unbounded_String (Raw);
                begin
                   Resolve_Path (Path, Cwd);
-                  if Ada.Directories.Exists
-                      (Ada.Strings.Unbounded.To_String (Path))
-                  then
-                     Idx           := Idx + 1;
-                     Entries (Idx) :=
-                       (Rtype =>
-                          Ada.Strings.Unbounded.To_Unbounded_String (Rtype),
-                        Path  => Path,
-                        Depth =>
-                          Path_Depth (Ada.Strings.Unbounded.To_String (Path)));
-                  end if;
+                  declare
+                     Resolved : constant String :=
+                       Ada.Strings.Unbounded.To_String (Path);
+                  begin
+                     if not Value.Allow_Devices.Is_Empty
+                       and then (Resolved = "/" or else Resolved = "/dev"
+                                 or else Under_Dev (Resolved))
+                     then
+                        raise Sandbox_Error with "sandbox profile '"
+                          & Profile_Name & "': " & Rtype & " path '"
+                          & Resolved & "' conflicts with allowDevices";
+                     end if;
+                     if Ada.Directories.Exists (Resolved) then
+                        Idx := Idx + 1;
+                        Entries (Idx) :=
+                          (Rtype => Ada.Strings.Unbounded.To_Unbounded_String
+                             (Rtype),
+                           Path  => Path,
+                           Depth => Path_Depth (Resolved));
+                     end if;
+                  end;
                end;
             end loop;
          end Add_Rules;
@@ -527,6 +597,23 @@ package body LLM.Tools.Sandbox is
          end if;
       end;
 
+      declare
+         Added : String_Vectors.Vector;
+      begin
+         for Path of Value.Allow_Devices loop
+            if not Added.Contains (Path) then
+               if Is_Character_Device (Interfaces.C.To_C (Path)) = 0 then
+                  raise Sandbox_Error with "sandbox profile '"
+                    & Profile_Name & "': allowDevices path '" & Path
+                    & "' is missing or is not a safe character device path";
+               end if;
+               Args.Append ("--dev-bind");
+               Args.Append (Path);
+               Args.Append (Path);
+               Added.Append (Path);
+            end if;
+         end loop;
+      end;
       return Args;
    end Build_Bwrap_Args;
 

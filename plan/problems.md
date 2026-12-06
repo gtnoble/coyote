@@ -5561,3 +5561,20 @@ are historical, not current-source qualification.
   suite (1,200/1,200, zero failures or errors) passed. GTK interactions,
   runner containment, and the offline HTTP lifecycle check also passed.
 - **Status:** implemented and developer-verified; no release or acceptance.
+
+## PCR-167 — Opt-in sandbox character-device grants (2026-12-05)
+
+- **Category:** Requirements, Design, Code, Test.
+- **Request:** let a dedicated sandbox profile use `/dev/kvm` for local
+  benchmarks without disabling sandboxing or making the whole `/dev` visible.
+- **Change:** add optional `allowDevices` and the Allow devices editor category.
+  Launches validate exact character-device paths and apply per-node Bubblewrap
+  device binds. Invalid or missing sources and `/dev` mount conflicts fail
+  closed; profiles without grants retain their current behavior.
+- **Verification:** both development builds, full Xvfb suite (1,204/1,204),
+  nested Bubblewrap device fixture, GTK interactions and containment, Help,
+  and offline lifecycle checks passed. See
+  `plan/evidence/sandbox-devices-2026-12-05/`.
+- **Qualification:** DEM-054 covers a real KVM probe on a suitable host. This
+  change does not grant the current development session device access.
+- **Status:** implemented and developer-verified; no release or acceptance.

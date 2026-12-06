@@ -217,7 +217,7 @@ SRS-CORE requirement groups.
 | `llm_types_tests.adb` | REQ-CORE-400–402 | ~20 |
 | `llm_parallel_tools_tests.adb` | REQ-CORE-056 (run_group) | ~15 |
 
-| `sandbox_tests.adb` | Sandbox profile subsystem, including timeout and abort process-group termination | 24 |
+| `sandbox_tests.adb` | REQ-CORE-235/235a; sandbox profiles, fail-closed device grants, timeout and abort process-group termination | 34 |
 | `llm_context_tests.adb` | REQ-CORE-060 (percentage compaction threshold and step-wise trigger) | ~15 |
 | `coyote_app_tests.adb` | REQ-CORE-010–023 (CLI parsing) | ~30 |
 | `coyote_app_history_tests.adb` | Markdown replay and legacy `format`/`formatVersion` fields ignored | 1 |

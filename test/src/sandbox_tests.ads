@@ -41,11 +41,13 @@ package Sandbox_Tests is
    procedure Test_Profile_Typed_Save_Load (T : in out Test);
    procedure Test_Profile_Optional_Arrays_Default_Empty (T : in out Test);
    procedure Test_Profile_Edit_Replaces (T : in out Test);
+   procedure Test_Device_Profile_Validation (T : in out Test);
    procedure Test_Profile_Copy_Independence_And_Collision (T : in out Test);
    procedure Test_Profile_Rename_Retains_Old (T : in out Test);
 
    --  ── Build_Bwrap_Args unit tests ──────────────────────────────────────
 
+   procedure Test_Device_Bwrap_Args (T : in out Test);
    procedure Test_Bbuild_Empty_Profile (T : in out Test);
    procedure Test_Bbuild_Non_Existent_Profile (T : in out Test);
    procedure Test_Bbuild_Allow_Write (T : in out Test);
@@ -70,6 +72,7 @@ package Sandbox_Tests is
 
    --  ── Shell + sandbox integration tests ────────────────────────────────
 
+   procedure Test_Shell_Sandbox_Device_Grant (T : in out Test);
    procedure Test_Shell_Sandbox_Allow_Write (T : in out Test);
    procedure Test_Shell_Sandbox_Deny_Read (T : in out Test);
    procedure Test_Shell_Sandbox_Empty_Profile (T : in out Test);

@@ -36,4 +36,14 @@ package body Coyote_GUI.Sandbox_Profile_Window.Testing is
       return S.Remove_Path_Button;
    end Remove_Path_Button;
 
+   function Path_Store (S : Instance) return Gtk.List_Store.Gtk_List_Store is
+   begin
+      return S.Path_Store;
+   end Path_Store;
+
+   function Manager_Window (S : Instance) return Gtk.Window.Gtk_Window is
+   begin
+      return S.Window;
+   end Manager_Window;
+
 end Coyote_GUI.Sandbox_Profile_Window.Testing;

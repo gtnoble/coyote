@@ -1040,19 +1040,19 @@ The Sandbox Profiles manager shall provide New, Duplicate Profile, Save,
 Cancel, Refresh, and Use Profile operations and shall not provide Rename or
 Delete. It shall present a single-selection profile list on the left and one
 always-visible editable profile form on the right. The form shall expose the
-profile name and four editable path-rule lists: allow write, deny write, deny
-read, and allow read. The manager shall retain multiple in-memory profile
-drafts, visibly identify dirty drafts, and allow switching among drafts
-without losing unsaved changes. New and Duplicate Profile shall create drafts
-without writing profile files. Save shall validate and process all dirty
-drafts; Cancel shall discard all drafts and reload persisted profiles. A
+profile name and five editable rule categories: allow write, deny write, deny
+read, allow read, and allow devices. The manager shall retain multiple
+in-memory profile drafts, visibly identify dirty drafts, and allow switching
+among drafts without losing unsaved changes. New and Duplicate Profile shall
+create drafts without writing profile files. Save shall validate and process
+all dirty drafts; Cancel shall discard all drafts and reload persisted profiles. A
 failed Save shall retain unsaved drafts and identify profiles that were not
 saved.
 
 **REQ-CORE-113h** (D/T/I)
-Sandbox profile path rules shall preserve user-entered `~`, relative paths
-(including `.`, `..`, `./`, and `../` forms), absolute paths, and missing paths
-in the profile definition. At execution time, relative paths shall be
+Sandbox profile filesystem rules shall preserve user-entered `~`, relative
+paths (including `.`, `..`, `./`, and `../` forms), absolute paths, and
+missing paths in the profile definition. At execution time, relative paths shall be
 normalized against the command working directory. Paths that do not exist
 shall be skipped rather than rejected by profile editing or runtime argument
 construction.
@@ -2102,7 +2102,7 @@ no sandbox profile.
 
 **REQ-CORE-235** (T/I)
 The sandbox profile store shall use validated profile-name stems and JSON
-profile files under `~/.coyote/sandbox/`. The four rule arrays are optional and
+profile files under `~/.coyote/sandbox/`. The five rule arrays are optional and
 shall default to empty when omitted. Typed profile load, save, create, edit,
 copy, and compatibility-preserving rename operations shall reject unsafe names
 and invalid profile data with `Sandbox_Error`; runtime construction for a
@@ -2111,6 +2111,15 @@ compatibility rename shall create the new profile and retain the old definition
 for historical session headers; it shall update `defaultSandboxProfile` when
 that setting names the old profile, and shall not rewrite historical session
 headers.
+
+**REQ-CORE-235a** (T/I)
+A sandbox profile may explicitly grant host character-device access through
+`allowDevices`. Each entry shall be a literal absolute `/dev/...` path; it
+shall refer to a character device without symbolic links at launch. Missing
+or invalid entries and filesystem rules targeting `/`, `/dev`, or paths under
+`/dev` shall prevent command execution when grants are present. Grants shall
+add only the listed nodes to the private `/dev`, subject to existing host
+permissions. Omitted and empty lists shall grant no additional access.
 
 ---
 
@@ -2414,6 +2423,7 @@ STP §4.6.
 | REQ-CORE-113d | Live structured Session Stats support window and session-reset currency | D/T/I | `coyote_gui_session_stats_window_tests.adb`; DEM-040; source inspection |
 | REQ-CORE-113e | Compact tool-card summary and View Details action opening the structured GTK tool-call detail window | D/T/I | `coyote_gui_conversation_stack_tests.adb`, `llm_session_store_tests.adb`; DEM-041..043; source inspection |
 | REQ-CORE-113f..113i | Sandbox Profiles manager, rule editing, path preservation, synchronous CRUD, and queued Use Profile | D/T/I | DEM-054; `sandbox_tests.adb`, `llm_settings_tests.adb`, `coyote_gui_sandbox_profile_window_tests.adb`; display-backed qualification pending |
+| REQ-CORE-235a | Explicit character-device grants | T/I | `sandbox_tests.adb`, `coyote_gui_sandbox_profile_window_tests.adb`; DEM-054 for manual device qualification |
 | REQ-CORE-235 | Typed sandbox profile store, optional arrays, fail-closed runtime, and compatibility rename | T/I | `sandbox_tests.adb`, `llm_settings_tests.adb`; source inspection |
 | REQ-CORE-132 | Complete visible accelerators for main GTK menu items | D/T | DEM-014; GUI regression tests |
 | REQ-CORE-133..139 | Native GTK exchange/component stack, local component selection, lifecycle, parity, and qualification | D/T/I | `coyote_gui_conversation_stack_tests.adb`; DEM-042..044; source inspection; performance analysis |
@@ -2484,7 +2494,7 @@ Requirements in this specification derive from the Project Plan (PLAN §1 and
 | Enhanced system prompt with personality, resource loading, and task constraints | REQ-CORE-170–174 |
 | Structured memory system (four-type taxonomy) | REQ-CORE-180–183 |
 | Coordinator subagent orchestration | REQ-CORE-190–192 |
-| Sandbox profile management and GTK profile administration | REQ-CORE-080–089, REQ-CORE-113f–113i, REQ-CORE-234–235 |
+| Sandbox profile management and GTK profile administration | REQ-CORE-080–089, REQ-CORE-113f–113i, REQ-CORE-234–235a |
 | Compaction quality and robustness | REQ-CORE-065–068 |
 | PCR-130: graphical interaction with the agent, editable drawing history, and exact native-size multi-image prompts | REQ-CORE-260–269 |
 | PCR-130: single-tool Canvas CLI and compatible migration of session listing | REQ-CORE-026–028, REQ-CORE-267 |

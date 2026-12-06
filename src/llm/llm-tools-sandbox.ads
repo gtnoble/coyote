@@ -2,9 +2,8 @@
 --  construction for the shell tool.
 --
 --  Profiles are JSON files stored in ~/.coyote/sandbox/*.json.  Each
---  profile defines four rule types: allowWrite, denyWrite, denyRead,
---  allowRead.  When a profile is active, shell commands are wrapped
---  with bubblewrap (bwrap) to restrict filesystem access.
+--  Profiles may grant character device access separately from filesystem
+--  rules. Active profiles wrap shell commands in bubblewrap (bwrap).
 --
 --  Project: coyote
 --  For revision history, see the project version-control log.
@@ -18,16 +17,20 @@ package LLM.Tools.Sandbox is
      (Index_Type => Positive, Element_Type => String);
 
    type Profile is record
-      Allow_Write : String_Vectors.Vector := String_Vectors.Empty_Vector;
-      Deny_Write  : String_Vectors.Vector := String_Vectors.Empty_Vector;
-      Deny_Read   : String_Vectors.Vector := String_Vectors.Empty_Vector;
-      Allow_Read  : String_Vectors.Vector := String_Vectors.Empty_Vector;
+      Allow_Write   : String_Vectors.Vector := String_Vectors.Empty_Vector;
+      Deny_Write    : String_Vectors.Vector := String_Vectors.Empty_Vector;
+      Deny_Read     : String_Vectors.Vector := String_Vectors.Empty_Vector;
+      Allow_Read    : String_Vectors.Vector := String_Vectors.Empty_Vector;
+      Allow_Devices : String_Vectors.Vector := String_Vectors.Empty_Vector;
    end record;
 
    Sandbox_Error : exception;
 
    --  Return whether Name is safe for use as a profile file stem.
    function Is_Valid_Profile_Name (Name : String) return Boolean;
+
+   --  Check literal absolute /dev path syntax without inspecting the host.
+   function Is_Valid_Device_Path (Path : String) return Boolean;
 
    --  Load a validated, typed profile.  Raises Sandbox_Error when the name
    --  or profile file is invalid, missing, malformed, or cannot be read.
@@ -67,9 +70,9 @@ package LLM.Tools.Sandbox is
    --  unreadable profile raises Sandbox_Error.
    --
    --  The returned arguments are the bwrap-specific portion only
-   --  (--ro-bind, --bind, --tmpfs directives).  The caller is
-   --  responsible for prepending "bwrap" and appending "--" before
-   --  the command.
+   --  (--ro-bind, --bind, --tmpfs and --dev-bind directives). Device grants
+   --  require real character nodes and reject ordinary rules targeting /
+   --  or /dev. The caller supplies bwrap's private /dev before these args.
    function Build_Bwrap_Args
      (Profile_Name : String; Cwd : String) return String_Vectors.Vector;
 

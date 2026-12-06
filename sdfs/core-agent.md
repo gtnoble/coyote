@@ -2055,3 +2055,15 @@ structured termination statuses are unchanged.
 The regression test failed before the fix and passed afterward. Both
 development builds, the full Xvfb suite (1,200/1,200), GTK interaction and
 containment checks, and the offline HTTP lifecycle check passed.
+
+## 2026-12-05 — Sandbox device grants (PCR-167)
+
+`LLM.Tools.Sandbox` adds an empty-by-default `Allow_Devices` vector and
+`allowDevices` JSON array. Syntax is checked on load and save. At launch the
+native helper in `src/coyote_sandbox_devices.c` verifies canonical host
+character nodes without opening a driver. Recognized filesystem rules cannot
+replace `/` or `/dev` when device grants are present. A distinct `--dev-bind`
+adds each requested node to the existing private `/dev`. Host permissions
+apply; no default profiles or default execution boundaries changed. See
+`plan/evidence/sandbox-devices-2026-12-05/` for verification and the outstanding
+host KVM check.

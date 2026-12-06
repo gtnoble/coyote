@@ -226,9 +226,16 @@ quick active-session chooser.
 .TP
 .I ~/.coyote/sandbox/<profile>.json
 Named sandbox profile definitions. Each JSON object may contain the optional
-`allowWrite`, `denyWrite`, `denyRead`, and `allowRead` path-rule arrays. Profile
-names are validated; path spelling is retained and missing paths are skipped
-when a non-empty profile is applied.
+`allowWrite`, `denyWrite`, `denyRead`, and `allowRead` filesystem-rule arrays.
+Profile names are validated; path spelling is retained and missing filesystem
+paths are skipped. The separate optional `allowDevices` array grants access to
+exact host character-device nodes, e.g. `"allowDevices": ["/dev/kvm"]`.
+It defaults to empty. Symlinks, unsafe parent directories, and non-character
+nodes are rejected. A missing or invalid device prevents command execution.
+Do not combine device grants with filesystem rules for `/` or paths under
+`/dev`, including `/dev` itself. Grants do not override host permissions;
+every command using the profile can access the listed drivers. Use a dedicated
+profile and keep its definition outside agent-writable paths.
 .TP
 .I ~/.coyote/models.json
 Per-provider model overrides and API-key configuration.

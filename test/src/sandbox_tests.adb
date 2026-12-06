@@ -8,6 +8,7 @@ with AUnit.Test_Caller;
 with Ada.Containers;
 with Ada.Directories;
 with Ada.Environment_Variables;
+with Ada.Exceptions;
 with Ada.Real_Time;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Fixed;
@@ -269,6 +270,7 @@ package body Sandbox_Tests is
       Profile.Allow_Write.Append ("/tmp");
       Profile.Allow_Read.Append ("./relative");
       Profile.Deny_Read.Append ("/etc");
+      Profile.Allow_Devices.Append ("/dev/kvm");
       LLM.Tools.Sandbox.Save_Profile ("typed-round-trip", Profile);
 
       declare
@@ -290,6 +292,10 @@ package body Sandbox_Tests is
          Assert
            (Loaded.Deny_Write.Is_Empty,
             "typed round trip should preserve empty denyWrite");
+         Assert
+           (Loaded.Allow_Devices.Length = 1
+            and then Loaded.Allow_Devices.First_Element = "/dev/kvm",
+            "typed round trip should preserve allowDevices");
       end;
    end Test_Profile_Typed_Save_Load;
 
@@ -314,8 +320,127 @@ package body Sandbox_Tests is
          Assert
            (Loaded.Allow_Read.Is_Empty,
             "omitted allowRead should default empty");
+         Assert
+           (Loaded.Allow_Devices.Is_Empty,
+            "omitted allowDevices should default empty");
       end;
    end Test_Profile_Optional_Arrays_Default_Empty;
+
+   procedure Test_Device_Profile_Validation (T : in out Test) is
+      pragma Unreferenced (T);
+      use LLM.Tools.Sandbox;
+      Path  : constant String := Profiles_Dir & "/devices.json";
+      Value : Profile;
+
+      procedure Reject_JSON (JSON : String) is
+         Rejected : Boolean := False;
+      begin
+         Write_File (Path, JSON);
+         begin
+            Value := Load_Profile_Typed ("devices");
+         exception
+            when Ex : Sandbox_Error =>
+               Rejected := Contains
+                 (Ada.Exceptions.Exception_Message (Ex), "allowDevices");
+         end;
+         Assert (Rejected, "should reject invalid JSON profile: " & JSON);
+      end Reject_JSON;
+   begin
+      Assert (Is_Valid_Device_Path ("/dev/kvm"), "accept exact device path");
+      Assert
+        (Is_Valid_Device_Path ("/dev/dri/renderD128"),
+         "accept nested device path syntax");
+      Assert
+        (not Is_Valid_Device_Path ("/dev/null" & ASCII.NUL & "tail"),
+         "reject embedded NUL");
+      Assert
+        (not Is_Valid_Device_Path ("/dev//null")
+         and then not Is_Valid_Device_Path ("/dev/./null")
+         and then not Is_Valid_Device_Path ("/dev/null/"),
+         "reject noncanonical device paths");
+      Reject_JSON ("{""allowDevices"": true}");
+      Reject_JSON ("{""allowDevices"": [1]}");
+      Reject_JSON ("{""allowDevices"": [""""]}");
+      Reject_JSON ("{""allowDevices"": [""kvm""]}");
+      Reject_JSON ("{""allowDevices"": [""/dev/../etc/passwd""]}");
+      Reject_JSON ("{""allowDevices"": [""/dev/dri/*""]}");
+      Value.Allow_Devices.Append ("/etc/passwd");
+      declare
+         Rejected : Boolean := False;
+      begin
+         begin
+            Save_Profile ("bad-device", Value);
+         exception
+            when Sandbox_Error =>
+               Rejected := True;
+         end;
+         Assert
+           (Rejected and then not Ada.Directories.Exists
+              (Profiles_Dir & "/bad-device.json"),
+            "saving an invalid grant must not write a profile");
+      end;
+   end Test_Device_Profile_Validation;
+
+   procedure Test_Device_Bwrap_Args (T : in out Test) is
+      pragma Unreferenced (T);
+      use LLM.Tools.Sandbox;
+      Cwd   : constant String := Ada.Directories.Current_Directory;
+      Value : Profile;
+
+      procedure Reject_Path (Device : String; Conflict : String := "") is
+         Rejected : Boolean := False;
+      begin
+         Value.Allow_Devices.Clear;
+         Value.Allow_Devices.Append (Device);
+         Value.Deny_Read.Clear;
+         if Conflict /= "" then
+            Value.Deny_Read.Append (Conflict);
+         end if;
+         Save_Profile ("devices", Value);
+         begin
+            declare
+               Args : constant String_Vectors.Vector :=
+                 Build_Bwrap_Args ("devices", Cwd);
+               pragma Unreferenced (Args);
+            begin
+               null;
+            end;
+         exception
+            when Ex : Sandbox_Error =>
+               Rejected := Contains
+                 (Ada.Exceptions.Exception_Message (Ex), "allowDevices");
+         end;
+         Assert (Rejected, "should reject: " & Device & " " & Conflict);
+      end Reject_Path;
+   begin
+      Value.Allow_Write.Append ("/tmp");
+      Value.Allow_Devices.Append ("/dev/null");
+      Value.Allow_Devices.Append ("/dev/zero");
+      Value.Allow_Devices.Append ("/dev/null");
+      Save_Profile ("devices", Value);
+      declare
+         Args : constant String_Vectors.Vector :=
+           Build_Bwrap_Args ("devices", Cwd);
+      begin
+         Assert
+           (Args.Length = 9 and then Args.Element (1) = "--bind"
+            and then Args.Element (4) = "--dev-bind"
+            and then Args.Element (5) = "/dev/null"
+            and then Args.Element (6) = "/dev/null"
+            and then Args.Element (7) = "--dev-bind"
+            and then Args.Element (8) = "/dev/zero"
+            and then Args.Element (9) = "/dev/zero",
+            "device binds must follow path rules and deduplicate grants");
+      end;
+      Reject_Path ("/dev/coyote-missing-device");
+      Reject_Path ("/dev/shm");
+      Reject_Path ("/dev/ptmx");
+      if Ada.Directories.Exists ("/dev/coyote-test-regular") then
+         Reject_Path ("/dev/coyote-test-regular");
+      end if;
+      Reject_Path ("/dev/null", "/dev");
+      Reject_Path ("/dev/null", "/");
+   end Test_Device_Bwrap_Args;
 
    procedure Test_Profile_Edit_Replaces (T : in out Test) is
       Original : LLM.Tools.Sandbox.Profile;
@@ -893,6 +1018,61 @@ package body Sandbox_Tests is
       end;
    end Test_Shell_Sandbox_Allow_Write;
 
+   procedure Test_Shell_Sandbox_Device_Grant (T : in out Test) is
+      pragma Unreferenced (T);
+      use LLM.Tools.Sandbox;
+      Fixture    : constant String := "/dev/coyote-test-device";
+      Has_Fixture : constant Boolean := Ada.Directories.Exists (Fixture);
+      Device     : constant String :=
+        (if Has_Fixture then Fixture else "/dev/null");
+      Value      : Profile;
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+   begin
+      --  The optional staged node is not among bwrap's default devices.
+      if Has_Fixture then
+         Save_Profile ("no-devices", Value);
+         LLM.Tools.Shell.Execute
+           (Args_Json => "{""command"":""test ! -e " & Fixture & """}",
+            Result => Result,
+            Media_Type => Media_Type,
+            Is_Error => Is_Error,
+            Sandbox_Profile => "no-devices");
+         Assert
+           (not Is_Error, "non-default node must be hidden without a grant: "
+            & To_String (Result));
+      end if;
+      Value.Allow_Devices.Append (Device);
+      Save_Profile ("devices", Value);
+      LLM.Tools.Shell.Execute
+        (Args_Json       => "{""command"":""test -c " & Device & " && "
+           & "printf ok > " & Device & " && echo command_ran""}",
+         Result          => Result,
+         Media_Type      => Media_Type,
+         Is_Error        => Is_Error,
+         Sandbox_Profile => "devices");
+      Assert
+        (not Is_Error and then Contains (To_String (Result), "command_ran"),
+         "an explicit device bind must leave the device usable: "
+         & To_String (Result));
+
+      Value.Allow_Devices.Append ("/dev/coyote-missing-device");
+      Save_Profile ("devices", Value);
+      LLM.Tools.Shell.Execute
+        (Args_Json       => "{""command"":""echo command_ran""}",
+         Result          => Result,
+         Media_Type      => Media_Type,
+         Is_Error        => Is_Error,
+         Sandbox_Profile => "devices");
+      Assert
+        (Is_Error and then Contains (To_String (Result), "allowDevices")
+         and then Contains (To_String (Result), "/dev/coyote-missing-device")
+         and then not Contains (To_String (Result), "command_ran"),
+         "missing grant must prevent launch and name the device: "
+         & To_String (Result));
+   end Test_Shell_Sandbox_Device_Grant;
+
    procedure Test_Shell_Sandbox_Deny_Read (T : in out Test) is
       pragma Unreferenced (T);
       Dir        : constant String := LLM.Tools.Sandbox.Profiles_Dir;
@@ -1039,6 +1219,18 @@ package body Sandbox_Tests is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
    begin
+      Result.Add_Test
+        (Sandbox_Caller.Create
+           ("Sandbox allowDevices validates profile syntax",
+            Sandbox_Tests.Test_Device_Profile_Validation'Access));
+      Result.Add_Test
+        (Sandbox_Caller.Create
+           ("Sandbox allowDevices validates sources and builds device binds",
+            Sandbox_Tests.Test_Device_Bwrap_Args'Access));
+      Result.Add_Test
+        (Sandbox_Caller.Create
+           ("Sandbox allowDevices works through the shell executor",
+            Sandbox_Tests.Test_Shell_Sandbox_Device_Grant'Access));
       Result.Add_Test
         (Sandbox_Caller.Create
            ("Sandbox Profiles_Dir returns path",

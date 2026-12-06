@@ -540,7 +540,7 @@ not wait for the complete user turn.
 | `LLM.Providers.Ollama.Catalogue` | Live Ollama model catalogue (`/api/tags`, `/api/show`) with 24-hour disk cache | `src/llm/llm-providers-ollama-catalogue.ads/.adb` |
 | `LLM.Tools` | Abort_Flag, Pause_Flag, Tool_Descriptor | `src/llm/llm-tools.ads/.adb` |
 | `LLM.Tools.Shell` | Built-in shell tool and tracked process-group execution | `src/llm/llm-tools-shell.ads/.adb`; native pipe polling and I/O in `src/coyote_shell_io.c` |
-| `LLM.Tools.Sandbox` | Sandbox profile discovery and bwrap arg construction | `src/llm/llm-tools-sandbox.ads/.adb` |
+| `LLM.Tools.Sandbox` | Sandbox profiles and bwrap arguments | `src/llm/llm-tools-sandbox.ads/.adb`; native device checks in `src/coyote_sandbox_devices.c` |
 | `Coyote_Process_Control` | SIGTERM bridge, shell process-group registry, persistence freeze, and escalation | `src/coyote_process_control.ads/.adb`, `src/coyote_signal_bridge.c/.h` |
 | `Coyote_Process_Trees` | Complete chunked `/proc` stat-record reads (64 KiB maximum), parsing, snapshots, breadth-first descendant traversal, and process-group tree signalling | `src/coyote_process_trees.ads/.adb`; native `pid_t` kill/getpgid adapters in `src/coyote_signal_bridge.c/.h` |
 | `LLM.Tools.Temp_File` | Tool-result size cap and spill | `src/llm/llm-tools-temp_file.ads/.adb` |
@@ -1429,7 +1429,7 @@ a delayed response; connect-timeout has no separate timing-specific AUnit test.
 2. If `Sandbox_Profile` is non-empty, call
    `LLM.Tools.Sandbox.Build_Bwrap_Args` and prepend `bwrap` with base
    isolation (`--ro-bind / / --dev /dev --proc /proc`) and per-rule
-   binds/ro-binds/tmpfs before `--`.
+   binds/ro-binds/tmpfs and explicit device binds before `--`.
 3. Reserve a launch in `Coyote_Process_Control`, then spawn a reset-wrapper
    command under `setsid(1)`. The wrapper restores the normal SIGTERM
    disposition before executing either `bwrap` or `$SHELL -lc command`.
@@ -1485,11 +1485,10 @@ not human acceptance.
 **Purpose:** Discovers sandbox profiles from `~/.coyote/sandbox/*.json`,
 loads their rule sets, and constructs `bwrap` argument lists.
 
-**Profile format:** Each profile is a JSON object with four optional array
-fields: `allowWrite`, `denyWrite`, `denyRead`, `allowRead`.  Each array
-contains paths; `~` and `~/...` are expanded at execution time, and all
-relative paths,
-including `.` and `..` components, are normalized against the command CWD.
+**Profile format:** Each profile is a JSON object with five optional arrays:
+`allowWrite`, `denyWrite`, `denyRead`, `allowRead`, and `allowDevices`.
+Filesystem paths support `~` and `~/...` expansion and CWD-relative paths
+including `.` and `..`. Device paths are literal absolute `/dev/...` paths.
 
 **`Available_Profiles`:** Scans `~/.coyote/sandbox/` for `*.json` files;
 returns the stems as profile names.  Returns an empty vector when the
@@ -1506,9 +1505,20 @@ entries by path depth (slash count, shallowest first); produces `bwrap`
 arguments: `--bind <path> <path>` for `allowWrite`, `--ro-bind <path> <path>`
 for `denyWrite` and `allowRead`, `--tmpfs <path>` for `denyRead`.
 
-**Typed profile management:** `Profile` owns four string vectors for the
-allow-write, deny-write, deny-read, and allow-read rule arrays. Profile names
-are validated as safe file stems before any path is formed. `Load_Profile_Typed`
+**Device grants:** Load and save validate syntax without assuming hardware is
+present. At launch, require an existing canonical character node and reject
+symlinks (including parent aliases), directories, block devices, and device
+paths under group/other-writable or differently owned directories below
+`/dev`. Reject ordinary rules targeting `/`, `/dev`, or a descendant when
+there are grants, so they cannot replace the private `/dev`. Emit a
+deduplicated `--dev-bind <path> <path>` per node after the filesystem rules.
+No `-try` fallback is used. The native check never opens the driver;
+Bubblewrap and the OS enforce binding and access respectively. Validation
+assumes a trusted, stable host device hierarchy between check and mount.
+Every command using the profile gains access to the listed drivers.
+
+**Typed profile management:** `Profile` owns a string vector for each rule
+array. Profile names are validated as safe file stems before any path is formed. `Load_Profile_Typed`
 parses a regular JSON profile and raises `Sandbox_Error` for invalid names,
 missing files, malformed objects, wrong field types, or non-string array
 members. `Save_Profile`/`Edit_Profile` replace profiles through an atomic
@@ -1519,7 +1529,7 @@ removing the old file, preserving historical session-header references.
 it names the old profile and preserves unrelated settings fields. Session
 JSONL headers are not rewritten.
 
-**Profile serialization:** The four rule arrays are always written. Missing
+**Profile serialization:** The five rule arrays are always written. Missing
 arrays in an existing profile default to empty vectors for compatibility.
 `Available_Profiles` filters regular `*.json` files to valid names and returns a
 deterministically sorted vector.
@@ -2793,13 +2803,15 @@ startup and is the sole GTK conversation presentation (see §5.15).
   in-memory drafts, marks dirty drafts in the list, stages New and Duplicate
   without writing files, validates and saves all dirty drafts with Save, and
   reloads persisted state with Cancel. Rename and Delete are intentionally
-  absent from this UI. The four editable rule collections are presented by
+  absent from this UI. The five editable rule collections are presented by
   one single-selection `GtkTreeView` backed by a three-column `GtkListStore`:
   visible Rule category and Path columns plus a hidden numeric rule key. Rows
-  are ordered by the four categories and preserve path order. A shared bottom
+  are ordered by category and preserve path order. A shared bottom
   action row provides Add Path, Edit Selected, and Remove Selected. Add and
   Edit use an arbitrary-text path dialog; Add also chooses the rule category,
-  preserving path spelling and missing paths. Profile persistence is
+  preserving path spelling and missing paths. The device category validates
+  path syntax on Save and explains that every command gains device access.
+  Profile persistence is
   synchronous local backend access; a failed Save retains unsaved drafts and
   reports failed profiles. Use Profile enqueues typed `Set_Sandbox` for the
   selected agent. The existing Agent → Sandbox Profile... and Ctrl+Shift+S
@@ -3760,6 +3772,7 @@ planned qualification; no end-to-end qualification or product acceptance is clai
 | REQ-CORE-113f–113i | `Coyote_App.Frontend.GUI`, `Coyote_GUI.Sandbox_Profile_Window`, `Coyote_GUI.Prompt_Queue`, `LLM.Tools.Sandbox` |
 | REQ-CORE-143 | `Coyote_App.Frontend.GUI` (status area and `Subagent model` readout), `Coyote_GUI.Prompt_Queue`, `Coyote_App` (`Subagent_Model_Override_State`), `LLM.Agent` (`Effective_Subagent_Model`) |
 | REQ-CORE-235 | `LLM.Tools.Sandbox`, `LLM.Settings`, `LLM.Tools.Shell` |
+| REQ-CORE-235a | `LLM.Tools.Sandbox`, `LLM.Tools.Shell`, `Coyote_GUI.Sandbox_Profile_Window` |
 | REQ-CORE-260–262, 270–271 (planned) | `Coyote_GUI.Canvas`, `Coyote_Canvas.Document`, `Images`, `Store`; SDD-CANVAS §§4–5 |
 | REQ-CORE-261 (PCR-135 live Eraser) | Transient ink-only preview; atomic release/cancel semantics | `Coyote_GUI.Canvas`, Canvas composition; SDD-CORE §5.51 and SDD-CANVAS §§4.2, 5.1 |
 | REQ-CORE-263–266 | `Coyote_GUI.Canvas`, `Prompt_Queue`, `Coyote_App`, `LLM.Agent`, `LLM.Types`, adapter delegates, `Session_Store`, `History`, `Compaction`, Canvas `Store`; SDD-CANVAS §§5–6 |

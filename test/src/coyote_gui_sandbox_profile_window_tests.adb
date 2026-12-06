@@ -2,6 +2,7 @@
 --
 --  Project: coyote
 
+with Ada.Directories;
 with Ada.Environment_Variables;
 with AUnit.Assertions;
 with AUnit.Test_Caller;
@@ -9,6 +10,10 @@ with Coyote_GUI.Prompt_Queue;
 with Coyote_GUI.Sandbox_Profile_Window;
 with Coyote_GUI.Sandbox_Profile_Window.Testing;
 with Gtk.Button;
+with Gtk.Container;
+with Gtk.List_Store; use Gtk.List_Store;
+with Gtk.Menu_Item;
+with Gtk.Widget;
 with Glib;
 with Gtk.Enums;
 with Gtk.Tree_Model;
@@ -22,6 +27,10 @@ package body Coyote_GUI_Sandbox_Profile_Window_Tests is
 
    use AUnit.Assertions;
    use type Glib.Gint;
+   use type Gtk.Menu_Item.Gtk_Menu_Item;
+   use type Gtk.Widget.Gtk_Widget;
+   use type Gtk.Widget.Widget_List.Glist;
+   use type Gtk.Tree_Model.Gtk_Tree_Iter;
    use type Gtk.Tree_Model.Gtk_Tree_Model;
    use type Gtk.Tree_View.Gtk_Tree_View;
    use type Gtk.Tree_View_Column.Gtk_Tree_View_Column;
@@ -159,6 +168,109 @@ package body Coyote_GUI_Sandbox_Profile_Window_Tests is
       Parent.Destroy;
    end Test_Path_Editors_Use_Tree_Views;
 
+   procedure Test_Device_Path_Persists (T : in out Test) is
+      use Coyote_GUI.Sandbox_Profile_Window.Testing;
+      use LLM.Tools.Sandbox;
+      use Gtk.Widget.Widget_List;
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Had_Home : constant Boolean := Ada.Environment_Variables.Exists ("HOME");
+      Home    : constant String :=
+        Ada.Directories.Current_Directory & "/sandbox_gui_device_test_home";
+      Parent  : Gtk.Window.Gtk_Window;
+      Queue   : aliased Coyote_GUI.Prompt_Queue.Queue;
+      Window  : aliased Coyote_GUI.Sandbox_Profile_Window.Instance;
+      Profile : LLM.Tools.Sandbox.Profile;
+      Store   : Gtk.List_Store.Gtk_List_Store;
+      Model   : Gtk.Tree_Model.Gtk_Tree_Model;
+      Iter    : Gtk.Tree_Model.Gtk_Tree_Iter;
+      Save    : Gtk.Menu_Item.Gtk_Menu_Item;
+
+      function Find_Save
+        (Widget : Gtk.Widget.Gtk_Widget) return Gtk.Menu_Item.Gtk_Menu_Item
+      is
+         Children : Gtk.Widget.Widget_List.Glist;
+         Node     : Gtk.Widget.Widget_List.Glist;
+         Found    : Gtk.Menu_Item.Gtk_Menu_Item := null;
+      begin
+         if Widget = null then
+            return null;
+         elsif Widget.all in Gtk.Menu_Item.Gtk_Menu_Item_Record'Class then
+            declare
+               Item : constant Gtk.Menu_Item.Gtk_Menu_Item :=
+                 Gtk.Menu_Item.Gtk_Menu_Item (Widget);
+            begin
+               if Item.Get_Label = "_Save" then
+                  return Item;
+               end if;
+               return Find_Save (Item.Get_Submenu);
+            end;
+         elsif Widget.all not in Gtk.Container.Gtk_Container_Record'Class
+         then
+            return null;
+         end if;
+         Children := Gtk.Container.Gtk_Container (Widget).Get_Children;
+         Node := Children;
+         Search : while Node /= Null_List loop
+            Found := Find_Save (Get_Data (Node));
+            exit Search when Found /= null;
+            Node := Next (Node);
+         end loop Search;
+         Free (Children);
+         return Found;
+      end Find_Save;
+
+      procedure Cleanup is
+      begin
+         if Parent /= null then
+            Parent.Destroy;
+         end if;
+         if Had_Home then
+            Ada.Environment_Variables.Set ("HOME", Old_Home);
+         else
+            Ada.Environment_Variables.Clear ("HOME");
+         end if;
+         Ada.Directories.Delete_Tree (Home);
+      end Cleanup;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Ada.Directories.Create_Directory (Home);
+      begin
+         Ada.Environment_Variables.Set ("HOME", Home);
+         Profile.Allow_Devices.Append ("/dev/null");
+         Save_Profile ("devices", Profile);
+         Gtk.Window.Gtk_New (Parent, Gtk.Enums.Window_Toplevel);
+         Coyote_GUI.Sandbox_Profile_Window.Create
+           (S => Window, Main_Window => Parent.all'Access,
+            Prompt_Queue => Queue'Access, Target_Agent_Id => "test-agent");
+         Store := Path_Store (Window);
+         Model := Path_View (Window).Get_Model;
+         Iter  := Gtk.Tree_Model.Get_Iter_First (Model);
+         Assert
+           (Iter /= Gtk.Tree_Model.Null_Iter
+            and then Gtk.Tree_Model.Get_String (Model, Iter, 0)
+              = "Allow devices"
+            and then Gtk.Tree_Model.Get_String (Model, Iter, 1) = "/dev/null",
+            "persisted device grant must appear in the device category");
+         Store.Set (Iter, 1, "/dev/zero");
+         Save := Find_Save (Gtk.Widget.Gtk_Widget (Manager_Window (Window)));
+         Assert (Save /= null, "profile Save menu item must exist");
+         Save.Activate;
+         Profile := Load_Profile_Typed ("devices");
+         Assert
+           (not Profile.Allow_Devices.Is_Empty
+            and then Profile.Allow_Devices.First_Element = "/dev/zero",
+            "Save must persist a device-only edit in the device list");
+      exception
+         when others =>
+            Cleanup;
+            raise;
+      end;
+      Cleanup;
+   end Test_Device_Path_Persists;
+
    package Sandbox_Profile_Window_Caller is new AUnit.Test_Caller
      (Coyote_GUI_Sandbox_Profile_Window_Tests.Test);
 
@@ -183,6 +295,10 @@ package body Coyote_GUI_Sandbox_Profile_Window_Tests is
             Coyote_GUI_Sandbox_Profile_Window_Tests
               .Test_Path_Editors_Use_Tree_Views'
               Access));
+      Result.Add_Test
+        (Sandbox_Profile_Window_Caller.Create
+           ("sandbox profile device path persists through Save",
+            Test_Device_Path_Persists'Access));
       return Result;
    end Suite;
 

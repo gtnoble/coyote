@@ -211,8 +211,13 @@ all writes before Save. Verify Cancel discards edits to multiple profiles and
 removes unsaved New/Duplicate drafts. Verify Refresh preserves dirty drafts and
 loads clean external changes. Verify Rename and Delete are absent from the
 manager; compatibility rename remains covered separately by backend tests.
-Verify the four rule lists preserve `~`, `.`, `./`, absolute, and missing path
-spellings. Verify Use Profile queues the active-session `Set_Sandbox` command
+Verify the four filesystem rule categories preserve `~`, `.`, `./`, absolute,
+and missing path spellings. In a separate profile, add `/dev/kvm` in Allow
+devices, save, and verify `allowDevices` on disk and in the reopened editor.
+On a KVM host with existing user access, run a paused diskless, networkless
+QEMU KVM-only probe through that profile; the same probe under the ordinary
+profile must fail to access KVM. A missing device must prevent the command
+from running. Verify Use Profile queues the active-session `Set_Sandbox` command
 and rejects an unsaved new profile. Full interaction remains display-backed
 qualification.
 

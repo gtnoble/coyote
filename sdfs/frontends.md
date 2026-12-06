@@ -3315,3 +3315,10 @@ and model override/default/fallback precedence. GTK interactions passed
 passed its AUnit, Mallard validation/link and CLI checks. No live-provider
 run or interactive desktop acceptance was performed; the installed binary
 was not updated.
+
+## 2026-12-05 — Sandbox Profiles device category (PCR-167)
+
+The existing path editor now supports Allow devices. Device rows participate
+in draft comparison, validation, Save, and reload without changing the
+active-session chooser. The path dialog explains that all commands using the
+profile can use granted devices; built-in Help describes the same boundary.

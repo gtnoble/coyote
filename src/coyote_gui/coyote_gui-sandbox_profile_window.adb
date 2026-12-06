@@ -64,6 +64,7 @@ package body Coyote_GUI.Sandbox_Profile_Window is
    use type Gtk.Window.Gtk_Window;
 
    Current_Instance : access Instance := null;
+   Device_Category  : constant := 5;
 
    type Group_Name_Array is
      array (Positive range <>)
@@ -154,7 +155,8 @@ package body Coyote_GUI.Sandbox_Profile_Window is
         Vectors_Equal (Left.Allow_Write, Right.Allow_Write)
         and then Vectors_Equal (Left.Deny_Write, Right.Deny_Write)
         and then Vectors_Equal (Left.Deny_Read, Right.Deny_Read)
-        and then Vectors_Equal (Left.Allow_Read, Right.Allow_Read);
+        and then Vectors_Equal (Left.Allow_Read, Right.Allow_Read)
+        and then Vectors_Equal (Left.Allow_Devices, Right.Allow_Devices);
    end Profile_Equal;
 
    function Any_Dirty (S : Instance) return Boolean is
@@ -236,7 +238,8 @@ package body Coyote_GUI.Sandbox_Profile_Window is
      (To_Unbounded_String ("Allow write"),
       To_Unbounded_String ("Deny write"),
       To_Unbounded_String ("Deny read"),
-      To_Unbounded_String ("Allow read"));
+      To_Unbounded_String ("Allow read"),
+      To_Unbounded_String ("Allow devices"));
 
    function Category_Label (Category : Natural) return String is
    begin
@@ -272,6 +275,8 @@ package body Coyote_GUI.Sandbox_Profile_Window is
             Profile.Deny_Read.Append (Path);
          when 4 =>
             Profile.Allow_Read.Append (Path);
+         when Device_Category =>
+            Profile.Allow_Devices.Append (Path);
          when others =>
             null;
       end case;
@@ -343,6 +348,9 @@ package body Coyote_GUI.Sandbox_Profile_Window is
       end loop;
       for Path of Value.Allow_Read loop
          Append_Path (Store, 4, Path);
+      end loop;
+      for Path of Value.Allow_Devices loop
+         Append_Path (Store, Device_Category, Path);
       end loop;
    end Fill_Path_List;
 
@@ -476,6 +484,11 @@ package body Coyote_GUI.Sandbox_Profile_Window is
       Path_Field.Set_Text (Initial);
       Path_Field.Set_Width_Chars (48);
       Dialog.Get_Content_Area.Pack_Start (Path_Field, False, False, 8);
+      Gtk.Label.Gtk_New
+        (Label, "Allow devices: enter an exact /dev path (e.g. /dev/kvm)."
+         & ASCII.LF & "All commands in the profile can use granted devices.");
+      Label.Set_Halign (Gtk.Widget.Align_Start);
+      Dialog.Get_Content_Area.Pack_Start (Label, False, False, 8);
       Dummy := Dialog.Add_Button ("_Edit", Gtk.Dialog.Gtk_Response_OK);
       Dummy := Dialog.Add_Button ("_Cancel", Gtk.Dialog.Gtk_Response_Cancel);
       pragma Unreferenced (Dummy);
@@ -895,6 +908,16 @@ package body Coyote_GUI.Sandbox_Profile_Window is
                            end if;
                         end loop;
                      end;
+                  end loop;
+                  for Path of S.Drafts.Element (Left).Profile.Allow_Devices
+                  loop
+                     if not LLM.Tools.Sandbox.Is_Valid_Device_Path (Path)
+                     then
+                        Message := To_Unbounded_String
+                          ("Invalid Allow devices path in '" & Name
+                           & "': '" & Path & "'. Enter an exact /dev path.");
+                        return False;
+                     end if;
                   end loop;
                end if;
                if Left < S.Drafts.Last_Index then
