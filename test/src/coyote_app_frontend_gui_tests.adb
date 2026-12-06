@@ -353,6 +353,12 @@ package body Coyote_App_Frontend_GUI_Tests is
             Gtk.Widget.Gtk_Widget (Activity)),
          "the activity group presents Status as a selectable label");
       Assert
+        (Gtk.Box.Get_Child
+           (Gtk.Box.Gtk_Box
+              (Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Flow_Child (Activity, 0)))),
+            1) = Gtk.Widget.Gtk_Widget (Status_Value (Frontend)),
+         "the status value sits beside its caption without a frame");
+      Assert
         (Status_Value (Frontend).Get_Selectable
          and then Status_Value (Frontend).Get_Single_Line_Mode
          and then Status_Value (Frontend).Get_Ellipsize
@@ -362,7 +368,7 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Flow_Child_Count (Activity) = 3
          and then Flow_Child_Count (Models) = 4
          and then Flow_Child_Count (Session_Group) = 2,
-         "each status group packs one direct framed cell per field");
+         "each status group packs one direct cell per field");
       Assert
         (Progress.Get_Fraction = 0.0
          and then Context_Text (Frontend) = "Unavailable"
@@ -996,7 +1002,7 @@ package body Coyote_App_Frontend_GUI_Tests is
             Count : constant Natural := Flow_Child_Count (Group);
             Cell : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
             Minimum, Natural_Width : Glib.Gint;
-            Frame_Allowance, Allowance : Glib.Gint := 0;
+            First_Allowance, Allowance : Glib.Gint := 0;
             Previous_X, Previous_Y, Previous_Width : Glib.Gint := 0;
             X, Y : Glib.Gint;
             Ok : Boolean;
@@ -1012,10 +1018,10 @@ package body Coyote_App_Frontend_GUI_Tests is
                   and then Allowance >= 0,
                   Name & " cell keeps at least its natural width");
                if Index = 0 then
-                  Frame_Allowance := Allowance;
+                  First_Allowance := Allowance;
                else
                   Assert
-                    (abs (Allowance - Frame_Allowance) <= 2,
+                    (abs (Allowance - First_Allowance) <= 2,
                      Name & " cells receive no extra fill width");
                end if;
                Ok := Child_Position (Cell, Group, X, Y);

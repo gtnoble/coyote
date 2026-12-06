@@ -55,7 +55,7 @@ qualification, parity, or acceptance claim is made.
 current font and theme. An outer flow places groups side by side when they
 fit and wraps them in reading order when they do not. Each group wraps whole
 fields as needed. A field is ellipsized only when too wide for a line by itself.
-Text values are single-line framed selectable labels whose full text remains
+Text values are borderless single-line labels whose full text remains
 selectable and copyable and is available in a tooltip, and the `Context used`
 meter is sized to its readout so the text stays inside. No fixed pixel width,
 character count, or field-count cap governs the layout. Section 5.34 and §4.1
@@ -2704,7 +2704,7 @@ startup and is the sole GTK conversation presentation (see §5.15).
   trailing space rather than stretching cells. A field is ellipsized only
   when its natural width exceeds a line by itself; the full value remains
   selectable and copyable and is exposed as a tooltip.
-  Every text field value is a single-line, framed, read-only,
+  Every text field value is a single-line, borderless, read-only,
   selectable and copyable label with a mnemonic caption; the field set is
   fixed, and an unavailable value is never removed. No fixed pixel width,
   character count, or field-count cap governs the group layout.

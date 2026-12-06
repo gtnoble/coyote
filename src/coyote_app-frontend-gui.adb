@@ -35,7 +35,6 @@ with Gtk.Enums;
 with Gtk.Event_Box;
 with Gtk.Flow_Box;
 with Gtk.Flow_Box_Child;
-with Gtk.Frame;
 with Gtk.Handlers;
 with Gtk.Message_Dialog;
 with Gtk.Image;
@@ -6094,19 +6093,16 @@ package body Coyote_App.Frontend.GUI is
             Caption : String)
          is
             Cell  : Gtk.Box.Gtk_Box;
-            Frame : Gtk.Frame.Gtk_Frame;
             Field : Gtk.Label.Gtk_Label renames F.Footer_Fields (Id);
             Label : Gtk.Label.Gtk_Label renames F.Footer_Captions (Id);
          begin
-            Gtk.Box.Gtk_New_Hbox (Cell, False, 3);
+            Gtk.Box.Gtk_New_Hbox (Cell, False, 4);
             Gtk.Label.Gtk_New (Label, Caption & ":");
-            Gtk.Frame.Gtk_New (Frame);
             Gtk.Label.Gtk_New (Field);
             Field.Set_Selectable (True);
             Field.Set_Single_Line_Mode (True);
             Field.Set_Xalign (0.0);
-            Field.Set_Margin_Start (3);
-            Field.Set_Margin_End (3);
+            Field.Set_Valign (Gtk.Widget.Align_Center);
             --  Preserve both ends (including the selection endpoints)
             --  when GTK shortens a value.
             Field.Set_Ellipsize (Pango.Layout.Ellipsize_Middle);
@@ -6114,10 +6110,8 @@ package body Coyote_App.Frontend.GUI is
             Field.Set_Name ("coyote-help-status");
             Field.On_Button_Press_Event (On_Help_Event'Access);
             Set_Footer_Value (Field, "");
-            Frame.Add (Field);
-            Frame.Set_Valign (Gtk.Widget.Align_Center);
             Cell.Pack_Start (Label, False, False, 0);
-            Cell.Pack_Start (Frame, True, True, 0);
+            Cell.Pack_Start (Field, True, True, 0);
             Add_Cell (Group, Cell);
          end Add_Field;
       begin

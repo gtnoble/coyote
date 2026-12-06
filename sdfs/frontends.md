@@ -3381,3 +3381,16 @@ runner containment self-test passed, and the Help harness passed.
 At 1920×1080 under Xfwm, an offline fixture showed two rows at default
 zoom and one after zooming out, with all fields present in both cases.
 The installed binary was not updated.
+
+## 2026-12-06 — Borderless GTK status readouts
+
+The status footer's text values now sit directly beside their captions as
+borderless, selectable labels. Copy, full-value tooltips, contextual Help,
+and natural-width wrapping remain; the `Context used` meter is unchanged.
+The layout regression checks that the value is not wrapped in a frame.
+
+Both development builds passed. With GTK criticals fatal under Xvfb, the
+GUI suite passed 153/153; the compact footer and layout regressions also
+passed on Kokodi. GTK interactions passed 9/9, the runner containment
+self-test passed, and the Help harness passed. The installed binary was
+not updated.
