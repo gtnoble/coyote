@@ -85,6 +85,8 @@ package Coyote_App.Frontend.GUI.Testing is
    function Status_Box
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Box.Gtk_Box;
 
+   --  The status content box remains a vertical Gtk.Box whose sole child
+   --  is the width-adaptive footer group.
    function Status_Content_Box
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Box.Gtk_Box;
 
@@ -94,8 +96,13 @@ package Coyote_App.Frontend.GUI.Testing is
      (F : Coyote_App.Frontend.GUI.Instance)
       return Gtk.Event_Box.Gtk_Event_Box;
 
-   --  Content-box groups, in packing order: Activity, separator, Models,
-   --  Session.
+   --  Width-adaptive footer: the status content box's sole child is an
+   --  outer footer flow whose three framed cells wrap the field groups.
+   function Status_Footer_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
+
+   --  Footer groups inside the outer flow, in packing order: Activity,
+   --  Models, Session.
    function Status_Activity_Group
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box;
    function Status_Models_Group

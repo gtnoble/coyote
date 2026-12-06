@@ -15,12 +15,18 @@ with Coyote_GUI.Conversation_Stack.Testing;
 with GNAT.OS_Lib;
 with Glib;
 with Glib.Values;
+with Gtk.Bin;
+with Gtk.Box;
+with Gtk.Flow_Box;
+with Gtk.Flow_Box_Child;
 with Gtk.Text_Buffer;
 with Gtk.Text_Iter;
 with Gtk.Widget;
 
 package body Coyote_App.Frontend.GUI.Testing is
    use type Coyote_App.Agent_Registry.Lifecycle_Status;
+   use type Gtk.Flow_Box.Gtk_Flow_Box;
+   use type Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
    use type Gtk.Tree_Model.Gtk_Tree_Iter;
    use type Gtk.Widget.Gtk_Widget;
 
@@ -180,30 +186,50 @@ package body Coyote_App.Frontend.GUI.Testing is
       return Gtk.Event_Box.Gtk_Event_Box (Parent);
    end Status_Event_Box;
 
+   function Status_Footer_Group
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Flow_Box.Gtk_Flow_Box
+   is
+      Child : constant Gtk.Widget.Gtk_Widget :=
+        Gtk.Box.Get_Child (F.Status_Content_Box, 0);
+   begin
+      if Child /= null
+        and then Child.all in Gtk.Flow_Box.Gtk_Flow_Box_Record'Class
+      then
+         return Gtk.Flow_Box.Gtk_Flow_Box (Child);
+      end if;
+      return null;
+   end Status_Footer_Group;
+
    procedure Status_Groups
      (F       :     Coyote_App.Frontend.GUI.Instance;
       Activity : out Gtk.Flow_Box.Gtk_Flow_Box;
       Models   : out Gtk.Flow_Box.Gtk_Flow_Box;
       Session  : out Gtk.Flow_Box.Gtk_Flow_Box)
    is
-      Box    : constant Gtk.Box.Gtk_Box := F.Status_Content_Box;
+      Footer : constant Gtk.Flow_Box.Gtk_Flow_Box :=
+        Status_Footer_Group (F);
+      Cell   : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
       Child  : Gtk.Widget.Gtk_Widget;
-      Groups : Natural := 0;
    begin
       Activity := null;
       Models   := null;
       Session  := null;
-      for Index in 0 .. 7 loop
-         Child := Gtk.Box.Get_Child (Box, Glib.Gint (Index));
-         exit when Child = null;
-         if Child.all in Gtk.Flow_Box.Gtk_Flow_Box_Record'Class then
-            Groups := Groups + 1;
-            case Groups is
-               when 1 =>
+      if Footer = null then
+         return;
+      end if;
+      for Index in 0 .. 2 loop
+         Cell := Footer.Get_Child_At_Index (Glib.Gint (Index));
+         exit when Cell = null;
+         Child := Gtk.Bin.Get_Child (Gtk.Bin.Gtk_Bin (Cell));
+         if Child /= null
+           and then Child.all in Gtk.Flow_Box.Gtk_Flow_Box_Record'Class
+         then
+            case Index is
+               when 0 =>
                   Activity := Gtk.Flow_Box.Gtk_Flow_Box (Child);
-               when 2 =>
+               when 1 =>
                   Models := Gtk.Flow_Box.Gtk_Flow_Box (Child);
-               when 3 =>
+               when 2 =>
                   Session := Gtk.Flow_Box.Gtk_Flow_Box (Child);
                when others =>
                   null;

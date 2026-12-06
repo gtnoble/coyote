@@ -6066,17 +6066,10 @@ package body Coyote_App.Frontend.GUI is
 
       declare
          use Gtk.Enums;
-         Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
+         Groups, Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
          Context_Box : Gtk.Box.Gtk_Box;
          Meter       : Gtk.Overlay.Gtk_Overlay;
          Meter_Size  : Gtk.Size_Group.Gtk_Size_Group;
-         Sep         : Gtk.Separator.Gtk_Separator;
-
-         procedure Add_Group (Group : out Gtk.Flow_Box.Gtk_Flow_Box) is
-         begin
-            Coyote_GUI.Footer_Group.Gtk_New (Group);
-            F.Status_Content_Box.Pack_Start (Group, False, True, 0);
-         end Add_Group;
 
          procedure Add_Cell
            (Group : Gtk.Flow_Box.Gtk_Flow_Box;
@@ -6089,6 +6082,12 @@ package body Coyote_App.Frontend.GUI is
             Child.Add (Cell);
             Group.Insert (Child, -1);
          end Add_Cell;
+
+         procedure Add_Group (Group : out Gtk.Flow_Box.Gtk_Flow_Box) is
+         begin
+            Coyote_GUI.Footer_Group.Gtk_New (Group);
+            Add_Cell (Groups, Group);
+         end Add_Group;
 
          procedure Add_Field
            (Group : Gtk.Flow_Box.Gtk_Flow_Box; Id : Status_Field;
@@ -6129,9 +6128,15 @@ package body Coyote_App.Frontend.GUI is
          Status_Help.Set_Name ("coyote-help-status");
          Status_Help.Add_Events (Gdk.Event.Button_Press_Mask);
          Status_Help.On_Button_Press_Event (On_Help_Event'Access);
-         Gtk.Box.Gtk_New_Vbox (F.Status_Content_Box, False, 2);
+         Gtk.Box.Gtk_New_Vbox (F.Status_Content_Box, False, 0);
          Status_Help.Add (F.Status_Content_Box);
          Status_Box.Pack_Start (Status_Help, False, True, 0);
+
+         Coyote_GUI.Footer_Group.Gtk_New (Groups);
+         --  Space groups farther apart than the fields they contain.
+         Groups.Set_Column_Spacing (24);
+         F.Status_Content_Box.Pack_Start
+           (Groups, Expand => False, Fill => True, Padding => 0);
 
          Add_Group (Activity);
          Add_Field (Activity, Lifecycle_Status, "Status");
@@ -6161,8 +6166,6 @@ package body Coyote_App.Frontend.GUI is
          Context_Box.Pack_Start (Meter, True, True, 0);
          Add_Cell (Activity, Context_Box);
 
-         Gtk.Separator.Gtk_New_Hseparator (Sep);
-         F.Status_Content_Box.Pack_Start (Sep, False, True, 0);
          Add_Group (Models);
          Add_Field (Models, Current_Model, "Current model");
          Add_Field (Models, Subagent_Model, "Subagent model");

@@ -3364,3 +3364,20 @@ self-test passed, and the Help harness passed. An earlier full-suite attempt
 reported 1,169 passes before timing out in the Conversation Stack tests; the
 two queued-image cases at that point passed individually. No full-suite pass,
 formal qualification, or acceptance is claimed. Requirements are unchanged.
+
+## 2026-12-06 — Width-adaptive GTK status footer
+
+The Activity, Models, and Session groups now share a natural-width flow.
+They sit side by side when they fit and wrap in reading order otherwise.
+A group wider than the available line still wraps its fields internally.
+Wider gaps distinguish groups without a full-width divider. No status
+fields, copy behavior, or contextual Help targets were removed.
+
+Both development builds passed. Under Xvfb with GTK criticals fatal,
+153/153 GUI tests passed. The compact footer regression covers one,
+two, and three group rows and resizing back to one, and passed with
+Adwaita, Adwaita Dark, and Kokodi. GTK interactions passed 9/9, the
+runner containment self-test passed, and the Help harness passed.
+At 1920×1080 under Xfwm, an offline fixture showed two rows at default
+zoom and one after zooming out, with all fields present in both cases.
+The installed binary was not updated.

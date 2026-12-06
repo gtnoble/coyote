@@ -23,6 +23,7 @@
   <section id="scope">
     <title>Selected agent and wrapping</title>
     <p>The Status message, tool counts, and context occupancy belong to the selected agent. Selecting another agent in the <gui>Agents Window</gui> shows that agent's live status. Replaying or clearing a conversation does not replace the selected agent's status.</p>
+    <p>The groups sit side by side when there is room. As the window narrows, groups move onto additional lines in the same order.</p>
     <p>Each group packs whole fields left to right. When the window is narrow, a group wraps whole fields onto additional lines so they stay visible, and spare width remains at the end of a line rather than stretching fields. A field is shortened only when it is too wide for a line by itself; select it to copy the full value, or hover over it to see the complete text in a tooltip. The Status field remains a single line. The <gui>Context used</gui> meter is sized to the text it displays, so its token counts and percentage stay inside the meter. Step and turn summary rows inside the conversation are historical metadata for completed assistant or tool steps; they are not live progress indicators.</p>
   </section>
 </page>

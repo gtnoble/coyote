@@ -52,8 +52,9 @@ qualification, parity, or acceptance claim is made.
 
 **Status footer layout amendment (2026-12-06):** The three footer groups use
 `Coyote_GUI.Footer_Group` to measure natural caption and value widths at the
-current font and theme, then pack whole fields left-to-right with spare space
-trailing. A field is ellipsized only when it is too wide for a line by itself.
+current font and theme. An outer flow places groups side by side when they
+fit and wraps them in reading order when they do not. Each group wraps whole
+fields as needed. A field is ellipsized only when too wide for a line by itself.
 Text values are single-line framed selectable labels whose full text remains
 selectable and copyable and is available in a tooltip, and the `Context used`
 meter is sized to its readout so the text stays inside. No fixed pixel width,
@@ -470,7 +471,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Updates` | Protected agent→GTK queue | `src/coyote_gui/coyote_gui-updates.ads/.adb` |
 | `Coyote_GUI.Prompt_Queue` | Protected GTK→agent queue | `src/coyote_gui/coyote_gui-prompt_queue.ads/.adb` |
 | `Coyote_GUI.Conversation_Stack` | Native GTK exchange and step-frame host, update routing, Markdown response lifecycle, local-image request context, tool cards, and reset handling | `src/coyote_gui/coyote_gui-conversation_stack.ads/.adb` |
-| `Coyote_GUI.Footer_Group` | Internal GTK status-footer layout helper; measures caption and value natural widths at the current font and theme, packs whole fields left-to-right with trailing spare space, and ellipsizes only a field wider than its own line | `src/coyote_gui/coyote_gui-footer_group.ads/.adb` |
+| `Coyote_GUI.Footer_Group` | Internal GTK height-for-width helper; packs natural-width groups or whole fields in reading order and wraps when the next cell does not fit | `src/coyote_gui/coyote_gui-footer_group.ads/.adb` |
 | `Coyote_GUI.Response_Table` | Private adaptive GTK realization of native GFM response tables; local horizontal overflow and complete-grid Canvas capture | `src/coyote_gui/coyote_gui-response_table.ads/.adb` |
 | `Coyote_GUI.Text_Safety` | Conversation layout, NUL-safe UTF-8 streaming, fresh-iterator appends and boundary task ownership | `src/coyote_gui/coyote_gui-text_safety.ads/.adb` |
 | `Coyote_GUI.Transcript_Text_View` | Private GTK text view that follows the viewport width and updates its height after rewrapping | `src/coyote_gui/coyote_gui-transcript_text_view.ads/.adb` |
@@ -2695,15 +2696,15 @@ startup and is the sole GTK conversation presentation (see §5.15).
 - The main window uses one vertical `Gtk.Box` with the expanding conversation
   scroller first, followed by a horizontal `Gtk.Separator`, a padded prompt
   control area, a second horizontal `Gtk.Separator`, and a padded persistent
-  status area. The status area is a vertical box of three
-  `Coyote_GUI.Footer_Group` containers with a thin `Gtk.Separator` between the
-  status and context group and the remaining groups. `Footer_Group` measures
-  each caption and value at its natural width for the current font and theme,
-  then packs whole fields left-to-right, starting a new line when the next
-  field does not fit and leaving spare space trailing rather than stretching
-  fields. A field is ellipsized only when its natural width exceeds a line by
-  itself; the full value remains selectable and copyable and is exposed as a
-  tooltip. Every text field value is a single-line, framed, read-only,
+  status area. The three groups share an outer `Coyote_GUI.Footer_Group`,
+  with larger gaps between groups than between fields. The outer flow wraps
+  whole groups when they do not fit side by side. An individual group too
+  wide for a line takes the available width and wraps its whole fields.
+  Both levels use natural widths for the current font and theme and leave
+  trailing space rather than stretching cells. A field is ellipsized only
+  when its natural width exceeds a line by itself; the full value remains
+  selectable and copyable and is exposed as a tooltip.
+  Every text field value is a single-line, framed, read-only,
   selectable and copyable label with a mnemonic caption; the field set is
   fixed, and an unavailable value is never removed. No fixed pixel width,
   character count, or field-count cap governs the group layout.
