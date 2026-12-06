@@ -7,7 +7,10 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with LLM.Tools;
 with LLM.Tools.Temp_File;
 with LLM.Tools.Shell;
+with LLM.Tool_Capture;
 with Coyote_Process_Control;
+with GNATCOLL.OS.FS;
+with System;
 
 package body LLM_Tools_Tests is
 
@@ -1025,6 +1028,347 @@ package body LLM_Tools_Tests is
               "manual abort must not wait for the detached writer to exit");
    end Test_Shell_Abort_Detached_Writer;
 
+   --  ── Capture split / archive tests ─────────────────────────────────
+
+   package Capture renames LLM.Tool_Capture;
+   use type Capture.Capture_Status;
+   use type GNATCOLL.OS.FS.File_Descriptor;
+   use type System.Address;
+
+   function Make_Temp_Directory return String is
+      function Make_Directory (Template : System.Address)
+        return System.Address
+        with Import, Convention => C, External_Name => "mkdtemp";
+      Template : String := "/tmp/coyote-tool-capture-XXXXXX" & ASCII.NUL;
+      Made     : constant System.Address := Make_Directory (Template'Address);
+   begin
+      if Made = System.Null_Address then
+         raise Program_Error with "cannot create capture fixture directory";
+      end if;
+      return Template (Template'First .. Template'Last - 1);
+   end Make_Temp_Directory;
+
+   function Read_File (Path : String) return String is
+      FD : constant GNATCOLL.OS.FS.File_Descriptor :=
+        GNATCOLL.OS.FS.Open (Path);
+   begin
+      if FD = GNATCOLL.OS.FS.Invalid_FD then
+         return "";
+      end if;
+      declare
+         Data : constant String := GNATCOLL.OS.FS.Read (FD);
+      begin
+         GNATCOLL.OS.FS.Close (FD);
+         return Data;
+      end;
+   exception
+      when others =>
+         if FD /= GNATCOLL.OS.FS.Invalid_FD then
+            GNATCOLL.OS.FS.Close (FD);
+         end if;
+         return "";
+   end Read_File;
+
+   procedure Delete_Fixture (Directory : String) is
+   begin
+      if Ada.Directories.Exists (Directory) then
+         Ada.Directories.Delete_Tree (Directory);
+      end if;
+   end Delete_Fixture;
+
+   procedure Test_Capture_Splits_Streams (T : in out Test) is
+      pragma Unreferenced (T);
+      Directory  : constant String := Make_Temp_Directory;
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+      Status     : LLM.Tools.Shell.Execution_Status;
+      Captured   : Capture.Capture_Result;
+   begin
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json         =>
+           "{""command"":""printf out; printf err >&2""}",
+         Result            => Result,
+         Media_Type        => Media_Type,
+         Is_Error          => Is_Error,
+         Status            => Status,
+         Archive_Directory => Directory,
+         Preview_Limit     => 4_096,
+         Capture           => Captured);
+
+      Assert (not Is_Error and then Status = LLM.Tools.Shell.Completed,
+              "split-stream command should complete");
+      Assert (Captured.Output.Bytes = 3,
+              "stdout byte count should count only stdout, got "
+              & Long_Long_Integer'Image (Captured.Output.Bytes));
+      Assert (Captured.Error_Output.Bytes = 3,
+              "stderr byte count should count only stderr, got "
+              & Long_Long_Integer'Image (Captured.Error_Output.Bytes));
+      Assert (Captured.Output.Status = Capture.Complete
+                and then Captured.Error_Output.Status = Capture.Complete,
+              "both EOF streams should report Complete");
+      Assert (not Captured.Preview_Truncated,
+              "a short combined preview must not be truncated");
+      Assert (Read_File (To_String (Captured.Output.Artifact)) = "out",
+              "stdout artifact must contain exactly stdout bytes");
+      Assert (Read_File (To_String (Captured.Error_Output.Artifact)) = "err",
+              "stderr artifact must contain exactly stderr bytes");
+      Assert (Contains (To_String (Result), "out")
+                and then Contains (To_String (Result), "err"),
+              "combined text result should contain both streams");
+      Delete_Fixture (Directory);
+   exception
+      when others =>
+         Delete_Fixture (Directory);
+         raise;
+   end Test_Capture_Splits_Streams;
+
+   procedure Test_Capture_Disabled_Still_Previews (T : in out Test) is
+      pragma Unreferenced (T);
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+      Status     : LLM.Tools.Shell.Execution_Status;
+      Captured   : Capture.Capture_Result;
+   begin
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json         => "{""command"":""printf abcdefgh""}",
+         Result            => Result,
+         Media_Type        => Media_Type,
+         Is_Error          => Is_Error,
+         Status            => Status,
+         Archive_Directory => "",
+         Preview_Limit     => 4,
+         Capture           => Captured);
+
+      Assert (not Is_Error and then Status = LLM.Tools.Shell.Completed,
+              "disabled-archive command should still succeed");
+      Assert (Captured.Output.Status = Capture.Disabled
+                and then Captured.Error_Output.Status = Capture.Disabled,
+              "empty archive directory should report Disabled streams");
+      Assert (Captured.Output.Bytes = 8,
+              "observed bytes are counted even without persistence");
+      Assert (Captured.Preview_Truncated,
+              "the bounded preview must report truncation");
+      Assert (Ada.Strings.Fixed.Index (To_String (Result), "abcd") = 1,
+              "the bounded preview should retain the leading bytes, got: "
+              & To_String (Result));
+      Assert (Contains
+                (To_String (Result), "[preview truncated at 4 of 8 bytes"),
+              "a shortened preview carries a marked truncation notice");
+   end Test_Capture_Disabled_Still_Previews;
+
+   procedure Test_Capture_Preview_Truncation (T : in out Test) is
+      pragma Unreferenced (T);
+      Directory  : constant String := Make_Temp_Directory;
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+      Status     : LLM.Tools.Shell.Execution_Status;
+      Captured   : Capture.Capture_Result;
+   begin
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json         => "{""command"":""printf 'hello world'""}",
+         Result            => Result,
+         Media_Type        => Media_Type,
+         Is_Error          => Is_Error,
+         Status            => Status,
+         Archive_Directory => Directory,
+         Preview_Limit     => 5,
+         Capture           => Captured);
+
+      Assert (not Is_Error and then Status = LLM.Tools.Shell.Completed,
+              "truncated-preview command should succeed");
+      Assert (Captured.Preview_Truncated,
+              "preview truncation must be flagged");
+      Assert (Read_File (To_String (Captured.Output.Artifact))
+                = "hello world",
+              "the archive must retain every stdout byte exactly");
+      Assert (Contains
+                (To_String (Result),
+                 "[preview truncated at 5 of 11 bytes"),
+              "truncation notice should report preview and total bytes");
+      Assert (Length (Captured.Output.Artifact) > 0,
+              "capture metadata should name the retained artifact");
+      Delete_Fixture (Directory);
+   exception
+      when others =>
+         Delete_Fixture (Directory);
+         raise;
+   end Test_Capture_Preview_Truncation;
+
+   procedure Test_Capture_Timeout_Partial (T : in out Test) is
+      pragma Unreferenced (T);
+      Directory   : constant String := Make_Temp_Directory;
+      Result      : Unbounded_String;
+      Media_Type  : Unbounded_String;
+      Is_Error    : Boolean;
+      Status      : LLM.Tools.Shell.Execution_Status;
+      Captured    : Capture.Capture_Result;
+      Saved_Grace : constant Natural := Coyote_Process_Control.Grace_Seconds;
+   begin
+      Coyote_Process_Control.Set_Grace_Seconds (1);
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json         =>
+           "{""command"":""trap '' TERM; printf ready; printf err >&2; "
+           & "while :; do sleep 1; done"",""timeout"":1}",
+         Result            => Result,
+         Media_Type        => Media_Type,
+         Is_Error          => Is_Error,
+         Status            => Status,
+         Archive_Directory => Directory,
+         Preview_Limit     => 4_096,
+         Capture           => Captured);
+      Coyote_Process_Control.Set_Grace_Seconds (Saved_Grace);
+
+      Assert (Is_Error and then Status = LLM.Tools.Shell.Timed_Out,
+              "expected a timeout");
+      Assert (Captured.Output.Status = Capture.Partial
+                and then Captured.Error_Output.Status = Capture.Partial,
+              "both forcibly closed streams must report Partial");
+      Assert (Read_File (To_String (Captured.Output.Artifact)) = "ready"
+                and then
+                Read_File (To_String (Captured.Error_Output.Artifact)) = "err",
+              "partial artifacts retain exactly the observed bytes");
+      Assert (Ada.Strings.Fixed.Index
+                (To_String (Result), "[command timed out after 1 seconds]"
+                 & ASCII.LF & "ready") = 1,
+              "the timeout notice stays at the front of the preview");
+      Delete_Fixture (Directory);
+   exception
+      when others =>
+         Coyote_Process_Control.Set_Grace_Seconds (Saved_Grace);
+         Delete_Fixture (Directory);
+         raise;
+   end Test_Capture_Timeout_Partial;
+
+   procedure Test_Capture_Image_Stdout (T : in out Test) is
+      pragma Unreferenced (T);
+      Directory  : constant String := Make_Temp_Directory;
+      Artifact_Path : constant String :=
+        Ada.Directories.Compose (Directory, "stdout.txt");
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+      Status     : LLM.Tools.Shell.Execution_Status;
+      Captured   : Capture.Capture_Result;
+      Artifact   : Unbounded_String;
+   begin
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json         =>
+           Image_Arguments ("printf warning >&2; " & PNG_Command),
+         Result            => Result,
+         Media_Type        => Media_Type,
+         Is_Error          => Is_Error,
+         Status            => Status,
+         Archive_Directory => Directory,
+         Preview_Limit     => 8,
+         Capture           => Captured);
+
+      Assert (not Is_Error and then Status = LLM.Tools.Shell.Completed,
+              "image command with stderr should succeed");
+      Assert (To_String (Media_Type) = "image/png",
+              "image MIME type should be preserved");
+      Assert (To_String (Result) = PNG_Base64,
+              "binary stdout must remain base64, never a text preview");
+      Assert (Captured.Output.Bytes > 0
+                and then Captured.Error_Output.Bytes = 7,
+              "image stdout and diagnostics are counted separately");
+      Assert (not Captured.Preview_Truncated,
+              "image data must not trigger text-preview truncation");
+      Assert (To_String (Captured.Output.Artifact) = Artifact_Path,
+              "the capture result names the tool-results stdout artifact");
+      Artifact := To_Unbounded_String (Read_File (Artifact_Path));
+      Assert (Length (Artifact) = Natural (Captured.Output.Bytes),
+              "the stdout artifact retains the exact image bytes");
+      declare
+         Bytes : constant String := To_String (Artifact);
+      begin
+         Assert (Bytes'Length >= 8
+                   and then Bytes (Bytes'First .. Bytes'First + 3)
+                     = Character'Val (16#89#) & "PNG",
+                 "the archived stdout starts with the PNG signature");
+      end;
+      Delete_Fixture (Directory);
+   exception
+      when others =>
+         Delete_Fixture (Directory);
+         raise;
+   end Test_Capture_Image_Stdout;
+
+   procedure Test_Capture_Unavailable_Never_Raises (T : in out Test) is
+      pragma Unreferenced (T);
+      Parent    : constant String := Make_Temp_Directory;
+      Directory : constant String :=
+        Ada.Directories.Compose (Parent, "missing-tool-results");
+      Archive   : Capture.Archive;
+      Captured  : Capture.Capture_Result;
+   begin
+      Capture.Open (Archive, Directory);
+      Capture.Add (Archive, Capture.Stdout, "abc");
+      Capture.Add (Archive, Capture.Stderr, "de");
+      Capture.Finish
+        (Archive,
+         Stdout_Complete => True,
+         Stderr_Complete => False,
+         Result          => Captured);
+      Assert (Captured.Output.Status = Capture.Unavailable,
+              "missing persistence directory reports Unavailable");
+      Assert (Captured.Error_Output.Status = Capture.Unavailable,
+              "stderr also reports Unavailable");
+      Assert (Captured.Output.Bytes = 3,
+              "stdout observed count survives persistence failure");
+      Assert (Captured.Error_Output.Bytes = 2,
+              "stderr observed count survives persistence failure");
+      Delete_Fixture (Parent);
+   exception
+      when others =>
+         Delete_Fixture (Parent);
+         raise;
+   end Test_Capture_Unavailable_Never_Raises;
+
+   procedure Test_Capture_Invalid_Arguments (T : in out Test) is
+      pragma Unreferenced (T);
+      Directory  : constant String := Make_Temp_Directory;
+      Result     : Unbounded_String;
+      Media_Type : Unbounded_String;
+      Is_Error   : Boolean;
+      Status     : LLM.Tools.Shell.Execution_Status;
+      Captured   : Capture.Capture_Result;
+   begin
+      LLM.Tools.Shell.Execute_With_Status
+        (Args_Json         => "{""not_command"":""echo hi""}",
+         Result            => Result,
+         Media_Type        => Media_Type,
+         Is_Error          => Is_Error,
+         Status            => Status,
+         Archive_Directory => Directory,
+         Preview_Limit     => 4_096,
+         Capture           => Captured);
+
+      Assert (Is_Error and then Status = LLM.Tools.Shell.Failed,
+              "missing command field must fail");
+      Assert (Contains (To_String (Result), "requires a string field"),
+              "validation failure should explain the missing field");
+      Assert (Captured.Output.Status = Capture.Disabled
+                and then Captured.Error_Output.Status = Capture.Disabled,
+              "no archive is opened when validation fails");
+      Assert (Captured.Output.Bytes = 0,
+              "validation failure observes no stdout bytes");
+      Assert (Captured.Error_Output.Bytes = 0,
+              "validation failure observes no stderr bytes");
+      Assert (not Captured.Preview_Truncated,
+              "validation failure reports no preview truncation");
+      Assert (not Ada.Directories.Exists
+                (Ada.Directories.Compose (Directory, "stdout.txt")),
+              "no stdout artifact is written for rejected arguments");
+      Delete_Fixture (Directory);
+   exception
+      when others =>
+         Delete_Fixture (Directory);
+         raise;
+   end Test_Capture_Invalid_Arguments;
+
    package LLM_Tools_Caller is new AUnit.Test_Caller (LLM_Tools_Tests.Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
@@ -1172,7 +1516,7 @@ package body LLM_Tools_Tests is
             LLM_Tools_Tests.Test_Shell_Timeout_Under_Elapsed'Access));
       Result.Add_Test
         (LLM_Tools_Caller.Create
-           ("LLM.Tools.Shell timeout triggers: elapsed time verifies tight window",
+           ("LLM.Tools.Shell timeout triggers: elapsed verifies tight window",
             LLM_Tools_Tests.Test_Shell_Timeout_Triggers_Elapsed'Access));
       Result.Add_Test
         (LLM_Tools_Caller.Create
@@ -1219,6 +1563,35 @@ package body LLM_Tools_Tests is
         (LLM_Tools_Caller.Create
            ("LLM.Tools.Shell abort bounds detached output writer",
             Test_Shell_Abort_Detached_Writer'Access));
+
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell keeps stdout and stderr on separate pipes",
+            Test_Capture_Splits_Streams'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell previews output without an archive directory",
+            Test_Capture_Disabled_Still_Previews'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell bounds the preview and keeps the artifact",
+            Test_Capture_Preview_Truncation'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell reports forced-close streams as partial",
+            Test_Capture_Timeout_Partial'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell archives image stdout without text preview",
+            Test_Capture_Image_Stdout'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tool_Capture handles missing directories without raising",
+            Test_Capture_Unavailable_Never_Raises'Access));
+      Result.Add_Test
+        (LLM_Tools_Caller.Create
+           ("LLM.Tools.Shell validation failure leaves capture disabled",
+            Test_Capture_Invalid_Arguments'Access));
 
       return Result;
    end Suite;

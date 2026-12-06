@@ -699,7 +699,8 @@ package body LLM_OpenAI_Completions_Tests is
           Result_Text => To_Unbounded_String ("file contents"),
           Media_Type  => Null_Unbounded_String,
           Is_Error    => False,
-          Status      => LLM.Types.Result_Success));
+          Status      => LLM.Types.Result_Success,
+          Capture     => (others => <>)));
       Messages.Append
         ((Role      => LLM.Types.Tool_Result,
           Content   => Tool_Content,
@@ -2017,7 +2018,8 @@ package body LLM_OpenAI_Completions_Tests is
           Result_Text => To_Unbounded_String ("SGVsbG8="),
           Media_Type  => To_Unbounded_String ("image/png"),
           Is_Error    => False,
-          Status      => LLM.Types.Result_Success));
+          Status      => LLM.Types.Result_Success,
+          Capture     => (others => <>)));
       Messages.Append
         ((Role      => LLM.Types.Tool_Result,
           Content   => Result_Content,

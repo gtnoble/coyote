@@ -8,6 +8,7 @@
 
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
+with LLM.Tool_Capture;
 
 package LLM.Types is
 
@@ -65,6 +66,7 @@ package LLM.Types is
             Media_Type  : Ada.Strings.Unbounded.Unbounded_String;
             Is_Error    : Boolean            := False;
             Status      : Tool_Result_Status := Result_Success;
+            Capture     : LLM.Tool_Capture.Capture_Result;
       end case;
    end record;
 

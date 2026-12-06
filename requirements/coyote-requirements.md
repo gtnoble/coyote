@@ -425,10 +425,13 @@ tool shall capture stdout as raw bytes, base64-encode them, and return an
 image content block of the specified MIME type instead of a text result.
 
 **REQ-CORE-052** (T)
-When a tool result exceeds the configured size cap, the result shall be
-truncated; the excess bytes shall be written to a temporary file under `/tmp/`
-and the truncated result shall include a trailer stating the path to the
-overflow file.
+The shell shall bound the model-facing text preview without discarding
+archive data. With session persistence enabled, it shall stream raw stdout
+and stderr separately into private session-owned files, with no application
+storage quota. Tool results shall identify capture paths outside the preview
+budget and distinguish preview truncation, stream capture status, and command
+outcome. Archive failures shall not stop the shell from draining output.
+Memory-only runs shall not write durable tool artifacts.
 
 **REQ-CORE-053** (I)
 Image tool results (non-empty `media_type`) shall bypass the size cap entirely
@@ -1362,9 +1365,8 @@ The Plain frontend shall write assistant text, tool summaries, and notices
 to standard output as plain text with no ANSI escape codes.
 
 **REQ-CORE-121** (D)
-In `--one-shot` mode, the Plain frontend shall write the JSON result
-contract of REQ-CORE-191 to standard output after the first complete agent
-turn and then exit: a single JSON object with exactly one of `output` or
+In ordinary `--one-shot` mode (without `--subagent`), the Plain frontend
+shall write the JSON result to standard output and then exit: a single JSON object with exactly one of `output` or
 `error`, `session_id` when a session is available, no guaranteed usage
 metadata, and an empty final response reported as an error rather than
 success.
@@ -1597,13 +1599,13 @@ selection to Coyote's configured subagent model resolution and not select,
 override, or substitute a worker model.
 
 **REQ-CORE-191** (D)
-When a subagent reaches normal one-shot result reporting, its standard
-output shall contain a single JSON result object carrying exactly one of
-`output` (the final response) or `error` (a failure or abort description),
-together with `session_id` when a session is available. An empty final
-response shall be reported as an error rather than success. The coordinator
-prompt shall describe this contract without promising usage metadata and
-shall not interpret missing result JSON as success.
+A subagent reaching result reporting shall write two stdout JSON lines:
+a session header with `type: "session"`, `session_id` and the exact absolute
+`session_path`, then a result with exactly one of `output` or `error`.
+Unavailable identity or path fields shall be null. Report a path only for
+an existing retained session; keep diagnostics on stderr. An empty response
+shall be reported as an error. The coordinator prompt shall not promise usage
+metadata or interpret a missing outcome as success.
 
 **REQ-CORE-192** (I)
 The coordinator prompt shall prohibit the coordinator from fabricating
@@ -2149,9 +2151,12 @@ the agent loop (`LLM.Agent`) and the dispatch layer (`Coyote_App.Dispatch`).
 No frontend-specific code shall appear in `LLM.Agent`.
 
 **REQ-CORE-302** (I)
-The tool result size cap and temporary-file overflow logic shall be
-encapsulated in `LLM.Tools.Temp_File` and shall not be duplicated in tool
-implementations.
+The model-dependent preview threshold shall be centralized. The session log
+shall index published tool artifacts by tool-call ID and relative name; the
+current session path shall be available to the agent for on-demand recovery
+where policy permits. Compaction shall not discard the persisted references.
+Session deletion shall remove its artifacts, and a fork shall retain its own
+copies of artifacts referenced by the inherited history.
 
 ---
 
@@ -2369,7 +2374,7 @@ STP §4.6.
 | REQ-CORE-046 | Compaction events displayed | D | TC-046 |
 | REQ-CORE-050 | shell tool executes commands | T | TC-050 |
 | REQ-CORE-051 | shell tool media_type → image block | T | TC-051 |
-| REQ-CORE-052 | Oversized result truncated to temp file | T | TC-052 |
+| REQ-CORE-052 | Bounded tool preview and session-owned raw archives | T | TC-052 |
 | REQ-CORE-053 | Image results bypass size cap | I | TC-053 |
 | REQ-CORE-054 | --no-tools returns error to model | D | TC-054 |
 | REQ-CORE-055 | Stop aborts tool execution | D | TC-055 |

@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Offline subprocess regression for coyote's HTTP low-speed timeout lifecycle."""
+"""Offline subprocess regression for coyote lifecycle and worker stdout.
+
+Covers the HTTP low-speed timeout lifecycle plus the clean-break
+``--subagent`` stdout contract: after cleanup, exactly one session identity
+record followed by exactly one output/error record, with a string-or-null
+session path that must still name an existing file.  Ordinary ``--one-shot``
+runs keep their single result record.  The fixture is loopback-only.
+"""
 
 from __future__ import annotations
 
@@ -176,6 +183,66 @@ def terminate_reap(child: subprocess.Popen | None) -> None:
             raise AssertionError(f"failed to reap child pid {child.pid}")
 
 
+def assert_worker_records(stdout: str, home: Path, *,
+                          output_contains: str | None = None,
+                          error_contains: str | None = None):
+    """Validate the clean-break two-record --subagent stdout contract.
+
+    Record one must be a ``session`` object carrying a string-or-null id and
+    an exact absolute string-or-null session path; a present path must name an
+    existing JSONL file whose header id matches the reported session id.
+    Record two must carry exactly one of ``output`` or ``error``.
+    """
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    require(len(lines) == 2,
+            f"expected exactly two stdout records, got {len(lines)}; "
+            f"stdout={stdout!r}")
+    try:
+        session = json.loads(lines[0])
+        outcome = json.loads(lines[1])
+    except json.JSONDecodeError as exc:
+        raise AssertionError(
+            f"worker stdout is not two JSON records: {lines!r}") from exc
+    require(isinstance(session, dict) and session.get("type") == "session",
+            f"first stdout record is not a session object: {session!r}")
+    require(set(session) == {"type", "session_id", "session_path"},
+            f"session record must carry exactly type/session_id/session_path: "
+            f"{session!r}")
+    session_id = session.get("session_id")
+    session_path = session.get("session_path")
+    if session_id is not None:
+        require(isinstance(session_id, str) and len(session_id) == 36,
+                f"session_id must be a 36-character UUID or null: {session!r}")
+    if session_path is not None:
+        require(isinstance(session_path, str) and os.path.isabs(session_path),
+                f"session_path must be an absolute path or null: {session!r}")
+        require(os.path.isfile(session_path),
+                f"reported session_path does not exist: {session_path!r}")
+        require(os.path.realpath(session_path).startswith(
+                    os.path.realpath(str(home)) + os.sep),
+                f"session_path must live under the child HOME {home}: "
+                f"{session_path!r}")
+        with open(session_path, encoding="utf-8") as handle:
+            header = json.loads(handle.readline())
+        require(header.get("type") == "session"
+                and header.get("id") == session_id,
+                f"session header id/type must match the reported session "
+                f"record: header={header!r}; record={session!r}")
+    require(isinstance(outcome, dict), f"outcome record is not an object: {outcome!r}")
+    keys = {"output", "error"} & set(outcome)
+    require(len(keys) == 1,
+            f"outcome record must carry exactly one of output/error: "
+            f"{outcome!r}")
+    if output_contains is not None:
+        require("output" in keys and output_contains in outcome["output"],
+                f"outcome output must contain {output_contains!r}: {outcome!r}")
+    if error_contains is not None:
+        require("error" in keys
+                and error_contains.lower() in outcome["error"].lower(),
+                f"outcome error must contain {error_contains!r}: {outcome!r}")
+    return session, outcome
+
+
 def collect_on_failure(child: subprocess.Popen, message: str) -> AssertionError:
     terminate_reap(child)
     try:
@@ -245,6 +312,9 @@ def run_plain(binary: Path, home: Path, base_url: str, server: StallServer) -> N
         require(isinstance(result.get("session_id"), str)
                 and len(result["session_id"]) == 36,
                 f"Plain final JSON lacks session_id: {result!r}; stderr={stderr!r}")
+        require("session_path" not in result and result.get("type") != "session",
+                f"ordinary --one-shot stdout must stay a single result record: "
+                f"{result!r}; stderr={stderr!r}")
         require(server.request_count == EXPECTED_ATTEMPTS,
                 f"Plain expected exactly {EXPECTED_ATTEMPTS} stalled requests, saw {server.request_count}; stderr={stderr!r}")
     except (AssertionError, subprocess.SubprocessError) as exc:
@@ -342,6 +412,11 @@ def run_rpc(binary: Path, home: Path, base_url: str, server: StallServer,
                 f"RPC child should cleanly exit after terminal and natural EOF, got {child.returncode}; stderr={stderr!r}")
         require(stdout is not None and stderr is not None,
                 "RPC child stdout/stderr did not reach EOF after communicate")
+        _, rpc_outcome = assert_worker_records(
+            stdout, home, error_contains="timeout")
+        require("28" in rpc_outcome["error"],
+                f"RPC outcome must retain curl code 28 timeout evidence: "
+                f"{rpc_outcome!r}; stderr={stderr!r}")
         require(child.poll() == child.returncode,
                 "RPC child process exit was not observed")
         require(server.request_count == EXPECTED_ATTEMPTS,
@@ -378,9 +453,49 @@ def run_zero_disable_success(binary: Path, home: Path, base_url: str,
         result = json.loads(lines[0])
         require(isinstance(result.get("output"), str) and "delayed success" in result["output"],
                 f"ZERO-disable delayed SSE did not produce success: {result!r}; stderr={stderr!r}")
+        require("session_path" not in result,
+                f"ordinary --one-shot stdout must not carry session_path: "
+                f"{result!r}; stderr={stderr!r}")
         require(server.request_count - before == 1,
                 f"ZERO-disable expected one delayed request, saw {server.request_count - before}; stderr={stderr!r}")
     except (AssertionError, json.JSONDecodeError, OSError, subprocess.SubprocessError) as exc:
+        raise collect_on_failure(child, str(exc)) from exc
+    finally:
+        terminate_reap(child)
+        server.response_mode = "stall"
+        server.response_delay = 0.0
+
+
+def run_plain_subagent_success(binary: Path, home: Path, base_url: str,
+                               server: StallServer) -> None:
+    """A Plain subagent success must emit the two-record worker contract."""
+    server.response_mode = "success"
+    server.response_delay = 0.0
+    before = server.request_count
+    child = start_child(
+        binary,
+        ["--subagent", "--frontend", "plain", "--model", MODEL,
+         "--prompt", "Verify plain subagent success."],
+        child_environment(home, base_url, rpc=False),
+    )
+    try:
+        try:
+            stdout, stderr = child.communicate(timeout=OUTER_TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            raise collect_on_failure(
+                child, "Plain subagent success exceeded outer deadline") from exc
+        require(child.returncode == 0,
+                f"Plain subagent child exited {child.returncode}; "
+                f"stderr={stderr!r}")
+        session, outcome = assert_worker_records(
+            stdout, home, output_contains="delayed success")
+        require(isinstance(session.get("session_path"), str),
+                f"successful Plain subagent must keep its session file: "
+                f"{session!r}; stderr={stderr!r}")
+        require(server.request_count - before == 1,
+                f"Plain subagent expected one request, saw "
+                f"{server.request_count - before}; stderr={stderr!r}")
+    except (AssertionError, OSError, subprocess.SubprocessError) as exc:
         raise collect_on_failure(child, str(exc)) from exc
     finally:
         terminate_reap(child)
@@ -416,8 +531,11 @@ def main() -> int:
                 run_rpc(binary, home, base_url, server, temp)
                 rpc_count = server.request_count
                 run_zero_disable_success(binary, zero_home, base_url, server)
-                print(f"PASS: Plain/RPC timeout lifecycle and ZERO-disable delayed success; "
-                      f"{plain_count}+{rpc_count} stalled requests; offline fixture only")
+                run_plain_subagent_success(binary, zero_home, base_url, server)
+                print("PASS: Plain/RPC timeout lifecycle, ZERO-disable delayed "
+                      "success, and Plain subagent two-record stdout; "
+                      f"{plain_count}+{rpc_count} stalled requests; "
+                      "offline fixture only")
             finally:
                 server.shutdown()
                 server.server_close()

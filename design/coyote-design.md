@@ -446,6 +446,7 @@ not wait for the complete user turn.
 | `Coyote` | Entry point | `src/coyote.adb` |
 | `Coyote_App` | App state + entry procedures | `src/coyote_app.ads/.adb` |
 | `Coyote_App.Headless` | Shared Plain/RPC session runner, prompt/result tracking, and monitor shutdown | `src/coyote_app-headless.ads/.adb` |
+| `Coyote_App.Worker_Stdout` | Shared two-record subagent result writer | `src/coyote_app-worker_stdout.ads/.adb` |
 | `Coyote_App.Dispatch` | Event→frontend dispatch | `src/coyote_app-dispatch.ads/.adb` |
 | `Coyote_App.History` | Session replay | `src/coyote_app-history.ads/.adb` |
 | `Coyote_App.Utils` | Formatting utilities + UC_* glyphs | `src/coyote_app-utils.ads/.adb` |
@@ -543,7 +544,8 @@ not wait for the complete user turn.
 | `LLM.Tools.Sandbox` | Sandbox profiles and bwrap arguments | `src/llm/llm-tools-sandbox.ads/.adb`; native device checks in `src/coyote_sandbox_devices.c` |
 | `Coyote_Process_Control` | SIGTERM bridge, shell process-group registry, persistence freeze, and escalation | `src/coyote_process_control.ads/.adb`, `src/coyote_signal_bridge.c/.h` |
 | `Coyote_Process_Trees` | Complete chunked `/proc` stat-record reads (64 KiB maximum), parsing, snapshots, breadth-first descendant traversal, and process-group tree signalling | `src/coyote_process_trees.ads/.adb`; native `pid_t` kill/getpgid adapters in `src/coyote_signal_bridge.c/.h` |
-| `LLM.Tools.Temp_File` | Tool-result size cap and spill | `src/llm/llm-tools-temp_file.ads/.adb` |
+| `LLM.Tool_Capture` | Private raw stream archives, metadata, and fork/delete lifecycle | `src/llm/llm-tool_capture.ads/.adb`; native file operations in `src/coyote_tool_archive.c` |
+| `LLM.Tools.Temp_File` | Preview threshold and legacy spill helper | `src/llm/llm-tools-temp_file.ads/.adb` |
 | `LLM.Skills` | Skill discovery and system prompt formatting | `src/llm/llm-skills.ads/.adb` |
 | `LLM.System_Prompt` | System prompt construction and resource rendering | `src/llm/llm-system_prompt.ads/.adb`, `share/coyote/system-prompt.md` |
 | `LLM.Compaction` | Context compaction helpers | `src/llm/llm-compaction.ads/.adb` |
@@ -1441,10 +1443,27 @@ a delayed response; connect-timeout has no separate timing-specific AUnit test.
 7. Set `Is_Error` on failure, timeout, or cancellation; unregister the group
    on every cleanup path.
 
-The agent worker applies `LLM.Tools.Temp_File.Truncated` to plain-text results
-using `Result_Threshold` for the current model. The shell puts the timeout
-notice before captured output, where the prefix-based cap retains it. The
-spill file still contains the complete result.
+The shell keeps a bounded combined text preview using `Result_Threshold` for
+the current model. It keeps the timeout notice before the preview and cleans
+invalid UTF-8 only in text. The split pipes preserve the order within each
+stream, not the original cross-stream order.
+
+For a persisted session, raw bytes are streamed to private stages under the
+sibling `<session-id>.tool-results/<call-uuid>/` directory. Nonempty streams
+are published as `stdout.txt` and `stderr.txt` before the tool-result record
+is appended. `toolCapture` records relative artifact names, encoding (`raw`),
+observed byte counts, stream statuses, and `previewTruncated`. Provider
+adapters render this metadata before the preview with absolute paths. Write
+failure leaves a bounded preview and an unavailable stream; forced pipe close
+can leave a partial artifact. There is no archive quota or compression. A
+slow filesystem can still delay writes; no hard I/O deadline is promised.
+
+The system prompt gives the current session JSONL path when tools and
+persistence are enabled. The JSONL, including earlier records retained after
+compaction, is the recovery index. Forks copy only referenced streams before
+publishing their new log; deleting the log removes its private sidecar.
+Interrupted publication can leave unreferenced stages; deletion removes
+recognized stages under the session guard. No sandbox read policy is changed.
 
 The I/O loop checks a positive monotonic `timeout` and the abort flag between
 bounded polls and chunks. It observes child exit without reaping and treats
@@ -2565,8 +2584,8 @@ Concatenates:
    the §5.5 `Run_Prompt` grouping rule; user-controlled worker model
    selection (the coordinator must not pass `--model` or set an override;
    manual CLI precedence is unchanged); synthesis and verification of
-   results; the one-shot JSON result (`output` or `error`, with `session_id`
-   when available, no guaranteed usage metadata); and the prohibition on
+   results; the two-line worker stdout protocol (session header followed by
+   `output` or `error`, no guaranteed usage metadata); and the prohibition on
    fabricating results (REQ-CORE-190..192).
 8. **Subagent command** — the active executable image path is shell-quoted and
    reused in the delegation invocation and example; the path may be injected
@@ -3039,14 +3058,12 @@ skips the interactive prompt loop for one-shot runs. Otherwise, Plain
 `Read_Prompt` reads another line from standard input; EOF returns an empty
 string and ends the loop.
 
-**One-shot result:** `Coyote_App.Headless` records the single JSON result
-object that is the run's only standard-output record (REQ-CORE-121,
-REQ-CORE-191): exactly one of `output` (the final response) or `error`
-(failure text, `aborted`, or `No response from agent` when the final
-response is empty and no error was recorded), plus `session_id` when the
-agent session is ready. No usage metadata is guaranteed. The missing-prompt
-one-shot path and the runner exception path emit `error` objects under the
-same contract.
+**One-shot result:** Ordinary `--one-shot` retains its single JSON result
+(REQ-CORE-121). `--subagent` uses `Coyote_App.Worker_Stdout` to emit the
+session header first and an outcome second (REQ-CORE-191), including for
+handled failures. The writer checks for a retained session after cleanup.
+An empty reply becomes an error. A hard termination can prevent either
+record from being emitted; diagnostics stay on stderr.
 
 **Shutdown (PCR-126):** Plain has no asynchronous control channel, so its
 control monitor may never receive Start. The monitor's initial selective

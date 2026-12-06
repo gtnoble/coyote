@@ -15,6 +15,8 @@ with LLM.Tools;
 
 with LLM.User_Images;
 
+with LLM.Tool_Capture;
+
 package body LLM.Providers.OpenAI_Responses is
 
    use type Ada.Containers.Count_Type;
@@ -581,6 +583,7 @@ package body LLM.Providers.OpenAI_Responses is
       Tool_Call_Id : Unbounded_String;
       Result_Text  : Unbounded_String;
       Media_Type   : Unbounded_String;
+      Archive_Note : Unbounded_String;
    begin
       for Block of Msg.Content loop
          case Block.Kind is
@@ -591,6 +594,7 @@ package body LLM.Providers.OpenAI_Responses is
                if Length (Block.Media_Type) > 0 then
                   Media_Type := Block.Media_Type;
                end if;
+               Append (Archive_Note, LLM.Tool_Capture.Header (Block.Capture));
                Append (Result_Text, To_String (Block.Result_Text));
             when LLM.Types.Text_Block =>
                Append (Result_Text, To_String (Block.Text));
@@ -617,6 +621,11 @@ package body LLM.Providers.OpenAI_Responses is
                Image_Part.Set_Field
                  ("prompt_cache_breakpoint", Make_Cache_Breakpoint);
             end if;
+            if Length (Archive_Note) > 0 then
+               Append_Text_Part
+                 (Output, "input_text", To_String (Archive_Note), False,
+                  Inline_Cache_Hints);
+            end if;
             GNATCOLL.JSON.Append (Output, Image_Part);
             Item.Set_Field ("output", Output);
          end;
@@ -628,13 +637,13 @@ package body LLM.Providers.OpenAI_Responses is
                Append_Text_Part
                  (Output,
                   "input_text",
-                  To_String (Result_Text),
+                  To_String (Archive_Note & Result_Text),
                   True,
                   Inline_Cache_Hints);
                Item.Set_Field ("output", Output);
             end;
          else
-            Item.Set_Field ("output", To_String (Result_Text));
+            Item.Set_Field ("output", Archive_Note & Result_Text);
          end if;
       end if;
 

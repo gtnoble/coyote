@@ -17,6 +17,7 @@ with LLM.Types;
 with Coyote_App.Dispatch;   use Coyote_App.Dispatch;
 with Coyote_App.History;    use Coyote_App.History;
 with Coyote_App.Utils;      use Coyote_App.Utils;
+with Coyote_App.Worker_Stdout;
 with Coyote_Process_Control;
 
 package body Coyote_App.Headless is
@@ -103,10 +104,55 @@ package body Coyote_App.Headless is
 
       procedure Emit_One_Shot_Result is
       begin
-         if Opts.One_Shot then
+         if Opts.One_Shot and then not Opts.Subagent then
             Ada.Text_IO.Put_Line (State.One_Shot_Result);
          end if;
       end Emit_One_Shot_Result;
+
+      --  Emit the two-record worker report on stdout.  This runs after all
+      --  frontend, monitor and empty-session cleanup; the shared writer
+      --  re-verifies that the recorded path still exists.  Diagnostic text
+      --  stays on stderr.
+      procedure Emit_Subagent_Report (Error_Text : String := "") is
+         Session_Id_Value   : Unbounded_String;
+         Session_Path_Value : Unbounded_String;
+      begin
+         if Agent_Ready then
+            Session_Id_Value :=
+              To_Unbounded_String
+                (LLM.Agent.Session_Id (Agent_Session));
+            Session_Path_Value :=
+              To_Unbounded_String
+                (LLM.Agent.Session_Path (Agent_Session));
+         end if;
+         if Error_Text'Length > 0 then
+            --  An exception escaped the runner before it could store a
+            --  result; report it directly and keep diagnostics on stderr.
+            Coyote_App.Worker_Stdout.Write_Subagent_Report
+              (Session_Id   => To_String (Session_Id_Value),
+               Session_Path => To_String (Session_Path_Value),
+               Output_Text  => "",
+               Error_Text   => Error_Text);
+         elsif Was_Aborted
+           and then State.One_Shot_Result'Length = 0
+         then
+            --  Defensive fallback when no abort result object was stored.
+            Coyote_App.Worker_Stdout.Write_Subagent_Report
+              (Session_Id   => To_String (Session_Id_Value),
+               Session_Path => To_String (Session_Path_Value),
+               Output_Text  => "",
+               Error_Text   => "aborted");
+         else
+            --  Opts.Subagent implies Opts.One_Shot, so every other path
+            --  (success, abort, prompt failure, missing prompt) has already
+            --  stored the selected result object.  The shared writer derives
+            --  the outcome and its error/output precedence from it.
+            Coyote_App.Worker_Stdout.Write_Result_Report
+              (Session_Id           => To_String (Session_Id_Value),
+               Session_Path         => To_String (Session_Path_Value),
+               Result_Json          => State.One_Shot_Result);
+         end if;
+      end Emit_Subagent_Report;
 
       procedure Track_Event (Event : LLM.Events.Agent_Event'Class) is
       begin
@@ -515,14 +561,19 @@ package body Coyote_App.Headless is
               LLM.Agent.Session_Id (Agent_Session);
          begin
             if Session_Id'Length > 0 then
-               LLM.Session_Store.Delete_Session (Session_Id, Empty_Only => True);
+               LLM.Session_Store.Delete_Session
+                 (Session_Id, Empty_Only => True);
             end if;
          exception
             when others =>
                null;
          end;
       end if;
-      Emit_One_Shot_Result;
+      if Opts.Subagent then
+         Emit_Subagent_Report;
+      else
+         Emit_One_Shot_Result;
+      end if;
    exception
       when Ex : others =>
          Stop_Monitor;
@@ -547,7 +598,14 @@ package body Coyote_App.Headless is
          Shutdown_Control_Monitor;
          Frontend.Shutdown;
          Signal_Shutdown;
-         Emit_One_Shot_Result;
+         if Opts.Subagent then
+            Emit_Subagent_Report
+              (Error_Text =>
+                 "headless runner: "
+                 & Ada.Exceptions.Exception_Message (Ex));
+         else
+            Emit_One_Shot_Result;
+         end if;
    end Run;
 
 end Coyote_App.Headless;

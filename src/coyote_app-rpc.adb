@@ -12,6 +12,7 @@ with Ada.Text_IO;
 with Coyote_Utils;
 with Coyote_App.Frontend.RPC;
 with Coyote_App.Headless;
+with Coyote_App.Worker_Stdout;
 
 package body Coyote_App.RPC is
 
@@ -39,9 +40,23 @@ package body Coyote_App.RPC is
       Coyote_App.Headless.Run (Opts, Frontend);
    exception
       when E : others =>
-         Ada.Text_IO.Put_Line
-           (Ada.Text_IO.Standard_Error,
-            "[!] RPC runner: " & Ada.Exceptions.Exception_Message (E));
+         --  A failure before the headless lifecycle could create a session
+         --  still emits the worker stdout contract: a null session record
+         --  followed by an error record.  The diagnostic stays on stderr.
+         declare
+            Message : constant String :=
+              "RPC runner: " & Ada.Exceptions.Exception_Message (E);
+         begin
+            Ada.Text_IO.Put_Line
+              (Ada.Text_IO.Standard_Error, "[!] " & Message);
+            if Opts.Subagent then
+               Coyote_App.Worker_Stdout.Write_Subagent_Report
+                 (Session_Id   => "",
+                  Session_Path => "",
+                  Output_Text  => "",
+                  Error_Text   => Message);
+            end if;
+         end;
    end Run;
 
 end Coyote_App.RPC;

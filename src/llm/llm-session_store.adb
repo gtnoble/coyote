@@ -16,6 +16,7 @@ with Ada.Text_IO;
 with Coyote_Canvas.Store;
 with Coyote_Process_Control;
 with Coyote_Session_Transactions;
+with LLM.Tool_Capture;
 with GNAT.OS_Lib;
 with GNATCOLL.JSON;
 with Session_Lister;
@@ -609,6 +610,7 @@ package body LLM.Session_Store is
       Media_Type   : Unbounded_String;
       Is_Error     : Boolean                           := False;
       Status       : LLM.Types.Tool_Result_Status := LLM.Types.Result_Success;
+      Capture      : LLM.Tool_Capture.Capture_Result;
    begin
       for Block of Msg.Content loop
          case Block.Kind is
@@ -618,6 +620,7 @@ package body LLM.Session_Store is
                end if;
                Is_Error := Is_Error or else Block.Is_Error;
                Status   := Block.Status;
+               Capture  := Block.Capture;
                if Length (Block.Media_Type) > 0 then
                   Media_Type := Block.Media_Type;
                end if;
@@ -660,6 +663,14 @@ package body LLM.Session_Store is
          Result.Set_Field ("content", Content);
          Result.Set_Field ("isError", Is_Error);
          Result.Set_Field ("status", Tool_Result_Status_Image (Status));
+         declare
+            Meta : constant GNATCOLL.JSON.JSON_Value :=
+              LLM.Tool_Capture.To_JSON (Capture);
+         begin
+            if Meta.Kind /= GNATCOLL.JSON.JSON_Null_Type then
+               Result.Set_Field ("toolCapture", Meta);
+            end if;
+         end;
          Result.Set_Field ("timestamp", Ms);
       end;
 
@@ -913,7 +924,9 @@ package body LLM.Session_Store is
           Result_Text => Text,
           Media_Type  => Media_Type,
           Is_Error    => Is_Error,
-          Status      => Status));
+          Status      => Status,
+          Capture     => LLM.Tool_Capture.From_JSON
+            (Get_Object_Field (Msg, "toolCapture"))));
 
       return
         (Role      => LLM.Types.Tool_Result,
@@ -930,6 +943,14 @@ package body LLM.Session_Store is
    end Session_File_Path;
 
    function Create_Session (Cwd : String) return String is
+      Path : Unbounded_String;
+   begin
+      return Create_Session (Cwd, Path);
+   end Create_Session;
+
+   function Create_Session
+     (Cwd : String; Path : out Unbounded_String) return String
+   is
       Dir_Path : Unbounded_String;
    begin
       Dir_Path :=
@@ -938,14 +959,14 @@ package body LLM.Session_Store is
       loop
          declare
             Session_Id : constant String                   := New_UUID;
-            Path : constant String :=
+            File_Path : constant String :=
               To_String (Dir_Path) & "/" & Session_Id & ".jsonl";
             Header     : constant GNATCOLL.JSON.JSON_Value :=
               GNATCOLL.JSON.Create_Object;
             Created_At : constant Long_Integer             :=
               Long_Integer (Current_Unix_Milliseconds);
          begin
-            if not Ada.Directories.Exists (Path) then
+            if not Ada.Directories.Exists (File_Path) then
                Header.Set_Field ("version", Integer (3));
                Header.Set_Field ("type", "session");
                Header.Set_Field ("timestamp", ISO_Date (Long_Long_Integer (Created_At)));
@@ -988,12 +1009,13 @@ package body LLM.Session_Store is
                end;
 
                Write_Raw_Line
-                 (Path  => Path,
+                 (Path  => File_Path,
                   Line  => GNATCOLL.JSON.Write (Header),
                   Mode  => Ada.Streams.Stream_IO.Out_File,
                   Fresh => True);
-               Session_Lister.Register_Session_File (Session_Id, Path);
+               Session_Lister.Register_Session_File (Session_Id, File_Path);
 
+               Path := To_Unbounded_String (File_Path);
                return Session_Id;
             end if;
          end;
@@ -1010,6 +1032,7 @@ package body LLM.Session_Store is
    is
       use Ada.Directories;
       package Store renames Coyote_Canvas.Store;
+      use type Store.Result;
       Found : constant String := Session_File_Path (Session_Id);
       Path : constant String := Tx.Resolve (Found);
       Lock : Tx.Guard;
@@ -1063,6 +1086,11 @@ package body LLM.Session_Store is
          --  In empty-only mode never authorize removal of a sidecar.
          Store.Remove_Session (Parent, (if Empty_Only then "" else UUID),
                                Simple_Name (Path), Status);
+         if not Empty_Only and then Status = Store.Ok
+           and then not LLM.Tool_Capture.Remove (Path)
+         then
+            Status := Store.Uncertain;
+         end if;
          Coyote_Process_Control.End_Persistence_Write;
          Accepted := False;
       end;

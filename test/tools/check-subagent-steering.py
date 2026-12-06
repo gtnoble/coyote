@@ -13,8 +13,12 @@ body and every RPC frame and checks the planned steering wire contract:
 * an applied steer also emits ``requestStart`` with ``kind: steer`` and the
   exact steer text;
 * steering text appears in the next model request body and never earlier;
-* exactly one terminal frame, then natural EOF, and exactly one stdout JSON
-  object carrying ``output`` and ``session_id``.
+* exactly one terminal frame, then natural EOF, and exactly two stdout JSON
+  records: a ``session`` identity object carrying ``type``, ``session_id``,
+  and ``session_path`` (string-or-null), followed by exactly one outcome
+  object carrying ``output`` and no ``error``.  The reported session path
+  must still exist and match the session header id.  Ordinary ``--one-shot``
+  runs keep their single result record unchanged.
 
 All timeouts are wall-clock bounds only; the fixture is loopback-only and
 deterministic (the first SSE response is gated until steer intake is
@@ -360,18 +364,42 @@ def run_steering(binary: Path, home: Path, base_url: str,
                 f"steering child should cleanly exit 0, got "
                 f"{child.returncode}; stderr={stderr!r}")
         lines = [line for line in stdout.splitlines() if line.strip()]
-        require(len(lines) == 1,
-                f"expected exactly one stdout JSON object, got {len(lines)}; "
+        require(len(lines) == 2,
+                f"expected exactly two stdout JSON records, got {len(lines)}; "
                 f"stdout={stdout!r}; stderr={stderr!r}")
-        result = json.loads(lines[0])
+        session = json.loads(lines[0])
+        require(isinstance(session, dict)
+                and session.get("type") == "session"
+                and set(session) == {"type", "session_id", "session_path"},
+                f"first record must be the session identity object: "
+                f"{session!r}; stderr={stderr!r}")
+        require(isinstance(session.get("session_id"), str)
+                and len(session["session_id"]) == 36,
+                f"session record lacks a 36-character session_id: "
+                f"{session!r}; stderr={stderr!r}")
+        session_path = session.get("session_path")
+        require(isinstance(session_path, str)
+                and os.path.isabs(session_path),
+                f"session record must carry an absolute session_path after "
+                f"the steered turn: {session!r}; stderr={stderr!r}")
+        require(os.path.isfile(session_path),
+                f"reported session_path does not exist: {session_path!r}")
+        require(os.path.realpath(session_path).startswith(
+                    os.path.realpath(str(home)) + os.sep),
+                f"session_path must live under the child HOME {home}: "
+                f"{session_path!r}")
+        with open(session_path, encoding="utf-8") as handle:
+            header = json.loads(handle.readline())
+        require(header.get("type") == "session"
+                and header.get("id") == session["session_id"],
+                f"session header id/type must match the reported session "
+                f"record: header={header!r}; record={session!r}")
+        result = json.loads(lines[1])
         require(isinstance(result.get("output"), str)
                 and SECOND_TEXT in result["output"]
                 and "error" not in result,
-                f"final JSON must carry the steered turn output: "
+                f"second record must carry the steered turn output: "
                 f"{result!r}; stderr={stderr!r}")
-        require(isinstance(result.get("session_id"), str)
-                and len(result["session_id"]) == 36,
-                f"final JSON lacks session_id: {result!r}; stderr={stderr!r}")
     except (AssertionError, json.JSONDecodeError, OSError, TypeError,
             KeyError, ValueError, subprocess.SubprocessError) as exc:
         summary = collect_on_failure(child, str(exc))

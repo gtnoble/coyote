@@ -121,7 +121,8 @@ package body LLM_Compaction_Tests is
           Result_Text => To_Unbounded_String (Result_Text),
           Media_Type  => Null_Unbounded_String,
           Is_Error    => False,
-          Status      => LLM.Types.Result_Success));
+          Status      => LLM.Types.Result_Success,
+          Capture     => (others => <>)));
 
       return
         (Role      => LLM.Types.Tool_Result,
@@ -151,7 +152,8 @@ package body LLM_Compaction_Tests is
           Result_Text => To_Unbounded_String (Data),
           Media_Type  => To_Unbounded_String (Media_Type),
           Is_Error    => False,
-          Status      => LLM.Types.Result_Success));
+          Status      => LLM.Types.Result_Success,
+          Capture     => (others => <>)));
 
       return
         (Role      => LLM.Types.Tool_Result,

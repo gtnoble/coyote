@@ -2067,3 +2067,19 @@ adds each requested node to the existing private `/dev`. Host permissions
 apply; no default profiles or default execution boundaries changed. See
 `plan/evidence/sandbox-devices-2026-12-05/` for verification and the outstanding
 host KVM check.
+
+## 2026-12-06 — Recoverable shell output (PCR-168)
+
+`LLM.Tools.Shell` drains separate stdout and stderr pipes and builds a bounded
+text preview. `LLM.Tool_Capture` streams raw bytes to private session-owned
+stages without a storage quota, publishes them before the tool-result record,
+and reports per-stream status and observed bytes. Tool metadata in JSONL
+uses relative names; provider requests render absolute paths ahead of the
+preview. The current session JSONL path in the model prompt supports on-demand
+recovery after compaction. Forks copy retained references; deletion removes
+the sidecar. `--no-session` leaves no durable archive. Sandbox policy and the
+compaction format are unchanged.
+
+Developer recovery fixture: `python3 test/tools/check-tool-archive-recovery.py`.
+It exercises exact UTF-8 paths, real compaction and restart, and an isolated
+archive write fault. See PCR-168 for the remaining verification evidence.

@@ -5,6 +5,8 @@
 
 package Coyote_Utils is
 
+   function Sanitize_UTF8 (Text : String) return String;
+
    --  If Path names an existing regular file, read its entire contents and
    --  return them as a String.  Returns "" when Path is empty, does not
    --  exist, or cannot be read.

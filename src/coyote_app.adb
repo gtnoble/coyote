@@ -36,6 +36,7 @@ with Gtk.Main;
 with Coyote_App.History;    use Coyote_App.History;
 with Coyote_App.Dispatch;   use Coyote_App.Dispatch;
 with Coyote_App.Utils;      use Coyote_App.Utils;
+with Coyote_App.Worker_Stdout;
 
 package body Coyote_App is
 
@@ -410,6 +411,37 @@ package body Coyote_App is
       My_Frontend      : Coyote_App.Frontend.GUI.Instance;
       Startup_Settings : constant LLM.Settings.Settings :=
         LLM.Settings.Load_Settings;
+
+      --  Delete empty sessions (not resumed, no prompts submitted) before
+      --  any subagent report reaches stdout, so a deleted session reports a
+      --  null session_path rather than a path that no longer exists.  The
+      --  guard keeps the first call effective only.
+      Empty_Session_Checked : Boolean := False;
+
+      procedure Delete_Empty_Session is
+      begin
+         if not Empty_Session_Checked then
+            Empty_Session_Checked := True;
+            if State.Agent_Ready
+              and then not Opts.No_Session
+              and then Length (Opts.Session_Id) = 0
+              and then not LLM.Agent.Has_Submitted_Prompts (Agent_Session)
+            then
+               declare
+                  S_Id : constant String :=
+                    LLM.Agent.Session_Id (Agent_Session);
+               begin
+                  if S_Id'Length > 0 then
+                     LLM.Session_Store.Delete_Session
+                       (S_Id, Empty_Only => True);
+                  end if;
+               exception
+                  when others =>
+                     null;
+               end;
+            end if;
+         end if;
+      end Delete_Empty_Session;
 
       function Status_Label return String is
       begin
@@ -1431,6 +1463,15 @@ package body Coyote_App is
          My_Frontend.Shutdown;
          Coyote_Math_Jobs.Shutdown;
          State.Signal_Shutdown;
+         if Opts.One_Shot and then Opts.Subagent then
+            --  A shutdown requested before the agent task started still
+            --  emits the worker stdout contract with null session fields.
+            Coyote_App.Worker_Stdout.Write_Subagent_Report
+              (Session_Id   => "",
+               Session_Path => "",
+               Output_Text  => "",
+               Error_Text   => "subagent closed before producing output");
+         end if;
          return;
       end if;
 
@@ -1448,42 +1489,73 @@ package body Coyote_App is
       --  before enqueueing the Shutdown update).
       if Opts.One_Shot then
          State.Wait_Shutdown;
-         declare
-            Json : constant String := State.One_Shot_Result;
-         begin
-            if Json'Length > 0 then
-               Ada.Text_IO.Put_Line (Json);
-            else
-               declare
-                  Err : constant JSON_Value := Create_Object;
-               begin
-                  Err.Set_Field
-                    ("error", "subagent closed before producing output");
-                  Ada.Text_IO.Put_Line (Write (Err));
-               end;
-            end if;
-         end;
+         if Opts.Subagent then
+            Delete_Empty_Session;
+            declare
+               Sess_Id   : constant String :=
+                 (if State.Agent_Ready
+                  then LLM.Agent.Session_Id (Agent_Session) else "");
+               Sess_Path : constant String :=
+                 (if State.Agent_Ready
+                  then LLM.Agent.Session_Path (Agent_Session) else "");
+            begin
+               Coyote_App.Worker_Stdout.Write_Result_Report
+                 (Session_Id           => Sess_Id,
+                  Session_Path         => Sess_Path,
+                  Result_Json          => State.One_Shot_Result,
+                  Missing_Result_Error =>
+                    "subagent closed before producing output");
+            end;
+         else
+            declare
+               Json : constant String := State.One_Shot_Result;
+            begin
+               if Json'Length > 0 then
+                  Ada.Text_IO.Put_Line (Json);
+               else
+                  declare
+                     Err : constant JSON_Value := Create_Object;
+                  begin
+                     Err.Set_Field
+                       ("error", "subagent closed before producing output");
+                     Ada.Text_IO.Put_Line (Write (Err));
+                  end;
+               end if;
+            end;
+         end if;
       end if;
 
-      --  Delete empty sessions (not resumed, no prompts submitted).
-      if not Opts.No_Session and then Length (Opts.Session_Id) = 0
-        and then not LLM.Agent.Has_Submitted_Prompts (Agent_Session)
-      then
-         declare
-            S_Id : constant String := LLM.Agent.Session_Id (Agent_Session);
-         begin
-            if S_Id'Length > 0 then
-               LLM.Session_Store.Delete_Session (S_Id, Empty_Only => True);
-            end if;
-         exception
-            when others =>
-               null;
-         end;
-      end if;
+      --  Ordinary one-shot runs delete empty sessions after printing the
+      --  single result record; subagent runs already did so above.
+      Delete_Empty_Session;
       Coyote_Math_Jobs.Shutdown;
    exception
-      when others =>
+      when Ex : others =>
          Coyote_Math_Jobs.Shutdown;
+         if Opts.One_Shot and then Opts.Subagent then
+            --  GUI fallback: a subagent window path that fails before (or
+            --  instead of) storing a result still emits the two stdout
+            --  records and keeps the diagnostic on stderr.
+            declare
+               Message : constant String :=
+                 "GUI runner: " & Ada.Exceptions.Exception_Message (Ex);
+            begin
+               Ada.Text_IO.Put_Line
+                 (Ada.Text_IO.Standard_Error, "[!] " & Message);
+               --  No empty-session cleanup runs here: the agent task may
+               --  still be active, and a surviving header-only file is
+               --  reported truthfully by the shared writer.
+               Coyote_App.Worker_Stdout.Write_Subagent_Report
+                 (Session_Id   =>
+                    (if State.Agent_Ready
+                     then LLM.Agent.Session_Id (Agent_Session) else ""),
+                  Session_Path =>
+                    (if State.Agent_Ready
+                     then LLM.Agent.Session_Path (Agent_Session) else ""),
+                  Output_Text  => "",
+                  Error_Text   => Message);
+            end;
+         end if;
          raise;
    end Run_GUI;
 

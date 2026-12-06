@@ -6,6 +6,7 @@
 --  Project: coyote
 --  For revision history, see the project version-control log.
 
+with Ada.Strings.Unbounded;
 with LLM.Types;
 
 package LLM.Session_Store is
@@ -26,6 +27,11 @@ package LLM.Session_Store is
    --  If rename succeeds but directory sync fails, the error names the
    --  visible UUID; the caller must not treat it as a durable session.
    function Create_Session (Cwd : String) return String;
+
+   --  Also return the exact absolute path that was published.
+   function Create_Session
+     (Cwd : String; Path : out Ada.Strings.Unbounded.Unbounded_String)
+      return String;
 
    --  Append one message line to the session file for Session_Id.
    --

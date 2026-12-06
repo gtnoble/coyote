@@ -18,6 +18,10 @@
 --                 the Plain (non-windowed) frontend.
 --  --subagent     Like --one-shot but preserves inherited GUI context when
 --                 one is available.  Use for spawning GUI subagents.
+--                 Standard output carries two records after cleanup: first
+--                 {"type":"session","session_id":...,"session_path":...},
+--                 then exactly one {"output":...} or {"error":...}.
+--                 Ordinary --one-shot still prints a single result record.
 --  --name LABEL   Optional label appended to the GUI window title.
 --  --prompt-filter CMD
 --                 Shell command through which interactive prompts are
@@ -46,6 +50,7 @@ with Ada.Text_IO;
 with Coyote_App;
 with Coyote_App.Plain;
 with Coyote_App.RPC;
+with Coyote_App.Worker_Stdout;
 with Coyote_CLI;
 with Coyote_Canvas.Import_Service;
 with Coyote_Process_Control;
@@ -408,8 +413,46 @@ begin
    end case;
 exception
    when E : Coyote_Utils.Bad_Arg_Error =>
-      Ada.Text_IO.Put_Line
-        (Ada.Text_IO.Standard_Error,
-         "error: " & Ada.Exceptions.Exception_Message (E));
+      declare
+         Message : constant String :=
+           "error: " & Ada.Exceptions.Exception_Message (E);
+      begin
+         Ada.Text_IO.Put_Line (Ada.Text_IO.Standard_Error, Message);
+         --  A --subagent rejected before any frontend or session exists
+         --  still honours the two-record worker stdout contract: a null
+         --  session identity record followed by the error record.  The
+         --  diagnostic remains on stderr.  Ordinary --one-shot runs are
+         --  unchanged and emit nothing here.
+         if Opts.Subagent then
+            Coyote_App.Worker_Stdout.Write_Subagent_Report
+              (Session_Id   => "",
+               Session_Path => "",
+               Output_Text  => "",
+               Error_Text   => Message);
+         end if;
+      end;
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+   when E : others =>
+      --  Last-resort worker contract: an unexpected exception outside the
+      --  frontend runners (for example during argument resolution after
+      --  -A/--subagent) must still leave two parseable stdout records.  The
+      --  shared writer suppresses the record pair when a runner already
+      --  emitted it.  The diagnostic stays on stderr and the exception is
+      --  re-raised so the process still fails with its traceback.
+      if Opts.Subagent then
+         declare
+            Message : constant String :=
+              "subagent startup failed: "
+              & Ada.Exceptions.Exception_Message (E);
+         begin
+            Ada.Text_IO.Put_Line
+              (Ada.Text_IO.Standard_Error, "[!] " & Message);
+            Coyote_App.Worker_Stdout.Write_Subagent_Report
+              (Session_Id   => "",
+               Session_Path => "",
+               Output_Text  => "",
+               Error_Text   => Message);
+         end;
+      end if;
+      raise;
 end Coyote;

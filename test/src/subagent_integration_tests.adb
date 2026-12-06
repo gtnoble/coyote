@@ -1,6 +1,7 @@
 with AUnit.Assertions;
 with Ada.Directories;
 with Ada.Environment_Variables;
+with Ada.Strings;
 with Ada.Strings.Fixed;
 with AUnit.Test_Caller;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -12,6 +13,7 @@ with GNATCOLL.OS.Process;   use GNATCOLL.OS.Process;
 package body Subagent_Integration_Tests is
 
    use AUnit.Assertions;
+   use type GNATCOLL.JSON.JSON_Value_Type;
 
    --  ── Helpers ──────────────────────────────────────────────────────────
 
@@ -78,6 +80,72 @@ package body Subagent_Integration_Tests is
       end if;
       return "";
    end Json_Str;
+
+   --  True when the JSON object V carries field F as an explicit null.
+   function Json_Is_Null (V : JSON_Value; F : UTF8_String) return Boolean is
+   begin
+      return V.Kind = JSON_Object_Type
+        and then V.Has_Field (F)
+        and then V.Get (F).Kind = JSON_Null_Type;
+   end Json_Is_Null;
+
+   --  Count non-empty lines in S.  Worker stdout records are one JSON object
+   --  per line, so this is the record count the wire contract constrains.
+   function Line_Count (S : String) return Natural is
+      Count   : Natural := 0;
+      In_Line : Boolean := False;
+   begin
+      for Ch of S loop
+         if Ch = ASCII.LF then
+            if In_Line then
+               Count := Count + 1;
+            end if;
+            In_Line := False;
+         elsif Ch /= ASCII.CR and then Ch /= ' ' and then Ch /= ASCII.HT then
+            In_Line := True;
+         end if;
+      end loop;
+      if In_Line then
+         Count := Count + 1;
+      end if;
+      return Count;
+   end Line_Count;
+
+   --  Return the Index-th non-empty line of S (1-based), or "" when absent.
+   function Nth_Line (S : String; Index : Positive) return String is
+      Count : Natural := 0;
+      Start : Natural := S'First;
+   begin
+      for I in S'Range loop
+         if S (I) = ASCII.LF then
+            declare
+               Candidate : constant String :=
+                 Ada.Strings.Fixed.Trim
+                   (S (Start .. I - 1), Ada.Strings.Both);
+            begin
+               if Candidate'Length > 0 then
+                  Count := Count + 1;
+                  if Count = Index then
+                     return Candidate;
+                  end if;
+               end if;
+            end;
+            Start := I + 1;
+         end if;
+      end loop;
+      declare
+         Candidate : constant String :=
+           Ada.Strings.Fixed.Trim (S (Start .. S'Last), Ada.Strings.Both);
+      begin
+         if Candidate'Length > 0 then
+            Count := Count + 1;
+            if Count = Index then
+               return Candidate;
+            end if;
+         end if;
+      end;
+      return "";
+   end Nth_Line;
 
    --  Copy one test prerequisite file into the subprocess HOME when it
    --  exists in the real HOME.
@@ -252,6 +320,14 @@ package body Subagent_Integration_Tests is
                  (Session_Id'Length = 36,
                   "session_id must be a 36-character UUID, got: "
                   & Session_Id);
+               Assert
+                 (Line_Count (To_String (Stdout_Out)) = 1,
+                  "ordinary --one-shot must print exactly one JSON record, "
+                  & "got: " & To_String (Stdout_Out));
+               Assert
+                 (not R.Value.Has_Field ("session_path"),
+                  "ordinary --one-shot must not emit a session_path: "
+                  & Raw);
             end;
          end;
       end;
@@ -394,6 +470,11 @@ package body Subagent_Integration_Tests is
               (Sess_1 /= Sess_2,
                "Two --one-shot runs must use distinct sessions; "
                & "both returned: " & Sess_1);
+            Assert
+              (Line_Count (To_String (Out_1)) = 1
+               and then Line_Count (To_String (Out_2)) = 1,
+               "ordinary --one-shot stdout must stay a single record; got: "
+               & To_String (Out_1) & " / " & To_String (Out_2));
          end;
       end;
    end Test_One_Shot_Fresh_Session_Each_Run;
@@ -527,10 +608,189 @@ package body Subagent_Integration_Tests is
                  (Session_Id'Length = 36,
                   "JSON must have a 36-char ""session_id"""
                   & " even on prompt failure," & " got: " & Session_Id);
+               Assert
+                 (Line_Count (To_String (Stdout_Out)) = 1,
+                  "failed ordinary --one-shot must print exactly one record, "
+                  & "got: " & To_String (Stdout_Out));
+               Assert
+                 (not R.Value.Has_Field ("session_path"),
+                  "failed ordinary --one-shot must not emit a session_path");
             end;
          end;
       end;
    end Test_One_Shot_Prompt_Failure_Has_Session_Id;
+
+   --  ── Test_Subagent_Plain_Stdout_Contract ──────────────────────────────
+   --
+   --  A --subagent worker forced onto the Plain frontend must emit the clean
+   --  break stdout contract even when it never runs a prompt: first the
+   --  session record, then exactly one outcome record.  The header-only
+   --  session is deleted by cleanup, so the record must report a null
+   --  session_path while retaining the UUID.  No live provider call occurs
+   --  because the catalogue refresh is disabled and the prompt is absent.
+
+   procedure Test_Subagent_Plain_Stdout_Contract (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Coyote     : constant String := Find_Coyote;
+      Stdout_Out : Unbounded_String;
+      Got_Result : Boolean         := False;
+      Flag       : Done_Flag;
+
+      task type Runner_Task;
+      task body Runner_Task is
+         use GNATCOLL.OS.FS;
+         Stdout_R, Stdout_W : File_Descriptor;
+         Null_In            : File_Descriptor;
+         Null_Err           : File_Descriptor;
+         Args               : Argument_List;
+         Env_Override       : Environment_Dict;
+         Handle             : Process_Handle;
+         Exit_Code          : Integer;
+         pragma Unreferenced (Exit_Code);
+         Test_Home : constant String :=
+           "/tmp/coyote_subagent_stdout_test_" & PID_Image;
+         Real_Home : constant String :=
+           Ada.Environment_Variables.Value ("HOME", "");
+         Settings_Path : constant String :=
+           Test_Home & "/.coyote/settings.json";
+         Models_Path   : constant String :=
+           Test_Home & "/.coyote/models.json";
+         Settings_File : Ada.Text_IO.File_Type;
+         Models_File   : Ada.Text_IO.File_Type;
+      begin
+         if Ada.Directories.Exists (Test_Home) then
+            Ada.Directories.Delete_Tree (Test_Home);
+         end if;
+         Populate_Test_Home (Test_Home, Real_Home);
+         Ada.Text_IO.Create
+           (Settings_File, Ada.Text_IO.Out_File, Settings_Path);
+         Ada.Text_IO.Put
+           (Settings_File,
+            "{""defaultProvider"":""openrouter"","
+            & """defaultModel"":""openai/gpt-4o-mini"","
+            & """httpLowSpeedTimeSeconds"":0,"
+            & """maxRecursionDepth"":1}");
+         Ada.Text_IO.Close (Settings_File);
+         Ada.Text_IO.Create
+           (Models_File, Ada.Text_IO.Out_File, Models_Path);
+         Ada.Text_IO.Put
+           (Models_File,
+            "{""providers"":{""openrouter"":"
+            & "{""apiKey"":""offline-fake-key""}}}");
+         Ada.Text_IO.Close (Models_File);
+
+         Env_Override.Include ("HOME", Test_Home);
+         Env_Override.Include ("COYOTE_TEST_NO_CATALOGUE_REFRESH", "1");
+         Env_Override.Include ("COYOTE_RECURSION_DEPTH", "0");
+         Env_Override.Include ("COYOTE_SANDBOX_PROFILE", "");
+         Env_Override.Include ("COYOTE_ENABLE_MEMORY", "0");
+
+         Open_Pipe (Stdout_R, Stdout_W);
+         Null_In  := Open (Null_File, Read_Mode);
+         Null_Err := Open (Null_File, Write_Mode);
+         Args.Append (Coyote);
+         Args.Append ("--subagent");
+         Args.Append ("--frontend");
+         Args.Append ("plain");
+         Args.Append ("--model");
+         Args.Append ("openrouter/openai/gpt-4o-mini");
+         Handle :=
+           Start
+             (Args        => Args,
+              Env         => Env_Override,
+              Stdin       => Null_In,
+              Stdout      => Stdout_W,
+              Stderr      => Null_Err,
+              Cwd         => Ada.Directories.Current_Directory,
+              Inherit_Env => True);
+         Close (Null_In);
+         Close (Null_Err);
+         Close (Stdout_W);
+         Stdout_Out := GNATCOLL.OS.FS.Read (Stdout_R);
+         Close (Stdout_R);
+         Exit_Code := Wait (Handle);
+         if Ada.Directories.Exists (Test_Home) then
+            Ada.Directories.Delete_Tree (Test_Home);
+         end if;
+         Got_Result := True;
+         Flag.Signal;
+      exception
+         when others =>
+            if Ada.Text_IO.Is_Open (Settings_File) then
+               Ada.Text_IO.Close (Settings_File);
+            end if;
+            if Ada.Text_IO.Is_Open (Models_File) then
+               Ada.Text_IO.Close (Models_File);
+            end if;
+            if Ada.Directories.Exists (Test_Home) then
+               Ada.Directories.Delete_Tree (Test_Home);
+            end if;
+            Flag.Signal;
+      end Runner_Task;
+
+   begin
+      if not Is_Guarded ("COYOTE_TEST_SUBAGENT") then
+         return;
+      end if;
+      if Coyote'Length = 0 then
+         Assert (False, "coyote binary not found at ../bin/coyote");
+         return;
+      end if;
+
+      declare
+         Runner : Runner_Task;
+      begin
+         select
+            Flag.Wait;
+         or
+            delay 60.0;
+         end select;
+
+         Assert
+           (Got_Result,
+            "subagent stdout contract subprocess must complete within 60 s");
+         Assert
+           (Line_Count (To_String (Stdout_Out)) = 2,
+            "--subagent stdout must hold exactly two records, got: "
+            & To_String (Stdout_Out));
+         declare
+            Session_Line : constant String :=
+              Nth_Line (To_String (Stdout_Out), 1);
+            Outcome_Line : constant String :=
+              Nth_Line (To_String (Stdout_Out), 2);
+            Session_R    : constant Read_Result := Read (Session_Line);
+            Outcome_R    : constant Read_Result := Read (Outcome_Line);
+         begin
+            Assert
+              (Session_R.Success,
+               "first stdout record must be valid JSON, got: " & Session_Line);
+            Assert
+              (Outcome_R.Success,
+               "second stdout record must be valid JSON, got: "
+               & Outcome_Line);
+            Assert
+              (Json_Str (Session_R.Value, "type") = "session",
+               "first stdout record must carry type=session: " & Session_Line);
+            Assert
+              (Json_Str (Session_R.Value, "session_id")'Length = 36,
+               "session record must carry a 36-character session_id: "
+               & Session_Line);
+            Assert
+              (Json_Is_Null (Session_R.Value, "session_path"),
+               "deleted header-only session must report a null session_path: "
+               & Session_Line);
+            Assert
+              (Json_Str (Outcome_R.Value, "error")'Length > 0,
+               "missing-prompt subagent must report an error record: "
+               & Outcome_Line);
+            Assert
+              (not Outcome_R.Value.Has_Field ("output"),
+               "outcome record must not carry both output and error: "
+               & Outcome_Line);
+         end;
+      end;
+   end Test_Subagent_Plain_Stdout_Contract;
 
    procedure Test_Subagent_Recursion_Limit (T : in out Test) is
       pragma Unreferenced (T);
@@ -608,8 +868,40 @@ package body Subagent_Integration_Tests is
          > 0,
          "recursion-limit error should be reported on stderr");
       Assert
-        (To_String (Stdout_Out)'Length = 0,
-         "rejected subagent must not print help or start a frontend");
+        (To_String (Stdout_Out)'Length > 0,
+         "rejected subagent must still emit the worker stdout contract");
+      declare
+         Session_Line : constant String :=
+           Nth_Line (To_String (Stdout_Out), 1);
+         Outcome_Line : constant String :=
+           Nth_Line (To_String (Stdout_Out), 2);
+         Session_R    : constant Read_Result := Read (Session_Line);
+         Outcome_R    : constant Read_Result := Read (Outcome_Line);
+      begin
+         Assert
+           (Line_Count (To_String (Stdout_Out)) = 2,
+            "rejected subagent must emit exactly two records, got: "
+            & To_String (Stdout_Out));
+         Assert
+           (Session_R.Success
+            and then Json_Str (Session_R.Value, "type") = "session",
+            "rejected subagent session record is invalid: " & Session_Line);
+         Assert
+           (Json_Is_Null (Session_R.Value, "session_id"),
+            "a subagent rejected before session creation must report a "
+            & "null session_id: " & Session_Line);
+         Assert
+           (Json_Is_Null (Session_R.Value, "session_path"),
+            "a rejected subagent must report a null session_path: "
+            & Session_Line);
+         Assert
+           (Outcome_R.Success
+            and then Ada.Strings.Fixed.Index
+                       (Json_Str (Outcome_R.Value, "error"),
+                        "maximum subagent recursion depth exceeded") > 0,
+            "rejected subagent must report its error record: "
+            & Outcome_Line);
+      end;
 
       Ada.Environment_Variables.Set ("COYOTE_RECURSION_DEPTH", "bad");
       declare
@@ -653,6 +945,33 @@ package body Subagent_Integration_Tests is
            (To_String (Stderr_Out), "invalid COYOTE_RECURSION_DEPTH")
          > 0,
          "malformed depth error should be reported on stderr");
+      declare
+         Session_Line : constant String :=
+           Nth_Line (To_String (Stdout_Out), 1);
+         Outcome_Line : constant String :=
+           Nth_Line (To_String (Stdout_Out), 2);
+         Session_R    : constant Read_Result := Read (Session_Line);
+         Outcome_R    : constant Read_Result := Read (Outcome_Line);
+      begin
+         Assert
+           (Line_Count (To_String (Stdout_Out)) = 2,
+            "malformed-depth subagent must emit exactly two records, got: "
+            & To_String (Stdout_Out));
+         Assert
+           (Session_R.Success
+            and then Json_Str (Session_R.Value, "type") = "session"
+            and then Json_Is_Null (Session_R.Value, "session_id")
+            and then Json_Is_Null (Session_R.Value, "session_path"),
+            "malformed-depth subagent session record is invalid: "
+            & Session_Line);
+         Assert
+           (Outcome_R.Success
+            and then Ada.Strings.Fixed.Index
+                       (Json_Str (Outcome_R.Value, "error"),
+                        "invalid COYOTE_RECURSION_DEPTH") > 0,
+            "malformed-depth subagent must report its error record: "
+            & Outcome_Line);
+      end;
 
       Ada.Environment_Variables.Set ("HOME", Old_Home);
       if not Home_Was_Set then
@@ -708,6 +1027,11 @@ package body Subagent_Integration_Tests is
            ("[subagent] Prompt-failure one-shot still returns session_id",
             Subagent_Integration_Tests
               .Test_One_Shot_Prompt_Failure_Has_Session_Id'
+              Access));
+      Result.Add_Test
+        (Subagent_Int_Caller.Create
+           ("[subagent] Plain stdout emits session and outcome records",
+            Subagent_Integration_Tests.Test_Subagent_Plain_Stdout_Contract'
               Access));
       Result.Add_Test
         (Subagent_Int_Caller.Create

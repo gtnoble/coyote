@@ -14,6 +14,8 @@ with LLM.SSE;
 
 with LLM.User_Images;
 
+with LLM.Tool_Capture;
+
 package body LLM.Providers.Anthropic_Messages is
 
    use type Ada.Containers.Count_Type;
@@ -343,6 +345,7 @@ package body LLM.Providers.Anthropic_Messages is
    is
       use Ada.Strings.Unbounded;
       Item : constant GNATCOLL.JSON.JSON_Value := GNATCOLL.JSON.Create_Object;
+      Note : constant String := LLM.Tool_Capture.Header (Block.Capture);
    begin
       Item.Set_Field ("type", "tool_result");
       Item.Set_Field ("tool_use_id", To_String (Block.Result_Id));
@@ -362,11 +365,21 @@ package body LLM.Providers.Anthropic_Messages is
             Source.Set_Field ("data", To_String (Block.Result_Text));
             Image_Block.Set_Field ("type", "image");
             Image_Block.Set_Field ("source", Source);
+            if Note /= "" then
+               declare
+                  Part : constant GNATCOLL.JSON.JSON_Value :=
+                    GNATCOLL.JSON.Create_Object;
+               begin
+                  Part.Set_Field ("type", "text");
+                  Part.Set_Field ("text", Note);
+                  GNATCOLL.JSON.Append (Inner_Content, Part);
+               end;
+            end if;
             GNATCOLL.JSON.Append (Inner_Content, Image_Block);
             Item.Set_Field ("content", GNATCOLL.JSON.Create (Inner_Content));
          end;
       else
-         Item.Set_Field ("content", To_String (Block.Result_Text));
+         Item.Set_Field ("content", Note & To_String (Block.Result_Text));
       end if;
 
       if Block.Is_Error then

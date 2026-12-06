@@ -26,8 +26,15 @@ package Subagent_Integration_Tests is
    --  still carry a "session_id" field alongside the "error" field.
    procedure Test_One_Shot_Prompt_Failure_Has_Session_Id (T : in out Test);
 
+   --  A --subagent worker forced onto the Plain frontend emits the clean
+   --  break stdout contract even without a prompt: a session record followed
+   --  by exactly one outcome record.
+   procedure Test_Subagent_Plain_Stdout_Contract (T : in out Test);
+
    --  A nested --subagent invocation must be rejected before frontend startup
-   --  when the configured maximum depth has already been reached.
+   --  when the configured maximum depth has already been reached.  The
+   --  rejection still emits the two-record worker stdout contract with null
+   --  session fields, while the diagnostic stays on stderr.
    procedure Test_Subagent_Recursion_Limit (T : in out Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite;

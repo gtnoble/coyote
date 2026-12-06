@@ -15,11 +15,13 @@ with Coyote_Canvas.Revisions.Recovery;
 with Coyote_Canvas.Store.Workspaces;
 with Coyote_Canvas.Tiles;
 with Coyote_Session_Transactions;
+with Coyote_Utils;
 with GNATCOLL.Coders.Base64;
 with GNATCOLL.JSON;
 with GNAT.OS_Lib;
 with Interfaces.C;
 with LLM.Session_Store;
+with LLM.Tool_Capture;
 with LLM.Types;
 with LLM.User_Images;
 with LLM.Compaction;
@@ -377,7 +379,8 @@ package body LLM_Session_Store_Tests is
           Result_Text => To_Unbounded_String ("file contents"),
           Media_Type  => Null_Unbounded_String,
           Is_Error    => False,
-          Status      => LLM.Types.Result_Success));
+          Status      => LLM.Types.Result_Success,
+          Capture     => (others => <>)));
 
       return
         (Role      => LLM.Types.Tool_Result,
@@ -1483,7 +1486,8 @@ package body LLM_Session_Store_Tests is
           Result_Text => To_Unbounded_String (Large_Text),
           Media_Type  => Null_Unbounded_String,
           Is_Error    => False,
-          Status      => LLM.Types.Result_Success));
+          Status      => LLM.Types.Result_Success,
+          Capture     => (others => <>)));
 
       declare
          Msg : constant LLM.Types.Message :=
@@ -2249,6 +2253,85 @@ package body LLM_Session_Store_Tests is
          raise;
    end Test_Typed_Canvas_Turn;
 
+   procedure Test_Tool_Archive_Ownership (T : in out Test) is
+      pragma Unreferenced (T);
+      package Store renames LLM.Session_Store;
+      package Capture renames LLM.Tool_Capture;
+      use Ada.Directories;
+      use type Capture.Capture_Result;
+      Had_Home : constant Boolean := Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String := Ada.Environment_Variables.Value ("HOME", "");
+   begin
+      Prepare_Test_Home;
+      declare
+         Path : Unbounded_String;
+         Id : constant String := Store.Create_Session (Source_Cwd, Path);
+         Log : constant String := To_String (Path);
+         Root : constant String := Capture.Root (Log);
+         Meta : Capture.Capture_Result;
+         function Save (Data : String) return Capture.Capture_Result is
+            A : Capture.Archive;
+            Result : Capture.Capture_Result;
+         begin
+            Capture.Open (A, Capture.New_Directory (Root));
+            Capture.Add (A, Capture.Stdout, Data);
+            Capture.Add (A, Capture.Stderr, "diagnostic");
+            Capture.Finish (A, True, True, Result);
+            return Capture.Relative (Result);
+         end Save;
+         procedure Append_Turn (Data : String) is
+            Msg : LLM.Types.Message := Make_Tool_Result;
+         begin
+            Meta := Save (Data);
+            Msg.Content (0).Capture := Meta;
+            Store.Append_Message (Id, Make_User_Message ("tool request"));
+            Store.Append_Message (Id, Msg);
+            Store.Append_Message (Id, Make_Assistant_Text ("done"));
+         end Append_Turn;
+      begin
+         Append_Turn ("first" & ASCII.NUL);
+         declare
+            Kept : constant Capture.Capture_Result := Meta;
+         begin
+            Append_Turn ("not inherited");
+            declare
+               Fork : constant String :=
+                 Session_Lister.Fork_Session (Id, 1, Target_Cwd);
+            begin
+               Assert (Fork /= "", "fork with captured tool data succeeds");
+               declare
+                  Fork_Root : constant String := Capture.Root
+                    (Store.Session_File_Path (Fork));
+                  Fork_History : constant LLM.Types.Message_Vectors.Vector :=
+                    Store.Load_Messages (Fork);
+                  Output : constant String := Fork_Root & "/" &
+                    To_String (Kept.Output.Artifact);
+               begin
+                  Assert (Fork_History (1).Content (0).Capture = Kept,
+                          "capture metadata round-trips through a fork");
+                  Assert (not Exists (Fork_Root & "/" &
+                            To_String (Meta.Output.Artifact)),
+                          "fork excludes streams from later turns");
+                  Store.Delete_Session (Id);
+                  Assert (not Exists (Root), "deleting a session removes its sidecar");
+                  Assert (Coyote_Utils.Read_Whole_File_Or_Raise (Output)
+                            = "first" & ASCII.NUL,
+                          "fork retains raw data after source deletion");
+                  Store.Delete_Session (Fork);
+                  Assert (not Exists (Fork_Root), "fork deletion removes its sidecar");
+               end;
+            end;
+         end;
+      end;
+      Restore_Env ("HOME", Had_Home, Old_Home);
+      Cleanup_Test_Root;
+   exception
+      when others =>
+         Restore_Env ("HOME", Had_Home, Old_Home);
+         Cleanup_Test_Root;
+         raise;
+   end Test_Tool_Archive_Ownership;
+
    package LLM_Session_Store_Caller is new AUnit.Test_Caller
      (LLM_Session_Store_Tests.Test);
 
@@ -2256,6 +2339,10 @@ package body LLM_Session_Store_Tests is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
    begin
+      Result.Add_Test
+        (LLM_Session_Store_Caller.Create
+           ("LLM.Session_Store tool archive forks and deletion",
+            Test_Tool_Archive_Ownership'Access));
       Result.Add_Test
         (LLM_Session_Store_Caller.Create
            ("LLM.Session_Store typed Canvas migration and replay",

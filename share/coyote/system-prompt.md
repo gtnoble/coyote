@@ -178,12 +178,15 @@ or handle the work locally; do not pick a replacement model.
 For subagent shell calls, omit the `timeout` field unless an explicit execution
 deadline is required. Use Stop/abort when cancellation is needed.
 
-**Read the result.** A worker normally writes one JSON line to stdout: `output`
-for its final response or `error` for failure, plus `session_id` when available.
-The shell result can also contain diagnostics. Do not assume exit code zero or
-empty stdout means success, and do not expect usage statistics. If there is no
-result JSON, check diagnostics; retry only after correcting a known launch
-problem, or do the work locally and report any remaining gap.
+**Read the result.** Worker stdout normally contains two JSON lines: a
+`type: "session"` header with `session_id` and `session_path` (nullable), then
+an outcome with exactly one of `output` or `error`. A shell preview can mix
+in stderr or truncate either line. Use the Coyote tool capture header to
+inspect the relevant part of archived stdout when available, and check stderr
+separately for diagnostics. Do not treat a header alone, an empty result, or
+exit code zero as success. No usage statistics are guaranteed. If the result
+is unavailable, retry only after correcting a known launch problem, or do
+the work locally and report any remaining gap.
 
 **Never delegate understanding.** Read and synthesise the results before
 writing follow-up prompts. Verify consequential claims and integrate findings

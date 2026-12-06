@@ -17,7 +17,7 @@ package LLM_Tools_Tests is
    --  Valid JSON object returns empty string.
    procedure Test_Validate_Arguments_Valid_Object (T : in out Test);
 
-   --  Invalid JSON returns a diagnostic mentioning truncation.
+   --  Invalid JSON returns an argument diagnostic.
    procedure Test_Validate_Arguments_Invalid_Json (T : in out Test);
 
    --  Valid JSON but non-object (e.g. an array) returns a diagnostic.
@@ -130,6 +130,30 @@ package LLM_Tools_Tests is
    --  A timed-out command that ignores SIGTERM is killed after the grace
    --  period and still returns the timeout notice.
    procedure Test_Shell_Timeout_Escalates_After_Grace (T : in out Test);
+
+   --  ── Capture split / archive tests ─────────────────────────────────────
+
+   --  Stdout and stderr travel on separate pipes and are archived verbatim.
+   procedure Test_Capture_Splits_Streams (T : in out Test);
+
+   --  An empty archive directory still yields a bounded combined preview.
+   procedure Test_Capture_Disabled_Still_Previews (T : in out Test);
+
+   --  A bounded preview is shortened with a clearly marked notice while the
+   --  archive retains every observed byte.
+   procedure Test_Capture_Preview_Truncation (T : in out Test);
+
+   --  A forced-close stream is reported Partial and keeps its artifact.
+   procedure Test_Capture_Timeout_Partial (T : in out Test);
+
+   --  Image stdout is archived exactly and stays out of the text preview.
+   procedure Test_Capture_Image_Stdout (T : in out Test);
+
+   --  Missing archive directories never raise and report Unavailable.
+   procedure Test_Capture_Unavailable_Never_Raises (T : in out Test);
+
+   --  Argument validation failures leave every Capture stream Disabled.
+   procedure Test_Capture_Invalid_Arguments (T : in out Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite;
 

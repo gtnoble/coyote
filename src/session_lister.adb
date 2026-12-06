@@ -21,6 +21,7 @@ with Coyote_Canvas.Revisions.Recovery;
 with Coyote_Canvas.Store.Workspaces;
 with Coyote_Process_Control;
 with Coyote_Session_Transactions;
+with LLM.Tool_Capture;
 with GNATCOLL.JSON;         use GNATCOLL.JSON;
 
 package body Session_Lister is
@@ -1007,15 +1008,8 @@ package body Session_Lister is
                   "Fork_Session: " & Ada.Exceptions.Exception_Message (Ex));
                return "";
          end;
-         --  Flat rasters are already in memory. Tiled originals still
-         --  refer to the source sidecar, so hold its guard through copying.
-         if (for all Digest of Fork_Tiles.References =>
-               Digest = Recovery.NO_ASSET)
-         then
-            Tx.Unlock (Source_Lock);
-         end if;
-
-         --  Publish the Canvas before making the new JSONL visible.
+         --  Keep the source guard through copying its referenced sidecars.
+         --  Publish sidecars before making the new JSONL visible.
 
          declare
             Fork_Name  : constant String :=
@@ -1044,6 +1038,7 @@ package body Session_Lister is
             Target     : Unbounded_String;
             Accepted   : Boolean := False;
             Reserved   : Boolean := False;
+            Archive_Touched : Boolean := False;
             Canvas_Status : Store.Result;
 
             procedure Write_Raw_Line (Line : String) is
@@ -1144,6 +1139,33 @@ package body Session_Lister is
                            if Kind /= "session_info"
                              and then Role /= "session_info"
                            then
+                              declare
+                                 Msg : constant JSON_Value :=
+                                   Message_Object (Parse.Value);
+                                 Capture : constant LLM.Tool_Capture
+                                   .Capture_Result := LLM.Tool_Capture.From_JSON
+                                     (if Msg.Kind = JSON_Object_Type
+                                      and then Get_String (Msg, "role") =
+                                        "toolResult"
+                                      then Get_Object (Msg, "toolCapture")
+                                      else JSON_Null);
+                                 procedure Copy (Name : Unbounded_String) is
+                                 begin
+                                    if Length (Name) /= 0 then
+                                       Archive_Touched := True;
+                                       if not LLM.Tool_Capture.Copy_Artifact
+                                         (Source_Path, To_String (Target),
+                                          To_String (Name))
+                                       then
+                                          raise Ada.Text_IO.Use_Error with
+                                            "Cannot copy fork tool artifact";
+                                       end if;
+                                    end if;
+                                 end Copy;
+                              begin
+                                 Copy (Capture.Output.Artifact);
+                                 Copy (Capture.Error_Output.Artifact);
+                              end;
                               Write_Raw_Line (Line);
                            end if;
                         end;
@@ -1208,6 +1230,18 @@ package body Session_Lister is
                exception
                   when others => null;
                end;
+               if Archive_Touched then
+                  declare
+                     Removed : constant Boolean :=
+                       LLM.Tool_Capture.Remove (To_String (Target));
+                  begin
+                     if not Removed then
+                        Ada.Text_IO.Put_Line
+                          (Ada.Text_IO.Standard_Error,
+                           "Fork_Session: archive cleanup failed");
+                     end if;
+                  end;
+               end if;
                if Reserved then
                   begin
                      Store.Remove_Session

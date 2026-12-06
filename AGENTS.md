@@ -104,8 +104,9 @@ The current executable selects the frontend in this order:
 Coordinator-launched `--subagent` processes use a headless RPC presentation
 channel instead of opening a GUI window. Ordinary child processes intended to
 open their own physical GUI window may still inherit `COYOTE_FRONTEND=gui`.
-Plain one-shot presentation goes to standard error so the final JSON result is
-the only standard-output record. There is no Acme frontend context.
+Plain one-shot presentation goes to standard error. Ordinary `--one-shot`
+writes one JSON result to stdout; `--subagent` writes a session header and
+then an outcome as two JSONL records. There is no Acme frontend context.
 
 ## Architecture
 

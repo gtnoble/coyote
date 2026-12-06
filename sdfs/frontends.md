@@ -3322,3 +3322,11 @@ The existing path editor now supports Allow devices. Device rows participate
 in draft comparison, validation, Save, and reload without changing the
 active-session chooser. The path dialog explains that all commands using the
 profile can use granted devices; built-in Help describes the same boundary.
+
+## 2026-12-06 — Two-record subagent stdout (PCR-168)
+
+Plain, RPC, and GUI subagents share `Coyote_App.Worker_Stdout`. After cleanup,
+they write a session identity record with the exact retained path (or null),
+then one outcome record. Diagnostics remain on stderr. Ordinary `--one-shot`
+output keeps its single-record format. The loopback steering and HTTP
+lifecycle fixtures verify the new protocol without a live provider.

@@ -12,6 +12,8 @@ with LLM.SSE;
 
 with LLM.User_Images;
 
+with LLM.Tool_Capture;
+
 package body LLM.Providers.OpenAI_Completions is
 
    use type Ada.Containers.Count_Type;
@@ -501,6 +503,7 @@ package body LLM.Providers.OpenAI_Completions is
       Tool_Call_Id : Unbounded_String;
       Result_Text  : Unbounded_String;
       Media_Type   : Unbounded_String;
+      Archive_Note : Unbounded_String;
    begin
       for Block of Msg.Content loop
          case Block.Kind is
@@ -511,6 +514,7 @@ package body LLM.Providers.OpenAI_Completions is
                if Length (Block.Media_Type) > 0 then
                   Media_Type := Block.Media_Type;
                end if;
+               Append (Archive_Note, LLM.Tool_Capture.Header (Block.Capture));
                Append (Result_Text, To_String (Block.Result_Text));
             when LLM.Types.Text_Block =>
                Append (Result_Text, To_String (Block.Text));
@@ -527,7 +531,7 @@ package body LLM.Providers.OpenAI_Completions is
          --  tool-role messages.  Emit a plain-text stub in the tool message
          --  then follow it with a user message carrying the image_url so the
          --  model can actually see the image.
-         Message.Set_Field ("content", "[image result]");
+         Message.Set_Field ("content", Archive_Note & "[image result]");
          GNATCOLL.JSON.Append (Messages, Message);
          declare
             User_Msg   : constant GNATCOLL.JSON.JSON_Value :=
@@ -550,7 +554,7 @@ package body LLM.Providers.OpenAI_Completions is
             GNATCOLL.JSON.Append (Messages, User_Msg);
          end;
       else
-         Message.Set_Field ("content", To_String (Result_Text));
+         Message.Set_Field ("content", Archive_Note & Result_Text);
          GNATCOLL.JSON.Append (Messages, Message);
       end if;
    end Append_Tool_Result_Message;

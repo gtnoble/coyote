@@ -5578,3 +5578,22 @@ are historical, not current-source qualification.
 - **Qualification:** DEM-054 covers a real KVM probe on a suitable host. This
   change does not grant the current development session device access.
 - **Status:** implemented and developer-verified; no release or acceptance.
+
+## PCR-168 — Recoverable shell streams and subagent session paths (2026-12-06)
+
+- **Category:** Requirements, Design, Code, Test.
+- **Problem:** a prefix-limited shell result could lose the subagent session
+  identity, and session compaction could leave no reliable path to raw shell
+  output.
+- **Change:** two-record worker stdout; bounded shell previews with private,
+  separately streamed raw stdout/stderr artifacts and structured session
+  metadata; current session locator in the model prompt; fork and deletion
+  ownership. Ordinary one-shot output, existing sandbox policy, and
+  compaction format are unchanged. No archive quota or compression.
+- **Verification:** both development builds; full Xvfb AUnit suite 1,213/1,213;
+  GTK interactions and failure containment; offline worker steering, HTTP
+  lifecycle, session publication, and archive recovery. The archive fixture
+  checks exact Unicode paths, restart after real compaction, `--no-session`,
+  and injected ENOSPC while draining both pipes.
+- **Status:** implemented in the working tree and developer-verified; no
+  installed-binary update, release, or live-provider qualification.

@@ -167,6 +167,9 @@ package LLM.Agent is
    --  Return the active session UUID.
    function Session_Id (S : Session) return String;
 
+   --  Actual path of the session log, or empty when not persisting.
+   function Session_Path (S : Session) return String;
+
    --  Return the OpenRouter Broadcast session identifier used by this
    --  process and its subagents.
    function OpenRouter_Session_Id (S : Session) return String;
@@ -222,7 +225,8 @@ private
    function Compatible_History
      (History  : LLM.Types.Message_Vectors.Vector;
       Provider : String;
-      Model_Id : String)
+      Model_Id : String;
+      Archive_Root : String := "")
       return LLM.Types.Message_Vectors.Vector;
 
    type Tool_Control_Entry is record
@@ -257,6 +261,7 @@ private
         Ada.Strings.Unbounded.Null_Unbounded_String;
       Session_UUID            : Ada.Strings.Unbounded.Unbounded_String :=
         Ada.Strings.Unbounded.Null_Unbounded_String;
+      Session_Log_Path        : Ada.Strings.Unbounded.Unbounded_String;
       --  Stable OpenRouter Broadcast identity shared by descendants.
       OpenRouter_Session_UUID : Ada.Strings.Unbounded.Unbounded_String :=
         Ada.Strings.Unbounded.Null_Unbounded_String;
