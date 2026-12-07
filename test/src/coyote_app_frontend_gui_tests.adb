@@ -390,7 +390,7 @@ package body Coyote_App_Frontend_GUI_Tests is
          "the Status value is a selectable single-line ellipsizing label");
       Assert
         (Flow_Child_Count (Activity) = 3
-         and then Flow_Child_Count (Models) = 4
+         and then Flow_Child_Count (Models) = 5
          and then Flow_Child_Count (Session_Group) = 2,
          "each status group packs one direct cell per field");
       Assert
@@ -438,6 +438,14 @@ package body Coyote_App_Frontend_GUI_Tests is
       if Main_Window (Frontend) /= null then
          Main_Window (Frontend).Destroy;
       end if;
+   exception
+      when others =>
+         --  Stop the RPC task before unwinding to AUnit.
+         Frontend.Request_Shutdown;
+         if Main_Window (Frontend) /= null then
+            Main_Window (Frontend).Destroy;
+         end if;
+         raise;
    end Test_Layout_And_Shutdown_Lifecycle;
 
    procedure Test_Agent_Tree_Expands_New_Subagents (T : in out Test) is

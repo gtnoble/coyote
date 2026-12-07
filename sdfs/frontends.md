@@ -3455,3 +3455,16 @@ Help widget tests, Mallard validation/links, and CLI Help checks passed.
 The full Xvfb run was interrupted after a sandbox device-bind assertion
 and a stall; a separate full run without a display timed out during
 provider retry tests. No full-suite pass or visual acceptance is claimed.
+
+## 2026-12-06 — GUI layout test shutdown cleanup
+
+The layout and shutdown test now expects five model-footer fields, including
+`Subagent thinking`. If an assertion fails before normal shutdown, the test
+stops the frontend's RPC task and destroys the window before re-raising the
+exception. This lets AUnit report the failure instead of waiting indefinitely
+for the RPC task at Ada task finalization. Production code is unchanged.
+
+With the old count and the new cleanup, the isolated Xvfb test reported the
+expected assertion failure without timing out. With the corrected count, the
+isolated test and the full Xvfb AUnit suite passed (1,223/1,223). The GTK
+interaction suite (9/9) and its runner containment self-test also passed.
