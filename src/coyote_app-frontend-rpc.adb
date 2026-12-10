@@ -210,16 +210,25 @@ package body Coyote_App.Frontend.RPC is
       end if;
       State.Channel_Guard.Acquire;
       begin
-         State.Steering.Submit
-           ((Request_Id => Value.Request_Id,
-             Text => To_Unbounded_String
-               (Coyote_App.Utils.Get_String (Parsed.Value, "text"))), Result);
-         Emit_Locked
-           (State, Steer_Result,
-            Receipt
-              (To_String (Value.Request_Id),
-               (if Result = LLM.Steering.Queued then "queued" else "rejected"),
-               LLM.Steering.Rejection_Reason (Result)));
+         if Parsed.Value.Has_Field ("images") then
+            Emit_Locked
+              (State, Steer_Result,
+               Receipt
+                 (To_String (Value.Request_Id), "rejected",
+                  "Image steering is not supported for virtual agents."));
+         else
+            State.Steering.Submit
+              ((Request_Id => Value.Request_Id,
+                Text => To_Unbounded_String
+                  (Coyote_App.Utils.Get_String (Parsed.Value, "text")),
+                Images => LLM.Types.User_Images.Empty_Vector), Result);
+            Emit_Locked
+              (State, Steer_Result,
+               Receipt
+                 (To_String (Value.Request_Id),
+                  (if Result = LLM.Steering.Queued then "queued" else "rejected"),
+                  LLM.Steering.Rejection_Reason (Result)));
+         end if;
          State.Channel_Guard.Release;
       exception
          when others =>

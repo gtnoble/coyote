@@ -86,6 +86,35 @@ package body LLM.User_Images is
       return Sum;
    end Byte_Count;
 
+   function Base64_Size (Image : Types.User_Image) return Natural is
+     (4 * ((Length (Image.PNG) + 2) / 3));
+
+   function Turn_Base64_Size
+     (Images : Types.User_Images.Vector) return Natural
+   is
+      Total : Natural := 0;
+   begin
+      for Image of Images loop
+         Total := Total + Base64_Size (Image);
+      end loop;
+      return Total;
+   end Turn_Base64_Size;
+
+   function History_Base64_Size
+     (History : Types.Message_Vectors.Vector) return Natural
+   is
+      Total : Natural := 0;
+   begin
+      for Msg of History loop
+         for Block of Msg.Content loop
+            if Block.Kind = Types.User_Image_Block then
+               Total := Total + Base64_Size (Block.Image);
+            end if;
+         end loop;
+      end loop;
+      return Total;
+   end History_Base64_Size;
+
    procedure Check_Turn (Images : Types.User_Images.Vector) is
    begin
       if Images.Length > Max_Count or else Byte_Count (Images) > Max_Turn then
@@ -116,7 +145,7 @@ package body LLM.User_Images is
                   Check (Block.Image);
                   Count := Count + 1;
                   Sum := Sum + Length (Block.Image.PNG);
-                  Total := Total + 4 * ((Length (Block.Image.PNG) + 2) / 3);
+                  Total := Total + Base64_Size (Block.Image);
                   if Count > Max_Count or else Sum > Max_Turn
                     or else Total > Max_Request
                   then

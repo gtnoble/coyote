@@ -131,6 +131,13 @@ package LLM_Agent_Tests is
    procedure Test_Steering_Rejected_When_Stopped_While_Queued
      (T : in out Test);
 
+   --  Image steering accepts image-only payloads and enforces its byte budget.
+   procedure Test_Steering_Inbox_Images (T : in out Test);
+
+   --  Image steering is appended to the next request after the current
+   --  response and persisted with its steering marker and exact PNG.
+   procedure Test_Steering_Image_After_Text (T : in out Test);
+
    --  ── Sandbox ──────────────────────────────────────────────────────────
 
    --  Set_Sandbox_Profile stores the profile; Current_Sandbox returns it.

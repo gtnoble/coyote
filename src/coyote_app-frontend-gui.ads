@@ -261,7 +261,9 @@ package Coyote_App.Frontend.GUI is
      (F : in out Instance; Session : String; Request_Id : Natural;
       Accepted : Boolean);
    overriding procedure Begin_Image_Request
-     (F : in out Instance; Text : String; Images : LLM.Types.User_Images.Vector);
+     (F : in out Instance; Text : String;
+      Images : LLM.Types.User_Images.Vector;
+      Kind : Coyote_App.Frontend.Request_Kind := Coyote_App.Frontend.Prompt);
 
    --  Request a forced model catalogue refresh from the Agent_Task.
    procedure Request_Model_Refresh (F : in out Instance);
@@ -329,6 +331,7 @@ private
       Request_Id  : Unbounded_String;
       Target      : Unbounded_String;
       Draft       : Unbounded_String;
+      Images      : LLM.Types.User_Images.Vector;
       Revision    : Natural;
    end record;
    package Steering_Deliveries is new Ada.Containers.Vectors
@@ -420,9 +423,10 @@ private
       Canvas_Model_OK         : Boolean := False;
       Attachments             : LLM.Types.User_Images.Vector;
       Attachment_Text         : Unbounded_String;
-      Attachment_Serial       : Natural := 0;
-      Attachment_Pending      : Boolean := False;
-      Attachment_Rejected     : Boolean := False;
+      Attachment_Serial           : Natural := 0;
+      Attachment_Pending          : Boolean := False;
+      Attachment_Pending_Steering : Boolean := False;
+      Attachment_Rejected         : Boolean := False;
       Attachment_Panel        : Gtk.Box.Gtk_Box;
       Attachment_Label        : Gtk.Label.Gtk_Label;
       Attachment_Choice       : Gtk.Combo_Box_Text.Gtk_Combo_Box_Text;

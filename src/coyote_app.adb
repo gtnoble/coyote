@@ -813,8 +813,14 @@ package body Coyote_App is
                   use type LLM.Steering.Delivery_Status;
                begin
                   if Status = LLM.Steering.Applied then
-                     My_Frontend.Begin_Request
-                       (To_String (Item.Text), Coyote_App.Frontend.Steer);
+                     if Item.Images.Is_Empty then
+                        My_Frontend.Begin_Request
+                          (To_String (Item.Text), Coyote_App.Frontend.Steer);
+                     else
+                        My_Frontend.Begin_Image_Request
+                          (To_String (Item.Text), Item.Images,
+                           Coyote_App.Frontend.Steer);
+                     end if;
                   end if;
                   My_Frontend.Report_Steering
                     (To_String (Item.Request_Id), Status, Reason);

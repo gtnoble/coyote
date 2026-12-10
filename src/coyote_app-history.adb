@@ -448,7 +448,11 @@ package body Coyote_App.History is
                                    (To_String (Text), Ada.Strings.Both);
                               begin
                                  if not Images.Is_Empty then
-                                    Frontend.Begin_Image_Request (Trimmed, Images);
+                                    Frontend.Begin_Image_Request
+                                      (Trimmed, Images,
+                                       (if Get_Boolean (Msg, "steering")
+                                        then Coyote_App.Frontend.Steer
+                                        else Coyote_App.Frontend.Prompt));
                                  elsif Trimmed /= "" then
                                     Frontend.Begin_Request
                                       (Trimmed,

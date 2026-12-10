@@ -2169,6 +2169,19 @@ package body LLM.Agent is
          end loop;
          return Msg;
       end Make_Message;
+
+      function Make_Steering_Message
+        (Item : LLM.Steering.Message) return LLM.Types.Message
+      is
+         Msg : LLM.Types.Message := User_Message (To_String (Item.Text));
+      begin
+         for Image of Item.Images loop
+            Msg.Content.Append
+              ((Kind => LLM.Types.User_Image_Block, Image => Image));
+         end loop;
+         return Msg;
+      end Make_Steering_Message;
+
       Prompt_Msg : constant LLM.Types.Message := Make_Message;
       Was_Aborted             : Boolean                    := False;
       Turn_Completed_Normally : Boolean                    := False;
@@ -2217,16 +2230,22 @@ package body LLM.Agent is
          end loop;
       end Flush_Pending_Messages;
 
-      procedure Commit_Image_Prompt is
+      procedure Commit_Image_Input is
+         Has_Image : Boolean := False;
       begin
          --  The wire adapter emits Start after building and checking the
-         --  payload but before sending it. Retries must not append again.
-         if not Images.Is_Empty and then not Messages_To_Persist.Is_Empty
-           and then Messages_To_Persist.First_Element.Value.Role = LLM.Types.User
-         then
+         --  payload but before sending it.  Persist any image-bearing user
+         --  input, including image steering, before acknowledging it.
+         for Item of Messages_To_Persist loop
+            if LLM.User_Images.Has_Images (Item.Value) then
+               Has_Image := True;
+               exit;
+            end if;
+         end loop;
+         if Has_Image then
             Flush_Pending_Messages;
          end if;
-      end Commit_Image_Prompt;
+      end Commit_Image_Input;
 
       procedure Roll_Back_Pending_Messages is
          Pending_Count : constant Ada.Containers.Count_Type :=
@@ -2243,6 +2262,20 @@ package body LLM.Agent is
             S.Has_Submitted_Prompts := Had_Submitted_Prompts;
          end if;
       end Roll_Back_Pending_Messages;
+
+      procedure Roll_Back_Pending_Steering is
+      begin
+         --  Rejected steering was appended after the initial prompt.  Remove
+         --  only those uncommitted records, leaving the prompt in history.
+         while not Messages_To_Persist.Is_Empty
+           and then Messages_To_Persist.Last_Element.Steering
+         loop
+            if not S.History.Is_Empty then
+               S.History.Delete_Last;
+            end if;
+            Messages_To_Persist.Delete_Last;
+         end loop;
+      end Roll_Back_Pending_Steering;
 
       procedure Maybe_Auto_Compact (Another_Request : Boolean) is
       begin
@@ -2300,7 +2333,7 @@ package body LLM.Agent is
 
       procedure Commit_Request is
       begin
-         Commit_Image_Prompt;
+         Commit_Image_Input;
          --  Provider Start fires after building the outbound request.
          --  Do not acknowledge these messages twice on a retry.
          while not In_Request.Is_Empty loop
@@ -2403,10 +2436,53 @@ package body LLM.Agent is
                end loop;
                In_Request.Clear;
                LLM.Steering.Message_Vectors.Move (In_Request, Before_Request);
-               for Item of In_Request loop
-                  Append_Pending_Message
-                    (User_Message (To_String (Item.Text)), Is_Steering => True);
-               end loop;
+               declare
+                  Accepted : LLM.Steering.Message_List;
+                  Base64_Total : Natural :=
+                    LLM.User_Images.History_Base64_Size (S.History);
+               begin
+                  for Item of In_Request loop
+                     if Item.Images.Is_Empty then
+                        Append_Pending_Message
+                          (Make_Steering_Message (Item),
+                           Is_Steering => True);
+                        Accepted.Append (Item);
+                     else
+                        begin
+                           if not Supports_User_Images (S) then
+                              raise LLM.User_Images.Invalid_Image with
+                                "This model cannot receive Canvas images";
+                           end if;
+                           LLM.User_Images.Check_Turn (Item.Images);
+                           declare
+                              Added : constant Natural :=
+                                LLM.User_Images.Turn_Base64_Size
+                                  (Item.Images);
+                           begin
+                              if Base64_Total > LLM.User_Images.Max_Request
+                                or else Added >
+                                  LLM.User_Images.Max_Request - Base64_Total
+                              then
+                                 raise LLM.User_Images.Invalid_Image with
+                                   "Canvas images exceed the request limit";
+                              end if;
+                              Append_Pending_Message
+                                (Make_Steering_Message (Item),
+                                 Is_Steering => True);
+                              Accepted.Append (Item);
+                              Base64_Total := Base64_Total + Added;
+                           end;
+                        exception
+                           when Occurrence : LLM.User_Images.Invalid_Image =>
+                              Report_Steering
+                                (Item, LLM.Steering.Rejected,
+                                 Ada.Exceptions.Exception_Message (Occurrence));
+                        end;
+                     end if;
+                  end loop;
+                  In_Request.Clear;
+                  LLM.Steering.Message_Vectors.Move (In_Request, Accepted);
+               end;
                if not In_Request.Is_Empty then
                   Refresh_Context;
                end if;
@@ -2954,6 +3030,7 @@ package body LLM.Agent is
          Reject_Steering
            ((if S.Abort_State.Requested then "The run was stopped."
              else "The run ended before the message could be applied."));
+         Roll_Back_Pending_Steering;
 
          if not S.Abort_State.Requested and then Turn_Completed_Normally then
             Flush_Pending_Messages;

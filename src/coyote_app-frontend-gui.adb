@@ -211,9 +211,13 @@ package body Coyote_App.Frontend.GUI is
       F.Attachment_Show.Set_Sensitive (N > 0);
       F.Attachment_Restore.Set_Visible (F.Attachment_Rejected);
       F.Attachment_Note.Set_Text
-        ((if F.Attachment_Pending then "Image prompt queued or running."
-          elsif F.Attachment_Rejected then "Image prompt retained. Clear any newer text before restoring."
-          else "Send uploads these images to the selected provider and records them in the session."));
+        ((if F.Attachment_Pending then
+            (if F.Attachment_Pending_Steering then
+                "Image steering pending; attachments remain locked until the receipt."
+             else "Image prompt queued or running.")
+          elsif F.Attachment_Rejected then
+             "Image prompt retained. Clear any newer text before restoring."
+          else "Send steers an active run, or queues an image turn when idle."));
       F.Attachment_Panel.Set_Visible (N /= 0);
    end Update_Attachments;
 
@@ -752,6 +756,17 @@ package body Coyote_App.Frontend.GUI is
                   Steering_Notice (F, Target, "Steering queued.");
                elsif Status in "applied" | "rejected" then
                   F.Pending_Steering.Delete (I);
+                  if not Delivery.Images.Is_Empty
+                    and then F.Attachment_Pending_Steering
+                  then
+                     F.Attachment_Pending := False;
+                     F.Attachment_Pending_Steering := False;
+                     if Status = "applied" then
+                        F.Attachments.Clear;
+                     end if;
+                     F.Attachment_Text := Null_Unbounded_String;
+                     Update_Attachments (F);
+                  end if;
                   F.Prompt_Buf.Get_Start_Iter (First);
                   F.Prompt_Buf.Get_End_Iter (Last);
                   declare
@@ -2732,6 +2747,7 @@ package body Coyote_App.Frontend.GUI is
             F.Canvas_Session := Null_Unbounded_String;
             F.Attachments.Clear;
             F.Attachment_Pending := False;
+            F.Attachment_Pending_Steering := False;
             F.Attachment_Rejected := False;
             F.Attachment_Text := Null_Unbounded_String;
             Update_Attachments (F);
@@ -2780,6 +2796,7 @@ package body Coyote_App.Frontend.GUI is
               and then U.Request_Id = F.Attachment_Serial
             then
                F.Attachment_Pending := False;
+               F.Attachment_Pending_Steering := False;
                F.Attachment_Rejected := not U.Enabled;
                if U.Enabled then
                   F.Attachments.Clear;
@@ -3060,8 +3077,9 @@ package body Coyote_App.Frontend.GUI is
    end On_Window_Delete;
 
    procedure Submit_Steering
-     (F : in out Instance; Text : String; Local : Boolean;
-      Handled : out Boolean)
+     (F : in out Instance; Text : String;
+      Images : LLM.Types.User_Images.Vector;
+      Local : Boolean; Handled : out Boolean)
    is
       use type LLM.Steering.Submission;
       Target : constant String := To_String (F.Selected_Agent_Id);
@@ -3089,12 +3107,20 @@ package body Coyote_App.Frontend.GUI is
             return;
          end if;
          F.Root_Steering.Submit
-           ((To_Unbounded_String (Id), To_Unbounded_String (Text)), Result);
-         if Result = LLM.Steering.Inactive
-           and then F.Current_Mode = Coyote_App.Frontend.Idle
-           and then not F.Stop_Pending
-         then
-            Handled := False;
+           ((Request_Id => To_Unbounded_String (Id),
+             Text => To_Unbounded_String (Text),
+             Images => Images), Result);
+         if Result = LLM.Steering.Inactive then
+            if not Images.Is_Empty
+              or else (F.Current_Mode = Coyote_App.Frontend.Idle
+                       and then not F.Stop_Pending)
+            then
+               Handled := False;
+               return;
+            end if;
+            Steering_Notice
+              (F, Target, LLM.Steering.Rejection_Reason (Result),
+               Coyote_GUI.Warning);
             return;
          elsif Result /= LLM.Steering.Queued then
             Steering_Notice
@@ -3103,6 +3129,13 @@ package body Coyote_App.Frontend.GUI is
             return;
          end if;
       else
+         if not Images.Is_Empty then
+            Steering_Notice
+              (F, Target,
+               "Image steering requires the local agent; draft retained.",
+               Coyote_GUI.Warning);
+            return;
+         end if;
          if not Coyote_App.Agent_Registry.Can_Control
            (F.Agent_Registry, Coyote_App.Agent_Registry.Create_Agent_Id (Target))
          then
@@ -3134,7 +3167,14 @@ package body Coyote_App.Frontend.GUI is
            (Request_Id => To_Unbounded_String (Id),
             Target => F.Selected_Agent_Id,
             Draft => To_Unbounded_String (Text),
+            Images => Images,
             Revision => F.Prompt_Revision));
+      if not Images.Is_Empty then
+         F.Attachment_Pending := True;
+         F.Attachment_Pending_Steering := True;
+         F.Attachment_Text := To_Unbounded_String (Text);
+         Update_Attachments (F);
+      end if;
       if Local then
          Apply_Steering_Result (F, Target, Id, "queued");
       end if;
@@ -3161,12 +3201,20 @@ package body Coyote_App.Frontend.GUI is
             declare
                F : Instance renames Current_Frontend.all;
             begin
-               if not Selected_Is_Local or else not F.Canvas_Model_OK or else
-                 F.Canvas_Transition or else F.Attachment_Pending or else
-                 F.Attachment_Rejected
+               if not Selected_Is_Local then
+                  F.Append_Notice (Coyote_App.Frontend.Warning,
+                    "Canvas images require the local agent; draft retained.");
+                  return;
+               elsif not F.Canvas_Model_OK or else F.Canvas_Transition
+                 or else F.Attachment_Pending or else F.Attachment_Rejected
                then
                   F.Append_Notice (Coyote_App.Frontend.Warning,
-                    "Canvas prompt retained: select a supported local model and restore any rejected draft.");
+                    "Image request retained: select a supported local model and restore any rejected draft.");
+                  return;
+               end if;
+               Submit_Steering
+                 (F, Text, F.Attachments, Local => True, Handled => Handled);
+               if Handled then
                   return;
                end if;
                F.Attachment_Serial := F.Attachment_Serial + 1;
@@ -3177,6 +3225,7 @@ package body Coyote_App.Frontend.GUI is
                if Accepted then
                   F.Attachment_Text := To_Unbounded_String (Text);
                   F.Attachment_Pending := True;
+                  F.Attachment_Pending_Steering := False;
                   F.Prompt_Buf.Set_Text ("");
                   Update_Attachments (F);
                else
@@ -3188,7 +3237,9 @@ package body Coyote_App.Frontend.GUI is
          elsif Ada.Strings.Fixed.Trim (Text, Ada.Strings.Both)'Length = 0 then
             return;
          end if;
-         Submit_Steering (Current_Frontend.all, Text, Selected_Is_Local, Handled);
+         Submit_Steering
+           (Current_Frontend.all, Text, LLM.Types.User_Images.Empty_Vector,
+            Selected_Is_Local, Handled);
          if Handled then
             return;
          end if;
@@ -6160,12 +6211,18 @@ package body Coyote_App.Frontend.GUI is
    end Begin_Request;
 
    overriding procedure Begin_Image_Request
-     (F : in out Instance; Text : String; Images : LLM.Types.User_Images.Vector) is
+     (F : in out Instance; Text : String;
+      Images : LLM.Types.User_Images.Vector;
+      Kind : Coyote_App.Frontend.Request_Kind := Coyote_App.Frontend.Prompt)
+   is
       U : Coyote_GUI.Update;
    begin
       U.Kind := Coyote_GUI.Begin_Request;
       U.Text := To_Unbounded_String (Text);
       U.Images := Images;
+      U.R_Kind :=
+        Coyote_GUI.Request_Kind'Val
+          (Coyote_App.Frontend.Request_Kind'Pos (Kind));
       Enqueue_Update (F, U);
    end Begin_Image_Request;
 

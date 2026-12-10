@@ -206,7 +206,7 @@ SRS-CORE requirement groups.
 | `api_key_label_tests.adb` | REQ-CORE-272–273 (key masking and action labels) | 5 |
 | `coyote_gui_providers_window_tests.adb` | REQ-CORE-272 (provider rows, columns, key-action labels) | 3 |
 | `subagent_integration_tests.adb` | REQ-CORE-025, 019–020; subprocess startup, one-shot, and steering behavior | 4 |
-| Shared text steering | REQ-CORE-020, 020a, 020c and 115a: same-run FIFO, model and tool boundaries, Pause/Resume and Stop, active GUI sends, draft receipts, saved-session Fork | `test/tools/check-subagent-steering.py` (offline subprocess); focused `LLM.Agent steering`, `Coyote.GUI` steering and `Fork_Session` tests |
+| Shared steering | REQ-CORE-020, 020a, 020c and 115a: same-run FIFO, model and tool boundaries, Pause/Resume and Stop, active GUI sends, draft receipts, saved-session Fork; local image steering uses the same bounded inbox | `test/tools/check-subagent-steering.py` (offline subprocess); focused `LLM.Agent steering` and image-steering, `Coyote.GUI` steering and image-steering, and `Fork_Session` tests |
 | Coordinator/RPC implementation tests | REQ-CORE-020a–020c, 115, 115a; registry hierarchy/selection, runtime identity transport, versioned codec, Unix transport, service command/disconnect routing | Focused tests pass; DEM-050..053 remain for GUI/display and real-provider end-to-end qualification |
 | `coyote_gui_prompt_queue_tests.adb` | REQ-CORE-116–119; typed preference, compaction, and skill-path payload, acceptance, and overflow transport | 3 |
 | `coyote_gui_navigation_tests.adb` | REQ-CORE-114; clamped keyboard viewport navigation | 3 |

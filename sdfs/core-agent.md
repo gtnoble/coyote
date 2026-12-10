@@ -1,5 +1,24 @@
 # Component Development Log — Core Agent
 
+## 2026-12-10 — Image-bearing steering for local runs
+
+`LLM.Steering.Message` now carries ordered user images with a 16 MiB queued
+byte budget. The agent validates each item at the drain, appends accepted
+image turns in FIFO order, persists image-bearing steering before provider
+Start, and removes uncommitted steering on abort. This also closes the
+text-steering window where an item rejected after the drain could remain in
+history.
+
+The provider adapters and JSONL schema already supported user image blocks;
+replay now passes the steering kind for image records. Remote `Steer` frames
+remain text-only and image-bearing frames are explicitly rejected.
+
+Development builds pass; the full Xvfb-backed AUnit suite passes 1,226/1,226
+with zero failed assertions or unexpected errors. Focused tests cover the
+inbox byte budget, image-only payloads, exact PNG delivery in the next
+provider request, persistence order and steering marker, and per-item
+rejection on a text-only model.
+
 ## 2026-11-27 — Independent sandbox profile reads (PCR-147)
 
 Parallel shell workers now read profiles through independent GNAT streams,

@@ -1,5 +1,19 @@
 # Component Development Log — Frontends
 
+## 2026-12-10 — Busy Send steers Canvas images
+
+Send with attachments now tries root steering first; an inactive inbox falls
+back to the existing Canvas_Prompt queue. Attachments are locked while an
+image steering request is pending: Applied clears them and Rejected retains
+and unlocks them. `Begin_Image_Request` carries `Request_Kind`, so live and
+replayed image steering render as Steer. Remote targets retain the draft
+with a local-agent notice.
+
+The GUI regression covers busy Send into the root inbox, applied draft
+clearing, and rejected attachment retention/unlocking. Development builds
+and the full Xvfb suite pass 1,226/1,226. GTK interactions pass 9/9 and the
+runner containment self-test passes with its two induced failure cases.
+
 ## 2026-11-29 — Shared round brush guide for the ink tools (PCR-158)
 
 One round brush guide now serves both ink tools. It marks the pointer on

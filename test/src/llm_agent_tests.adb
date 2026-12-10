@@ -2086,13 +2086,15 @@ package body LLM_Agent_Tests is
                      Steer_Inbox.Submit
                        (Item =>
                           (Request_Id => To_Unbounded_String ("steer-a"),
-                           Text       => To_Unbounded_String ("STEER-ALPHA")),
+                           Text       => To_Unbounded_String ("STEER-ALPHA"),
+                           Images     => LLM.Types.User_Images.Empty_Vector),
                         Result => Result);
                      State.Note_Submit (Result);
                      Steer_Inbox.Submit
                        (Item =>
                           (Request_Id => To_Unbounded_String ("steer-b"),
-                           Text       => To_Unbounded_String ("STEER-BRAVO")),
+                           Text       => To_Unbounded_String ("STEER-BRAVO"),
+                           Images     => LLM.Types.User_Images.Empty_Vector),
                         Result => Result);
                      State.Note_Submit (Result);
                   end;
@@ -2471,13 +2473,15 @@ package body LLM_Agent_Tests is
                Steer_Inbox.Submit
                  (Item =>
                     (Request_Id => To_Unbounded_String ("steer-a"),
-                     Text       => To_Unbounded_String ("STEER-ALPHA")),
+                     Text       => To_Unbounded_String ("STEER-ALPHA"),
+                     Images     => LLM.Types.User_Images.Empty_Vector),
                   Result => Result);
                State.Note_Submit (Result);
                Steer_Inbox.Submit
                  (Item =>
                     (Request_Id => To_Unbounded_String ("steer-b"),
-                     Text       => To_Unbounded_String ("STEER-BRAVO")),
+                     Text       => To_Unbounded_String ("STEER-BRAVO"),
+                     Images     => LLM.Types.User_Images.Empty_Vector),
                   Result => Result);
                State.Note_Submit (Result);
             end;
@@ -2772,7 +2776,9 @@ package body LLM_Agent_Tests is
                        (Item =>
                           (Request_Id => To_Unbounded_String ("steer-stop"),
                            Text       =>
-                             To_Unbounded_String ("STEER-STOPPED")),
+                             To_Unbounded_String ("STEER-STOPPED"),
+                           Images     =>
+                             LLM.Types.User_Images.Empty_Vector),
                         Result => Result);
                      State.Note_Submit (Result);
                   end;
@@ -9296,6 +9302,258 @@ package body LLM_Agent_Tests is
          raise;
    end Test_Canvas_Record_Before_HTTP;
 
+   procedure Test_Steering_Inbox_Images (T : in out Test) is
+      pragma Unreferenced (T);
+      Inbox : LLM.Steering.Inbox;
+      Messages : LLM.Steering.Message_List;
+      Result : LLM.Steering.Submission;
+      Image : LLM.Types.User_Image;
+      Images : LLM.Types.User_Images.Vector;
+      type String_Access is access String;
+      Big : constant String_Access :=
+        new String'(1 .. LLM.Steering.Max_Queued_Image_Bytes => 'x');
+   begin
+      Image.PNG := To_Unbounded_String ("tiny");
+      Image.Label := To_Unbounded_String ("fixture");
+      Images.Append (Image);
+      Inbox.Submit
+        ((Request_Id => To_Unbounded_String ("req-image"),
+          Text => Null_Unbounded_String, Images => Images), Result);
+      Assert (Result = LLM.Steering.Inactive,
+              "image steering is inactive before a run opens");
+
+      Inbox.Open_Run;
+      Inbox.Submit
+        ((Request_Id => To_Unbounded_String ("req-image"),
+          Text => Null_Unbounded_String, Images => Images), Result);
+      Assert (Result = LLM.Steering.Queued,
+              "an image-only steering message is accepted");
+      Inbox.Drain (Messages);
+      declare
+         Msg : constant LLM.Steering.Message := Messages.First_Element;
+      begin
+         Assert (Natural (Messages.Length) = 1
+                 and then Length (Msg.Text) = 0
+                 and then Natural (Msg.Images.Length) = 1
+                 and then To_String (Msg.Images (1).PNG) = "tiny",
+                 "the inbox preserves image-only payloads");
+      end;
+
+      Inbox.Submit
+        ((Request_Id => To_Unbounded_String ("req-empty"),
+          Text => Null_Unbounded_String,
+          Images => LLM.Types.User_Images.Empty_Vector), Result);
+      Assert (Result = LLM.Steering.Invalid,
+              "text and images cannot both be empty");
+
+      Image.PNG := To_Unbounded_String (Big.all);
+      Images.Clear;
+      Images.Append (Image);
+      Inbox.Submit
+        ((Request_Id => To_Unbounded_String ("req-big"),
+          Text => Null_Unbounded_String, Images => Images), Result);
+      Assert (Result = LLM.Steering.Queued,
+              "one full image turn fits the steering byte budget");
+      Image.PNG := To_Unbounded_String ("tiny");
+      Images.Clear;
+      Images.Append (Image);
+      Inbox.Submit
+        ((Request_Id => To_Unbounded_String ("req-over"),
+          Text => Null_Unbounded_String, Images => Images), Result);
+      Assert (Result = LLM.Steering.Full,
+              "queued image bytes are bounded, not just message count");
+      Inbox.Drain (Messages);
+
+      Inbox.Submit
+        ((Request_Id => To_Unbounded_String ("req-small"),
+          Text => To_Unbounded_String ("small"),
+          Images => LLM.Types.User_Images.Empty_Vector), Result);
+      Assert (Result = LLM.Steering.Queued,
+              "draining restores the byte budget");
+   end Test_Steering_Inbox_Images;
+
+   procedure Test_Steering_Image_After_Text (T : in out Test) is
+      pragma Unreferenced (T);
+      package Rev renames Coyote_Canvas.Revisions;
+      package Composite renames Coyote_Canvas.Composite;
+      package Store renames LLM.Session_Store;
+      package Env renames Ada.Environment_Variables;
+      Home : constant String := "/tmp/coyote_llm_agent_image_steering";
+      Port : constant := 19_123;
+      Url : constant String := "COYOTE_OPENROUTER_BASE_URL";
+      Key : constant String := "OPENROUTER_API_KEY";
+      Home_Was_Set : constant Boolean := Env.Exists ("HOME");
+      Old_Home : constant String := Env.Value ("HOME", "");
+      Url_Was_Set : constant Boolean := Env.Exists (Url);
+      Old_Url : constant String := Env.Value (Url, "");
+      Key_Was_Set : constant Boolean := Env.Exists (Key);
+      Old_Key : constant String := Env.Value (Key, "");
+      S : LLM.Agent.Session;
+      Id : Unbounded_String;
+      W : Rev.Workspace;
+      Rendered : Composite.Image;
+      Image : LLM.Types.User_Image;
+      Images : LLM.Types.User_Images.Vector;
+      Steer_Inbox : aliased LLM.Steering.Inbox;
+      Requests : Natural := 0;
+      Submitted : Boolean := False;
+      Submit_Status : LLM.Steering.Submission := LLM.Steering.Queued;
+      Applied_Count, Rejected_Count : Natural := 0;
+      Saw_Image : Boolean := False;
+      Text_Only_Saw_Image : Boolean := False;
+      Server_Stopped : Boolean := False;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+      begin
+         Requests := Requests + 1;
+         Res.Status := 200;
+         Add_SSE_Header (Res);
+         if Requests = 1 or else Requests = 3 then
+            Append (Res.Body_Data, Text_SSE_Payload ("first answer", 10, 2));
+         else
+            declare
+               Body_Text : constant String := To_String (Req.Body_Data);
+            begin
+               if Requests = 2 then
+                  Saw_Image :=
+                    Ada.Strings.Fixed.Index (Body_Text, "STEER-IMAGE") > 0
+                    and then Ada.Strings.Fixed.Index
+                      (Body_Text, "data:image/png;base64,") > 0;
+               else
+                  Text_Only_Saw_Image :=
+                    Ada.Strings.Fixed.Index
+                      (Body_Text, "data:image/png;base64,") > 0;
+               end if;
+            end;
+            Append (Res.Body_Data, Text_SSE_Payload ("steered answer", 12, 3));
+         end if;
+      end Handle_Request;
+
+      procedure On_Event (E : LLM.Events.Agent_Event'Class) is
+      begin
+         if E in LLM.Events.Message_End_Event and then not Submitted then
+            Submitted := True;
+            Steer_Inbox.Submit
+              ((Request_Id => To_Unbounded_String ("steer-image"),
+                Text => To_Unbounded_String ("STEER-IMAGE"),
+                Images => Images), Submit_Status);
+         end if;
+      end On_Event;
+
+      procedure On_Steering
+        (Item : LLM.Steering.Message;
+         Status : LLM.Steering.Delivery_Status;
+         Reason : String)
+      is
+         pragma Unreferenced (Item, Reason);
+      begin
+         case Status is
+            when LLM.Steering.Applied => Applied_Count := Applied_Count + 1;
+            when LLM.Steering.Rejected => Rejected_Count := Rejected_Count + 1;
+         end case;
+      end On_Steering;
+
+      procedure Cleanup is
+      begin
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Restore_Env (Url, Url_Was_Set, Old_Url);
+         Restore_Env (Key, Key_Was_Set, Old_Key);
+         Cleanup_Test_Home (Home);
+      end Cleanup;
+      Server : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Write_File (Home & "/.coyote/openrouter_models_cache.json",
+        "{""fetched_at"":" & Long_Long_Image (Current_Unix_S) &
+        ",""data"":[{""id"":""canvas/vision"",""name"":""Canvas Vision""," &
+        """architecture"":{""input_modalities"":[""text"",""image""]}," &
+        """context_length"":128000,""top_provider"":{""max_completion_tokens"":4096}," &
+        """supported_parameters"":[""tools""]},{""id"":""canvas/text-only""," &
+        """name"":""Canvas Text"",""architecture"":{""input_modalities"":[""text""]}," &
+        """context_length"":128000,""top_provider"":{""max_completion_tokens"":4096}}]}");
+      Env.Set ("HOME", Home);
+      Env.Set (Key, "test-key");
+      Env.Set (Url, "http://127.0.0.1:19123/api/v1");
+      LLM.Model_Registry.Refresh_OpenRouter;
+      LLM.Agent.Create
+        (S, Model_Spec => "openrouter/canvas/vision", No_Tools => True);
+      Id := To_Unbounded_String (LLM.Agent.Session_Id (S));
+      Rev.New_Drawing (W, 9, 7);
+      Composite.Render (W, 1, Rendered);
+      Image := (PNG => Composite.Encode_PNG (Rendered),
+                Label => To_Unbounded_String ("steering fixture"),
+                Drawing_Id => To_Unbounded_String (Rev.Drawing_Key (W, 1)),
+                Revision_Id => To_Unbounded_String (Rev.Revision_Key (W, 1)),
+                Width => 9, Height => 7);
+      Images.Append (Image);
+      Server.Bind (Port);
+      LLM.Agent.Run_Prompt
+        (S => S, Prompt => "first prompt", On_Event => On_Event'Access,
+         Steering => Steer_Inbox'Access, On_Steering => On_Steering'Access);
+      Assert (Requests = 2 and then Saw_Image,
+              "the next provider request carries the steering image");
+      Assert (Submit_Status = LLM.Steering.Queued
+              and then Applied_Count = 1 and then Rejected_Count = 0,
+              "accepted image steering is applied exactly once");
+      declare
+         Loaded : constant LLM.Types.Message_Vectors.Vector :=
+           Store.Load_Messages (To_String (Id));
+      begin
+         Assert (Loaded.Length = 4
+                 and then Loaded (2).Role = LLM.Types.User
+                 and then LLM.User_Images.Has_Images (Loaded (2))
+                 and then Loaded (2).Content (1).Image.PNG = Image.PNG,
+                 "the image steering turn is persisted in order");
+      end;
+      Assert
+        (Ada.Strings.Fixed.Index
+           (Read_File (Store.Session_File_Path (To_String (Id))),
+            """steering"":true") > 0,
+         "the persisted image turn retains its steering marker");
+
+      --  A text-only target rejects just the steering item; the run itself
+      --  continues and no image or steering record is added to history.
+      LLM.Agent.Create
+        (S, Model_Spec => "openrouter/canvas/text-only", No_Tools => True);
+      Id := To_Unbounded_String (LLM.Agent.Session_Id (S));
+      Submitted := False;
+      Submit_Status := LLM.Steering.Queued;
+      Applied_Count := 0;
+      Rejected_Count := 0;
+      LLM.Agent.Run_Prompt
+        (S => S, Prompt => "text-only prompt", On_Event => On_Event'Access,
+         Steering => Steer_Inbox'Access, On_Steering => On_Steering'Access);
+      Server.Stop;
+      Server_Stopped := True;
+      Assert (Requests = 4 and then not Text_Only_Saw_Image,
+              "an incompatible image is not sent to a text-only model");
+      Assert (Submit_Status = LLM.Steering.Queued
+              and then Applied_Count = 0 and then Rejected_Count = 1,
+              "an incompatible image steering item is rejected once");
+      declare
+         Loaded : constant LLM.Types.Message_Vectors.Vector :=
+           Store.Load_Messages (To_String (Id));
+      begin
+         Assert (Loaded.Length = 3
+                 and then not LLM.User_Images.Has_Images (Loaded),
+                 "rejected image steering leaves no history record");
+      end;
+      Cleanup;
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Server.Stop;
+            exception
+               when Tasking_Error => null;
+            end;
+         end if;
+         Cleanup;
+         raise;
+   end Test_Steering_Image_After_Text;
+
    procedure Test_Canvas_Instructions_Are_Sent (T : in out Test) is
       pragma Unreferenced (T);
       use GNATCOLL.JSON;
@@ -10088,6 +10346,14 @@ package body LLM_Agent_Tests is
            ("LLM.Agent steering rejects queued input when stopped",
             LLM_Agent_Tests.Test_Steering_Rejected_When_Stopped_While_Queued'
               Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent steering inbox accepts images within its byte budget",
+            LLM_Agent_Tests.Test_Steering_Inbox_Images'Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent image steering reaches the next request",
+            LLM_Agent_Tests.Test_Steering_Image_After_Text'Access));
       Result.Add_Test
         (LLM_Agent_Caller.Create
            ("LLM.Agent Set_Sandbox_Profile and Current_Sandbox round-trip",

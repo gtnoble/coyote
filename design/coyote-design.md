@@ -576,7 +576,7 @@ not wait for the complete user turn.
 | `LLM.Memory` | Memory taxonomy and MEMORY.md discovery | `src/llm/llm-memory.ads/.adb` |
 | `LLM.Session_Store` | JSONL session persistence and legacy-field-tolerant loading | `src/llm/llm-session_store.ads/.adb` |
 | `LLM.Agent` | Native agentic loop | `src/llm/llm-agent.ads/.adb` |
-| `LLM.Steering` | Protected FIFO for text input scoped to an active run | `src/llm/llm-steering.ads/.adb` |
+| `LLM.Steering` | Protected FIFO for text and local image input scoped to an active run | `src/llm/llm-steering.ads/.adb` |
 | `Coyote_App.Frontend` | Abstract frontend streaming contract | `src/coyote_app-frontend.ads` |
 | `Coyote_App.History` | Persisted session replay with Markdown content handling | `src/coyote_app-history.ads/.adb` |
 | `Coyote_Cmark` | Ada binding with scope-owned documents/iterators and copied string accessors | `src/coyote_cmark.ads/.adb` |

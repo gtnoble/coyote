@@ -388,8 +388,14 @@ package body Coyote_App.Headless is
          if Status = LLM.Steering.Applied then
             --  The earlier model reply was provisional, not the result.
             Reset_Prompt_Tracking;
-            Frontend.Begin_Request
-              (To_String (Item.Text), Coyote_App.Frontend.Steer);
+            if Item.Images.Is_Empty then
+               Frontend.Begin_Request
+                 (To_String (Item.Text), Coyote_App.Frontend.Steer);
+            else
+               Frontend.Begin_Image_Request
+                 (To_String (Item.Text), Item.Images,
+                  Coyote_App.Frontend.Steer);
+            end if;
          end if;
          Frontend.Report_Steering
            (To_String (Item.Request_Id), Status, Reason);

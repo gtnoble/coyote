@@ -1842,9 +1842,11 @@ The OpenAI Responses, OpenAI Chat Completions and Anthropic Messages adapters
 shall preserve ordered user images on supported models. For an unsupported
 target, exceeded limit, full queue or other submission rejection, Coyote shall
 identify the reason, retain the complete draft and not send a partial or
-text-only turn. An accepted busy submission shall queue as one intact turn,
-not modify an already streaming request. The configured prompt filter
-(REQ-CORE-022) shall affect only the text, not the images or their order.
+text-only turn. An accepted busy submission shall steer the active local run
+as one intact user message at the next model boundary; if no run can accept
+it, it shall queue as one intact turn. It shall not modify an already
+streaming request. The configured prompt filter (REQ-CORE-022) shall affect
+only the text, not the images or their order.
 
 **REQ-CORE-266** (T/D) — Recovery, replay and traceability
 

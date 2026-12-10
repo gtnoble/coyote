@@ -15,6 +15,13 @@ package LLM.User_Images is
    function Fits_Geometry (Width, Height : Natural) return Boolean;
 
    function Byte_Count (Images : Types.User_Images.Vector) return Natural;
+   --  Encoded size of one image and of image sets/histories, used to
+   --  preflight the cumulative request limit without copying messages.
+   function Base64_Size (Image : Types.User_Image) return Natural;
+   function Turn_Base64_Size
+     (Images : Types.User_Images.Vector) return Natural;
+   function History_Base64_Size
+     (History : Types.Message_Vectors.Vector) return Natural;
    procedure Check_Turn (Images : Types.User_Images.Vector);
    function Has_Images (Msg : Types.Message) return Boolean;
    function Has_Images (History : Types.Message_Vectors.Vector) return Boolean;

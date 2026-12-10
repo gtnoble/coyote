@@ -17,7 +17,10 @@ package body Coyote_App.Frontend is
    end Set_Status_Snapshot;
 
    procedure Begin_Image_Request
-     (F : in out Instance; Text : String; Images : LLM.Types.User_Images.Vector) is
+     (F : in out Instance; Text : String;
+      Images : LLM.Types.User_Images.Vector;
+      Kind : Request_Kind := Prompt)
+   is
       Display : Unbounded_String := To_Unbounded_String (Text);
    begin
       for I in Images.First_Index .. Images.Last_Index loop
@@ -26,7 +29,7 @@ package body Coyote_App.Frontend is
          end if;
          Append (Display, LLM.User_Images.Marker (Images (I), I));
       end loop;
-      Begin_Request (Instance'Class (F), To_String (Display));
+      Begin_Request (Instance'Class (F), To_String (Display), Kind);
    end Begin_Image_Request;
 
 end Coyote_App.Frontend;

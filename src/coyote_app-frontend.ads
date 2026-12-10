@@ -91,7 +91,9 @@ package Coyote_App.Frontend is
       Kind :        Request_Kind := Prompt) is null;
 
    procedure Begin_Image_Request
-     (F : in out Instance; Text : String; Images : LLM.Types.User_Images.Vector);
+     (F : in out Instance; Text : String;
+      Images : LLM.Types.User_Images.Vector;
+      Kind : Request_Kind := Prompt);
 
    --  Stream assistant text. A complete block ends at End_Text_Block.
    procedure Append_Text (F : in out Instance; Text : String) is abstract;

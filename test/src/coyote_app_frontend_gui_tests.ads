@@ -54,6 +54,10 @@ package Coyote_App_Frontend_GUI_Tests is
    --  and stays authoritative through the View menu check.
    procedure Test_Auto_Scroll_Adopts_User_Gestures (T : in out Test);
 
+   --  Busy Send stages text and images into the root steering inbox; applied
+   --  receipts clear the draft and rejected receipts retain/unlock images.
+   procedure Test_Send_Image_Steering (T : in out Test);
+
    --  A live subagent connected through the real GUI RPC service receives
    --  steering with a unique request id; queued/applied receipts govern the
    --  draft, terminal keeps the pending draft, and root's inbox stays empty.

@@ -27,6 +27,7 @@ with Coyote_Utils;
 with GNATCOLL.JSON;
 with LLM.Steering;
 with LLM.Tools.Shell;
+with LLM.Types;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Frontend.GUI.Testing;
 with Coyote_GUI;
@@ -1902,7 +1903,8 @@ package body Coyote_App_Frontend_GUI_Tests is
               "an inactive inbox leaves the accepted draft cleared");
       Root_Run.Submit
         ((Request_Id => To_Unbounded_String ("req-early"),
-          Text       => To_Unbounded_String ("early steer")),
+          Text       => To_Unbounded_String ("early steer"),
+          Images     => LLM.Types.User_Images.Empty_Vector),
          Status);
       Assert (Status = LLM.Steering.Inactive,
               "steering without an open run is inactive");
@@ -1922,7 +1924,8 @@ package body Coyote_App_Frontend_GUI_Tests is
       Root_Run.Open_Run;
       Root_Run.Submit
         ((Request_Id => To_Unbounded_String ("req-open"),
-          Text       => To_Unbounded_String ("open probe")),
+          Text       => To_Unbounded_String ("open probe"),
+          Images     => LLM.Types.User_Images.Empty_Vector),
          Status);
       Assert (Status = LLM.Steering.Queued,
               "steering submissions queue while the run is open");
@@ -6342,6 +6345,101 @@ package body Coyote_App_Frontend_GUI_Tests is
          raise;
    end Test_Canvas_Attachments;
 
+   procedure Test_Send_Image_Steering (T : in out Test) is
+      use Ada.Strings.Unbounded;
+      use Coyote_App.Frontend.GUI.Testing;
+      Id : constant String := "55be8400-e29b-41d4-a716-446655440001";
+      F : Coyote_App.Frontend.GUI.Instance;
+      Canvas : Gtk.Window.Gtk_Window;
+      Attach : Gtk.Button.Gtk_Button;
+      Root_Run : access LLM.Steering.Inbox;
+      Messages : LLM.Steering.Message_List;
+      Request_Id : Unbounded_String;
+
+      function Widget (Name : String; In_Canvas : Boolean := True)
+        return Gtk.Widget.Gtk_Widget is
+        (Find_Canvas_Widget
+           (Gtk.Widget.Gtk_Widget
+              ((if In_Canvas then Canvas else Main_Window (F))),
+            Name));
+
+      procedure Wait_For_Attachments (Count : Natural) is
+         use type Ada.Real_Time.Time;
+         Deadline : constant Ada.Real_Time.Time :=
+           Ada.Real_Time.Clock + Ada.Real_Time.Seconds (1);
+      begin
+         while Attachment_Count (F) /= Count
+           and then Ada.Real_Time.Clock < Deadline
+         loop
+            delay 0.01;
+            Drain_Events;
+         end loop;
+      end Wait_For_Attachments;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      F.Create ("image steering test", Pop_Under => True);
+      F.Set_Session_Identity (Id);
+      F.Canvas_Model (True);
+      Drain_Events;
+      Canvas_Item (F).Activate;
+      Canvas := Canvas_Window (F);
+      Gtk.Menu_Item.Gtk_Menu_Item
+        (Widget ("canvas-new")).Activate;
+      Drain_Events;
+      Attach := Gtk.Button.Gtk_Button (Widget ("canvas-attach-button"));
+      Assert (Attach.Get_Sensitive, "a new drawing is attachable");
+      Attach.Clicked;
+      Wait_For_Attachments (1);
+      Assert (Attachment_Count (F) = 1, "the drawing is staged");
+
+      Root_Run := F.Steering_Inbox;
+      Root_Run.Open_Run;
+      Set_Prompt (F, "look at this");
+      Click_Send (F);
+      Await_Steering (Root_Run, Messages);
+      Assert (Natural (Messages.Length) = 1
+              and then To_String (Messages.First_Element.Text) =
+                "look at this"
+              and then Natural (Messages.First_Element.Images.Length) = 1,
+              "busy Send carries text and images into the steering inbox");
+      Request_Id := Messages.First_Element.Request_Id;
+      F.Report_Steering (To_String (Request_Id), LLM.Steering.Applied);
+      Drain_Events;
+      Assert (Attachment_Count (F) = 0 and then Prompt_Text (F) = "",
+              "an applied image steer clears the submitted draft");
+
+      Attach.Clicked;
+      Wait_For_Attachments (1);
+      Root_Run.Open_Run;
+      Set_Prompt (F, "reject this");
+      Click_Send (F);
+      Await_Steering (Root_Run, Messages);
+      Assert (Natural (Messages.Length) = 1
+              and then Natural (Messages.First_Element.Images.Length) = 1,
+              "the second busy Send also steers");
+      Request_Id := Messages.First_Element.Request_Id;
+      F.Report_Steering
+        (To_String (Request_Id), LLM.Steering.Rejected, "test rejection");
+      Drain_Events;
+      Assert (Attachment_Count (F) = 1,
+              "a rejected image steer retains its attachments");
+      Attach.Clicked;
+      Wait_For_Attachments (2);
+      Assert (Attachment_Count (F) = 2,
+              "rejected image steering unlocks attachment editing");
+      F.Request_Shutdown;
+      Main_Window (F).Destroy;
+   exception
+      when others =>
+         if Main_Window (F) /= null then
+            F.Request_Shutdown;
+            Main_Window (F).Destroy;
+         end if;
+         raise;
+   end Test_Send_Image_Steering;
+
    procedure Test_Canvas_Finger_Drawing (T : in out Test) is
       use Coyote_App.Frontend.GUI.Testing;
       use Gtk.Tree_Model;
@@ -7400,6 +7498,10 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI send root steering during an active run",
             Test_Send_Root_Steering'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI Send steers images while the root run is busy",
+            Test_Send_Image_Steering'Access));
       Result.Add_Test
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI steering at a completed subagent is rejected",
