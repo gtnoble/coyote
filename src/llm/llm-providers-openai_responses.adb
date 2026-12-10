@@ -63,6 +63,7 @@ package body LLM.Providers.OpenAI_Responses is
       Transient_Failure       : Boolean               := False;
       Thinking_Item_Id        : Unbounded_String;
       Encrypted_Content       : Unbounded_String;
+      Provider_Label          : Unbounded_String;
    end record;
 
    function Create (Base_Url : String; Api_Key : String) return Provider is
@@ -70,8 +71,18 @@ package body LLM.Providers.OpenAI_Responses is
       return Result : Provider do
          Result.Base_Url := To_Unbounded_String (Base_Url);
          Result.Api_Key  := To_Unbounded_String (Api_Key);
+         Result.Provider_Label :=
+           To_Unbounded_String ("OpenAI Responses");
       end return;
    end Create;
+
+   function State_Provider_Label (State : Response_State) return String is
+   begin
+      if Length (State.Provider_Label) = 0 then
+         return "OpenAI Responses";
+      end if;
+      return To_String (State.Provider_Label);
+   end State_Provider_Label;
 
    procedure Set_Base_Url (P : in out Provider; Base_Url : String) is
    begin
@@ -87,6 +98,20 @@ package body LLM.Providers.OpenAI_Responses is
    begin
       P.Api_Key := To_Unbounded_String (Api_Key);
    end Set_Api_Key;
+
+   procedure Set_Provider_Label (P : in out Provider'Class; Label : String)
+   is
+   begin
+      P.Provider_Label := To_Unbounded_String (Label);
+   end Set_Provider_Label;
+
+   function Get_Provider_Label (P : Provider'Class) return String is
+   begin
+      if Length (P.Provider_Label) = 0 then
+         return "OpenAI Responses";
+      end if;
+      return To_String (P.Provider_Label);
+   end Get_Provider_Label;
 
    procedure Set_Inline_Cache_Hints (P : in out Provider; Enabled : Boolean) is
    begin
@@ -983,7 +1008,7 @@ package body LLM.Providers.OpenAI_Responses is
            Get_String_Field (Error_Obj, "message", "Response failed");
       begin
          State.Error_Message :=
-           To_Unbounded_String ("OpenAI Responses: " & Message);
+           To_Unbounded_String (State_Provider_Label (State) & ": " & Message);
          if Code'Length > 0 or else Error_Type'Length > 0 then
             Append (State.Error_Message, " [" & Code);
             if Code'Length > 0 and then Error_Type'Length > 0 then
@@ -1261,7 +1286,7 @@ package body LLM.Providers.OpenAI_Responses is
             Apply_Error (State, Root);
          elsif State.Stop = LLM.Types.Error_Stop then
             State.Error_Message := To_Unbounded_String
-              ("OpenAI Responses: Response incomplete: "
+              (State_Provider_Label (State) & ": Response incomplete: "
                & Get_String_Field
                  (Get_Object_Field
                    (Get_Object_Field (Root, "response"),
@@ -1380,10 +1405,12 @@ package body LLM.Providers.OpenAI_Responses is
       begin
          if Abort_Check /= null and then Abort_Check.Requested then
             raise LLM.HTTP.Curl_Error
-              with "OpenAI Responses request cancelled";
+              with Get_Provider_Label (P) & " request cancelled";
          end if;
       end Check_Cancelled;
    begin
+      State.Provider_Label :=
+        To_Unbounded_String (Get_Provider_Label (P));
       if LLM.User_Images.Has_Images (Messages) and then
         Request_Body'Length > LLM.User_Images.Max_Request
       then
@@ -1444,7 +1471,7 @@ package body LLM.Providers.OpenAI_Responses is
       if Status /= 200 then
          declare
             Error_Text : constant String :=
-              "OpenAI responses request failed with HTTP"
+              Get_Provider_Label (P) & " request failed with HTTP"
               & Natural'Image (Status) & ": "
               & To_String (State.Raw_Response_Body);
          begin
@@ -1455,7 +1482,7 @@ package body LLM.Providers.OpenAI_Responses is
                Tok_Usage => State.Tok_Usage,
                Err_Msg   => Error_Text);
             raise Constraint_Error
-              with "OpenAI responses request failed with HTTP"
+              with Get_Provider_Label (P) & " request failed with HTTP"
               & Natural'Image (Status);
          end;
       end if;

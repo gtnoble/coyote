@@ -191,6 +191,46 @@ package body Coyote_GUI_Prompt_Queue_Tests is
          "accepted prompt should be delivered");
    end Test_Enqueue_Reports_Acceptance;
 
+   procedure Test_Set_Model_Queued_Before_Prompt (T : in out Test) is
+      pragma Unreferenced (T);
+      Queue    : Coyote_GUI.Prompt_Queue.Queue;
+      Accepted : Boolean;
+      Got      : Coyote_GUI.Prompt_Queue.Item;
+   begin
+      Queue.Enqueue
+        ((Kind            => Set_Model,
+          Target_Agent_Id => To_Unbounded_String ("root"),
+          Model_Spec      => To_Unbounded_String ("ollama/ergo"),
+          Level           => LLM.Providers.High),
+         Accepted);
+      Assert (Accepted, "the model change should be accepted");
+      Queue.Enqueue
+        ((Kind            => User_Prompt,
+          Target_Agent_Id => To_Unbounded_String ("root"),
+          Text            => To_Unbounded_String ("next prompt")),
+         Accepted);
+      Assert (Accepted, "the following prompt should be accepted");
+
+      Queue.Dequeue (Got);
+      Assert
+        (Got.Kind = Set_Model,
+         "the model change should be dequeued before the later prompt");
+      Assert
+        (To_String (Got.Model_Spec) = "ollama/ergo",
+         "the queued model spec should survive transport");
+      Assert
+        (Got.Level = LLM.Providers.High,
+         "the queued thinking level should survive transport");
+
+      Queue.Dequeue (Got);
+      Assert
+        (Got.Kind = User_Prompt,
+         "the prompt queued after the model change should be next");
+      Assert
+        (To_String (Got.Text) = "next prompt",
+         "the later prompt should survive transport");
+   end Test_Set_Model_Queued_Before_Prompt;
+
    procedure Test_Target_Agent_Id_Round_Trips (T : in out Test) is
       pragma Unreferenced (T);
       Queue : Coyote_GUI.Prompt_Queue.Queue;
@@ -340,6 +380,11 @@ package body Coyote_GUI_Prompt_Queue_Tests is
            ("Coyote.GUI.Prompt_Queue reports acceptance",
             Coyote_GUI_Prompt_Queue_Tests.Test_Enqueue_Reports_Acceptance'
               Access));
+      Result.Add_Test
+        (Coyote_GUI_Prompt_Queue_Caller.Create
+           ("Coyote.GUI.Prompt_Queue applies model changes before prompts",
+            Coyote_GUI_Prompt_Queue_Tests
+              .Test_Set_Model_Queued_Before_Prompt'Access));
       Result.Add_Test
         (Coyote_GUI_Prompt_Queue_Caller.Create
            ("Coyote.GUI.Prompt_Queue preserves target identity",

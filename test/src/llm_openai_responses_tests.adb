@@ -836,6 +836,8 @@ package body LLM_OpenAI_Responses_Tests is
         Test_HTTP_Server.Server
           (Handler => Handle_Request'Unrestricted_Access);
    begin
+      LLM.Providers.OpenAI_Responses.Set_Provider_Label
+        (Provider, "Ollama");
       Reset_Collector;
       Srv.Bind (Port);
       begin
@@ -854,6 +856,11 @@ package body LLM_OpenAI_Responses_Tests is
       Srv.Stop;
       Server_Stopped := True;
       Assert (Raised, "HTTP 401 should raise Constraint_Error");
+      Assert
+        (Ada.Strings.Fixed.Index
+           (To_String (Current_Collector.Last_Error),
+            "Ollama request failed with HTTP 401: ") = 1,
+         "HTTP error should identify the configured provider");
       Assert
         (Current_Collector.Last_Stop = LLM.Types.Error_Stop,
          "HTTP errors should emit Error_Stop; stop="

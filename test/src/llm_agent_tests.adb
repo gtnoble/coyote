@@ -5488,7 +5488,7 @@ package body LLM_Agent_Tests is
             "permanent second attempt should end retry as unsuccessful");
          Assert
            (To_String (Retry_Final_Error)
-            = "OpenAI Responses: Invalid request "
+            = "OpenRouter: Invalid request "
               & "[invalid_request_error; invalid_request_error]",
             "retry end should report the concise permanent error");
          Assert (not Tool_Started,

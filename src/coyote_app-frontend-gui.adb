@@ -3899,12 +3899,30 @@ package body Coyote_App.Frontend.GUI is
               Initial_Thinking => To_String (Snapshot.Thinking),
               Refresh          => On_Model_Refresh_Requested'Access);
          if Result.Status = Coyote_GUI.Model_Picker.Selected then
-            F.PQ.Enqueue
-              ((Kind            => Set_Model,
-                Target_Agent_Id => F.Root_Agent_Id,
-                Model_Spec      => Result.Model_Spec,
-                Level           => LLM.Agent.Thinking_From_String
-                  (To_String (Result.Thinking))));
+            declare
+               Accepted : Boolean;
+               Deferred : constant Boolean :=
+                 F.Current_Mode /= Coyote_App.Frontend.Idle;
+            begin
+               F.PQ.Enqueue
+                 ((Kind            => Set_Model,
+                   Target_Agent_Id => F.Root_Agent_Id,
+                   Model_Spec      => Result.Model_Spec,
+                   Level           => LLM.Agent.Thinking_From_String
+                     (To_String (Result.Thinking))),
+                  Accepted);
+               if not Accepted then
+                  F.Append_Notice
+                    (Coyote_App.Frontend.Warning,
+                     "Model change was not queued because the input "
+                     & "queue is full.");
+               elsif Deferred then
+                  F.Append_Notice
+                    (Coyote_App.Frontend.Info,
+                     "Model change queued; it applies after the current "
+                     & "turn: " & To_String (Result.Model_Spec));
+               end if;
+            end;
          end if;
       end;
    end On_Change_Model_Activate;

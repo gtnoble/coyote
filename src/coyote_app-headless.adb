@@ -156,7 +156,11 @@ package body Coyote_App.Headless is
 
       procedure Track_Event (Event : LLM.Events.Agent_Event'Class) is
       begin
-         if Event in LLM.Events.Message_Update_Event then
+         if Event in LLM.Events.Agent_Start_Event then
+            Current_Text := Null_Unbounded_String;
+            Final_Text   := Null_Unbounded_String;
+            Final_Error  := Null_Unbounded_String;
+         elsif Event in LLM.Events.Message_Update_Event then
             declare
                Update : constant LLM.Events.Message_Update_Event :=
                  LLM.Events.Message_Update_Event (Event);

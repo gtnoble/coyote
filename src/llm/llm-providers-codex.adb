@@ -69,6 +69,8 @@ package body LLM.Providers.Codex is
 
       procedure Configure_Delegate is
       begin
+         LLM.Providers.OpenAI_Responses.Set_Provider_Label
+           (Delegate, "Codex");
          LLM.Providers.OpenAI_Responses.Set_Api_Key
            (Delegate, To_String (Creds.Access_Token));
          --  Authorization and Content-Type headers are added by

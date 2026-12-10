@@ -31,6 +31,15 @@ package LLM.Providers.OpenAI_Responses is
    --  Replace the configured bearer token.
    procedure Set_Api_Key (P : in out Provider; Api_Key : String);
 
+   --  Set the provider name used in user-facing protocol errors.  The
+   --  Responses wire is shared by several providers, so each should identify
+   --  itself rather than blaming OpenAI.  Empty restores the default.
+   procedure Set_Provider_Label (P : in out Provider'Class; Label : String);
+
+   --  Return the configured provider label, or "OpenAI Responses" when the
+   --  label is empty.
+   function Get_Provider_Label (P : Provider'Class) return String;
+
    --  Enable or disable provider-independent inline cache hints.
    procedure Set_Inline_Cache_Hints (P : in out Provider; Enabled : Boolean);
 
@@ -133,6 +142,7 @@ private
       Omit_Max_Tokens    : Boolean := False;
       Store_Enabled      : Boolean := True;
       Prompt_Cache_Key   : Ada.Strings.Unbounded.Unbounded_String;
+      Provider_Label     : Ada.Strings.Unbounded.Unbounded_String;
    end record;
 
 end LLM.Providers.OpenAI_Responses;

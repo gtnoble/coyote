@@ -1247,6 +1247,7 @@ package body LLM.Agent is
      (P : in out LLM.Providers.OpenAI_Responses.Provider)
    is
    begin
+      LLM.Providers.OpenAI_Responses.Set_Provider_Label (P, "Ollama");
       LLM.Providers.OpenAI_Responses.Set_Inline_Cache_Hints (P, False);
       LLM.Providers.OpenAI_Responses.Set_Allow_OpenAI_Extras (P, False);
    end Configure_Ollama;

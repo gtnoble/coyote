@@ -107,6 +107,8 @@ package body LLM.Providers.OpenCode_Go is
               LLM.Providers.OpenAI_Responses.Create
                 (Base_Url => V1_Base, Api_Key => Api_Key);
          begin
+            LLM.Providers.OpenAI_Responses.Set_Provider_Label
+              (Delegate, "OpenCode Go");
             if Session_Id'Length > 0 then
                LLM.Providers.OpenAI_Responses.Add_Header
                  (P     => Delegate,

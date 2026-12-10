@@ -43,6 +43,8 @@ package body LLM.Providers.OpenRouter is
       return Result : Provider do
          Set_Base_Url (Result, Default_Base_Url);
          Set_Api_Key (Result, Api_Key);
+         LLM.Providers.OpenAI_Responses.Set_Provider_Label
+           (Result, "OpenRouter");
          Result.Session_Id :=
            Ada.Strings.Unbounded.To_Unbounded_String (Session_Id);
          Add_Header

@@ -527,9 +527,18 @@ package body Coyote_App is
          if not State.Shutdown_Requested then
             declare
 
+               procedure Reset_Prompt_Tracking is
+               begin
+                  Current_Text := Null_Unbounded_String;
+                  Final_Text   := Null_Unbounded_String;
+                  Final_Error  := Null_Unbounded_String;
+               end Reset_Prompt_Tracking;
+
                procedure Track_Event (E : LLM.Events.Agent_Event'Class) is
                begin
-                  if E in LLM.Events.Message_Update_Event then
+                  if E in LLM.Events.Agent_Start_Event then
+                     Reset_Prompt_Tracking;
+                  elsif E in LLM.Events.Message_Update_Event then
                      declare
                         Event : constant LLM.Events.Message_Update_Event :=
                           LLM.Events.Message_Update_Event (E);
@@ -813,6 +822,7 @@ package body Coyote_App is
                   use type LLM.Steering.Delivery_Status;
                begin
                   if Status = LLM.Steering.Applied then
+                     Reset_Prompt_Tracking;
                      if Item.Images.Is_Empty then
                         My_Frontend.Begin_Request
                           (To_String (Item.Text), Coyote_App.Frontend.Steer);
@@ -832,6 +842,7 @@ package body Coyote_App is
                   Id : constant String := LLM.Agent.Session_Id (Agent_Session);
                   Target : Coyote_Canvas.Import_Service.Endpoint;
                begin
+                  Reset_Prompt_Tracking;
                   if At_Bootstrap and then not (Opts.No_Tools or Opts.Subagent)
                   then
                      My_Frontend.Await_Canvas_Target (Id, Target);
