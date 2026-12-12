@@ -2,6 +2,7 @@ with AUnit.Assertions;
 with Ada.Strings.Unbounded;
 with Coyote_GUI;
 with Coyote_GUI.Updates;
+with Coyote_Turn_Summaries;
 with AUnit.Test_Caller;
 
 package body Coyote_GUI_Updates_Tests is
@@ -175,6 +176,51 @@ package body Coyote_GUI_Updates_Tests is
          "footer summary must survive the update queue");
    end Test_Footer_Summary_Round_Trips;
 
+   procedure Test_Turn_Summary_Round_Trips (T : in out Test) is
+      pragma Unreferenced (T);
+      Queue  : Coyote_GUI.Updates.Queue;
+      Input  : Coyote_GUI.Update;
+      Output : Coyote_GUI.Update;
+      Got    : Boolean;
+      Wake   : Boolean;
+   begin
+      Input.Kind := Coyote_GUI.Append_Turn_Footer;
+      Input.Turn_Summary :=
+        (Available         => True,
+         Context_Tokens    => Coyote_Turn_Summaries.Measured (0),
+         Context_Window    => Coyote_Turn_Summaries.Measured (200_000),
+         Output_Tokens     => (Known => False, Value => 0),
+         Turn_Cost_Dmil    => Coyote_Turn_Summaries.Measured (0),
+         Session_Cost_Dmil => Coyote_Turn_Summaries.Measured (17),
+         Model_Text        => To_Unbounded_String ("test/model"),
+         Stop_Reason_Text  => To_Unbounded_String ("endTurn"));
+      Queue.Enqueue (Input, Wake);
+      Queue.Dequeue (Output, Got);
+      Assert (Got, "typed footer update must be dequeued");
+      Assert (Output.Turn_Summary.Available,
+              "typed footer availability must survive the update queue");
+      Assert
+        (Output.Turn_Summary.Context_Tokens.Known
+         and then Output.Turn_Summary.Context_Tokens.Value = 0,
+         "a measured zero context count must remain known");
+      Assert
+        (Output.Turn_Summary.Turn_Cost_Dmil.Known
+         and then Output.Turn_Summary.Turn_Cost_Dmil.Value = 0,
+         "a measured zero turn cost must remain known");
+      Assert
+        (not Output.Turn_Summary.Output_Tokens.Known,
+         "an unknown output count must remain unknown");
+      Assert
+        (Output.Turn_Summary.Context_Window.Value = 200_000
+         and then Output.Turn_Summary.Session_Cost_Dmil.Value = 17,
+         "measured counts must survive the update queue");
+      Assert
+        (To_String (Output.Turn_Summary.Model_Text) = "test/model"
+         and then To_String (Output.Turn_Summary.Stop_Reason_Text)
+           = "endTurn",
+         "footer model and stop reason text must survive the queue");
+   end Test_Turn_Summary_Round_Trips;
+
    procedure Test_Context_Progress_Round_Trips (T : in out Test) is
       pragma Unreferenced (T);
       Queue  : Coyote_GUI.Updates.Queue;
@@ -247,6 +293,10 @@ package body Coyote_GUI_Updates_Tests is
         (Coyote_GUI_Updates_Caller.Create
            ("Coyote.GUI.Updates preserves footer summary",
             Coyote_GUI_Updates_Tests.Test_Footer_Summary_Round_Trips'Access));
+      Result.Add_Test
+        (Coyote_GUI_Updates_Caller.Create
+           ("Coyote.GUI.Updates preserves typed footer summary",
+            Coyote_GUI_Updates_Tests.Test_Turn_Summary_Round_Trips'Access));
       Result.Add_Test
         (Coyote_GUI_Updates_Caller.Create
            ("Coyote.GUI.Updates preserves context progress",

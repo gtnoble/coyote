@@ -2,7 +2,7 @@
 <page xmlns="http://projectmallard.org/1.0/" type="topic" id="ui-status">
   <info>
     <link type="guide" xref="index"/>
-    <desc>Interpret the coyote status area.</desc>
+    <desc>Interpret the coyote status area and transcript summary rows.</desc>
   </info>
   <title>Status Area</title>
   <p>The status area is the persistent strip at the bottom of the main window. It reports live state for the selected agent and organizes its information into three groups. Its text values are read-only; select one with the mouse or keyboard to copy it, and hover over a value to see its full-value tooltip.</p>
@@ -26,5 +26,10 @@
     <p>The Status message, tool counts, and context occupancy belong to the selected agent. Selecting another agent in the <gui>Agents Window</gui> shows that agent's live status. Replaying or clearing a conversation does not replace the selected agent's status.</p>
     <p>The groups sit side by side when there is room. As the window narrows, groups move onto additional lines in the same order.</p>
     <p>Each group packs whole fields left to right. When the window is narrow, a group wraps whole fields onto additional lines so they stay visible, and spare width remains at the end of a line rather than stretching fields. A field is shortened only when it is too wide for a line by itself; select it to copy the full value, or hover over it to see the complete text in a tooltip. The Status field remains a single line. The <gui>Context used</gui> meter is sized to the text it displays, so its token counts and percentage stay inside the meter. Step and turn summary rows inside the conversation are historical metadata for completed assistant or tool steps; they are not live progress indicators.</p>
+  </section>
+  <section id="transcript-summary">
+    <title>Transcript summaries</title>
+    <p>The <gui>Turn summary</gui> and <gui>Step summary</gui> rows in the conversation are historical metadata for a completed assistant or tool step. When typed values are available, they show labeled fields such as <gui>Context used</gui>, <gui>Output</gui>, <gui>Turn cost</gui>, <gui>Session cost</gui>, <gui>Model</gui>, and <gui>Stop reason</gui>. These fields wrap like the status bar fields and are read-only; a value is omitted when the session did not record it rather than shown as zero.</p>
+    <p>When a turn records both context tokens and a positive context limit, <gui>Context used</gui> appears as a native meter. If only a context token count is recorded, the count appears as text without a meter. Replay uses only values stored in the session and does not substitute the current model context limit. These rows are not live progress indicators, and viewing them does not change the saved session format.</p>
   </section>
 </page>

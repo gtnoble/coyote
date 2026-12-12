@@ -34,7 +34,6 @@ with Gtk.Css_Provider;
 with Gtk.Enums;
 with Gtk.Event_Box;
 with Gtk.Flow_Box;
-with Gtk.Flow_Box_Child;
 with Gtk.Handlers;
 with Gtk.Message_Dialog;
 with Gtk.Image;
@@ -44,10 +43,8 @@ with Gtk.Main;
 with Gtk.Menu;
 with Gtk.Menu_Item;
 with Gtk.Menu_Shell;
-with Gtk.Overlay;
 with Gtk.Check_Menu_Item;
 with Gtk.Settings;
-with Gtk.Size_Group;
 with Gtk.Scrolled_Window;
 with Gtk.Search_Entry;
 with Gtk.Separator;
@@ -90,7 +87,9 @@ with Session_Lister;
 with GNATCOLL.JSON;
 with LLM.Agent;
 with Coyote_App.Utils;
+with Coyote_Turn_Summaries;
 with Coyote_Help;
+with Coyote_GUI.Footer_Fields;
 with Coyote_GUI.Footer_Group;
 with Coyote_GUI.Session_Stats_Window;
 with Coyote_GUI.Mnemonics;
@@ -551,21 +550,8 @@ package body Coyote_App.Frontend.GUI is
      (F : in out Instance; Tokens, Window : Natural)
    is
    begin
-      if Window = 0 then
-         F.Context_Progress.Set_Fraction (0.0);
-         F.Context_Readout.Set_Text ("Unavailable");
-         F.Context_Progress.Set_Tooltip_Text ("Context limit unavailable");
-      else
-         F.Context_Progress.Set_Fraction
-           (Gdouble (Natural'Min (Tokens, Window)) / Gdouble (Window));
-         F.Context_Readout.Set_Text
-           (Format_SI_Count (Tokens) & " of " & Format_SI_Count (Window)
-            & " tokens (" & Natural_Image (Context_Percentage (Tokens, Window))
-            & "%)");
-         F.Context_Progress.Set_Tooltip_Text
-           ("Context used: " & Natural_Image (Tokens) & " of "
-            & Natural_Image (Window) & " tokens");
-      end if;
+      Coyote_GUI.Footer_Fields.Set_Context
+        (F.Context_Progress, F.Context_Readout, Tokens, Window);
    end Show_Context;
 
    procedure Show_Selected_Agent_Status (F : in out Instance) is
@@ -1205,6 +1191,50 @@ package body Coyote_App.Frontend.GUI is
                then
                  Coyote_GUI.Step_Footer
                else Coyote_GUI.Final_Footer);
+            --  Optional typed metrics.  Absent or malformed data leaves the
+            --  legacy text/summary presentation unchanged.
+            if Parsed.Value.Has_Field ("metrics") then
+               declare
+                  use GNATCOLL.JSON;
+                  Metrics : constant JSON_Value :=
+                    Parsed.Value.Get ("metrics");
+
+                  function Read_Count (Field : String)
+                     return Coyote_Turn_Summaries.Count
+                  is
+                     V : constant JSON_Value :=
+                       (if Metrics.Has_Field (Field)
+                        then Metrics.Get (Field) else JSON_Null);
+                     N : Long_Integer;
+                  begin
+                     if V.Kind /= JSON_Int_Type then
+                        return (Known => False, Value => 0);
+                     end if;
+                     N := V.Get;
+                     if N < 0 or else N > Long_Integer (Natural'Last) then
+                        return (others => <>);
+                     end if;
+                     return Coyote_Turn_Summaries.Measured (Natural (N));
+                  end Read_Count;
+               begin
+                  if Metrics.Kind = JSON_Object_Type then
+                     U.Turn_Summary :=
+                       (Available        => True,
+                        Context_Tokens   => Read_Count ("contextTokens"),
+                        Context_Window   => Read_Count ("contextWindow"),
+                        Output_Tokens    => Read_Count ("outputTokens"),
+                        Turn_Cost_Dmil   => Read_Count ("turnCostDmil"),
+                        Session_Cost_Dmil =>
+                          Read_Count ("sessionCostDmil"),
+                        Model_Text       => To_Unbounded_String
+                          (Coyote_App.Utils.Get_String
+                             (Metrics, "modelText")),
+                        Stop_Reason_Text => To_Unbounded_String
+                          (Coyote_App.Utils.Get_String
+                             (Metrics, "stopReasonText")));
+                  end if;
+               end;
+            end if;
             Emit     := True;
          when Steer_Result =>
             Apply_Steering_Result
@@ -2667,7 +2697,8 @@ package body Coyote_App.Frontend.GUI is
             F.Stack.Append_Turn_Footer
               (Text    => To_String (U.Text),
                Kind    => U.F_Kind,
-               Summary => To_String (U.Text2));
+               Summary => To_String (U.Text2),
+               Data    => U.Turn_Summary);
 
          when Append_Action_Strip =>
             declare
@@ -5982,20 +6013,7 @@ package body Coyote_App.Frontend.GUI is
          use Gtk.Enums;
          Groups, Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
          Context_Box : Gtk.Box.Gtk_Box;
-         Meter       : Gtk.Overlay.Gtk_Overlay;
-         Meter_Size  : Gtk.Size_Group.Gtk_Size_Group;
-
-         procedure Add_Cell
-           (Group : Gtk.Flow_Box.Gtk_Flow_Box;
-            Cell  : not null access Gtk.Widget.Gtk_Widget_Record'Class)
-         is
-            Child : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
-         begin
-            Gtk.Flow_Box_Child.Gtk_New (Child);
-            Child.Set_Can_Focus (False);
-            Child.Add (Cell);
-            Group.Insert (Child, -1);
-         end Add_Cell;
+         use Coyote_GUI.Footer_Group;
 
          procedure Add_Group (Group : out Gtk.Flow_Box.Gtk_Flow_Box) is
          begin
@@ -6005,14 +6023,7 @@ package body Coyote_App.Frontend.GUI is
             Add_Cell (Groups, Group);
          end Add_Group;
 
-         procedure New_Caption
-           (Label : out Gtk.Label.Gtk_Label; Caption : String)
-         is
-         begin
-            Gtk.Label.Gtk_New (Label, Caption & ":");
-            Gtk.Style_Context.Get_Style_Context (Label).Add_Class
-              ("coyote-status-caption");
-         end New_Caption;
+
 
          procedure Add_Field
            (Group : Gtk.Flow_Box.Gtk_Flow_Box; Id : Status_Field;
@@ -6022,22 +6033,12 @@ package body Coyote_App.Frontend.GUI is
             Field : Gtk.Label.Gtk_Label renames F.Footer_Fields (Id);
             Label : Gtk.Label.Gtk_Label renames F.Footer_Captions (Id);
          begin
-            Gtk.Box.Gtk_New_Hbox (Cell, False, 4);
-            New_Caption (Label, Caption);
-            Gtk.Label.Gtk_New (Field);
-            Field.Set_Selectable (True);
-            Field.Set_Single_Line_Mode (True);
-            Field.Set_Xalign (0.0);
-            Field.Set_Valign (Gtk.Widget.Align_Center);
-            --  Preserve both ends (including the selection endpoints)
-            --  when GTK shortens a value.
-            Field.Set_Ellipsize (Pango.Layout.Ellipsize_Middle);
+            Coyote_GUI.Footer_Fields.New_Text
+              (Cell, Label, Field, Caption, Selectable => True);
             Label.Set_Mnemonic_Widget (Field);
             Field.Set_Name ("coyote-help-status");
             Field.On_Button_Press_Event (On_Help_Event'Access);
             Set_Footer_Value (Field, "");
-            Cell.Pack_Start (Label, False, False, 0);
-            Cell.Pack_Start (Field, True, True, 0);
             Add_Cell (Group, Cell);
          end Add_Field;
       begin
@@ -6062,29 +6063,10 @@ package body Coyote_App.Frontend.GUI is
          Add_Group (Activity);
          Add_Field (Activity, Lifecycle_Status, "Status");
          Add_Field (Activity, Tool_Counts, "Tools");
-         Gtk.Box.Gtk_New_Hbox (Context_Box, False, 4);
-         New_Caption (F.Context_Caption, "Context used");
-         Gtk.Overlay.Gtk_New (Meter);
-         Gtk.Progress_Bar.Gtk_New (F.Context_Progress);
-         F.Context_Progress.Set_Show_Text (False);
-         F.Context_Progress.Set_Valign (Gtk.Widget.Align_Center);
-         Meter.Add (F.Context_Progress);
-         Gtk.Label.Gtk_New (F.Context_Readout);
-         F.Context_Readout.Set_Valign (Gtk.Widget.Align_Center);
-         F.Context_Readout.Set_Margin_Start (4);
-         F.Context_Readout.Set_Margin_End (4);
-         F.Context_Readout.Set_Ellipsize (Pango.Layout.Ellipsize_End);
-         Meter.Add_Overlay (F.Context_Readout);
-         Meter.Set_Overlay_Pass_Through (F.Context_Readout, True);
-         --  GTK3 overlays do not contribute to the meter's size request.
-         --  Share requisitions so the bar fits the readout at any zoom.
-         Gtk.Size_Group.Gtk_New (Meter_Size, Gtk.Size_Group.Both);
-         Meter_Size.Add_Widget (F.Context_Progress);
-         Meter_Size.Add_Widget (F.Context_Readout);
-         Meter_Size.Unref;
+         Coyote_GUI.Footer_Fields.New_Context
+           (Context_Box, F.Context_Caption, F.Context_Progress,
+            F.Context_Readout);
          F.Context_Caption.Set_Mnemonic_Widget (F.Context_Progress);
-         Context_Box.Pack_Start (F.Context_Caption, False, False, 0);
-         Context_Box.Pack_Start (Meter, True, True, 0);
          Add_Cell (Activity, Context_Box);
 
          Add_Group (Models);
@@ -6379,14 +6361,17 @@ package body Coyote_App.Frontend.GUI is
       Text    :        String;
       Kind    :        Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary :        String                          := "")
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>))
    is
       U : Coyote_GUI.Update;
    begin
-      U.Kind   := Coyote_GUI.Append_Turn_Footer;
-      U.Text   := To_Unbounded_String (Text);
-      U.Text2  := To_Unbounded_String (Summary);
-      U.F_Kind :=
+      U.Kind         := Coyote_GUI.Append_Turn_Footer;
+      U.Text         := To_Unbounded_String (Text);
+      U.Text2        := To_Unbounded_String (Summary);
+      U.Turn_Summary := Data;
+      U.F_Kind       :=
         Coyote_GUI.Footer_Kind'Val
           (Coyote_App.Frontend.Footer_Kind'Pos (Kind));
       Enqueue_Update (F, U);

@@ -181,4 +181,16 @@ package body Coyote_GUI.Footer_Group is
       Group.On_Size_Allocate (On_Size_Allocate'Access, After => True);
    end Gtk_New;
 
+   procedure Add_Cell
+     (Group : Gtk.Flow_Box.Gtk_Flow_Box;
+      Cell  : not null access Gtk.Widget.Gtk_Widget_Record'Class)
+   is
+      Child : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+   begin
+      Gtk.Flow_Box_Child.Gtk_New (Child);
+      Child.Set_Can_Focus (False);
+      Child.Add (Cell);
+      Group.Insert (Child, -1);
+   end Add_Cell;
+
 end Coyote_GUI.Footer_Group;

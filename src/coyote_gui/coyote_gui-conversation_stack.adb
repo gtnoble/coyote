@@ -21,6 +21,8 @@ with Gtk.Image;
 with Coyote_App.Utils;      use Coyote_App.Utils;
 with Coyote_GUI;
 with Coyote_GUI.Tool_Detail_Window;
+with Coyote_GUI.Footer_Fields;
+with Coyote_GUI.Footer_Group;
 with Coyote_GUI.Math_Element;
 with Coyote_GUI.Markdown_Links;
 with Coyote_GUI.Rich_Text;
@@ -45,9 +47,11 @@ with Gtk.Clipboard;
 with Gtk.Container;
 with Gtk.Enums;
 with Gtk.Flow_Box;
+with Gtk.Flow_Box_Child; use type Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
 with Gtk.Frame;
 with Gtk.Grid;
 with Gtk.Label;
+with Gtk.Progress_Bar;
 with Gtk.Scrolled_Window;
 with Gtk.Separator;
 with Gtk.Text_Buffer;
@@ -1237,6 +1241,10 @@ package body Coyote_GUI.Conversation_Stack is
          End_Press (C.all);
          Cancel_Capture (C.all);
          Stop_Tool_Timer (C.all);
+         if C.Footer_Style /= null then
+            C.Footer_Style.Unref;
+            C.Footer_Style := null;
+         end if;
       end if;
       if Current_Stack = C then
          Current_Stack := null;
@@ -1322,6 +1330,7 @@ package body Coyote_GUI.Conversation_Stack is
       C.Footer_Separator := null;
       C.Footer_Heading   := null;
       C.Footer_Label     := null;
+      C.Footer_Fields    := null;
       Log (C, "cleared stack and invalidated callbacks");
    end Clear;
 
@@ -2260,12 +2269,31 @@ package body Coyote_GUI.Conversation_Stack is
       Label.Show;
    end Append_Notice;
 
+   procedure Update_Footer_Style
+     (C : in out Instance; Font_Size : String := "")
+   is
+      CSS : constant String :=
+        "label.coyote-status-caption { font-weight: bold; }"
+        & " progressbar trough, progressbar progress { min-height: 1.4em; }"
+        & (if Font_Size = "" then ""
+           else " label, progressbar { font-size:" & Font_Size & "; }");
+   begin
+      if C.Footer_Style = null then
+         Gtk.Css_Provider.Gtk_New (C.Footer_Style);
+      end if;
+      if not C.Footer_Style.Load_From_Data (CSS, null) then
+         Log (C, "could not load summary footer style");
+      end if;
+   end Update_Footer_Style;
+
    procedure Append_Turn_Footer
      (C       : in out Instance;
       Text    :        String;
       Kind    :        Coyote_GUI.Footer_Kind;
-      Summary :        String := "")
+      Summary :        String := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot := (others => <>))
    is
+      pragma Unreferenced (Text);
       Footer_Box : Gtk.Box.Gtk_Box;
       Heading    : constant String :=
         (if
@@ -2273,6 +2301,47 @@ package body Coyote_GUI.Conversation_Stack is
          then
            "Step " & Natural_Image (C.Step_Number) & " summary"
          else "Turn summary");
+
+      procedure Apply_Style
+        (Widget : not null access Gtk.Widget.Gtk_Widget_Record'Class)
+      is
+         use Gtk.Css_Provider;
+      begin
+         Gtk.Style_Context.Get_Style_Context (Widget).Add_Provider
+           (Implements_Gtk_Style_Provider.To_Interface (C.Footer_Style),
+            Guint (Gtk.Style_Provider.Priority_Application));
+      end Apply_Style;
+
+      procedure Add_Field (Name, Value : String) is
+         Cell    : Gtk.Box.Gtk_Box;
+         Caption : Gtk.Label.Gtk_Label;
+         Label   : Gtk.Label.Gtk_Label;
+      begin
+         if Value /= "" then
+            Coyote_GUI.Footer_Fields.New_Text (Cell, Caption, Label, Name);
+            Label.Set_Text (Value);
+            Label.Set_Tooltip_Text (Value);
+            Apply_Style (Caption);
+            Apply_Style (Label);
+            Coyote_GUI.Footer_Group.Add_Cell (C.Footer_Fields, Cell);
+         end if;
+      end Add_Field;
+
+      procedure Add_Context_Meter is
+         Cell    : Gtk.Box.Gtk_Box;
+         Caption : Gtk.Label.Gtk_Label;
+         Readout : Gtk.Label.Gtk_Label;
+         Meter   : Gtk.Progress_Bar.Gtk_Progress_Bar;
+      begin
+         Coyote_GUI.Footer_Fields.New_Context (Cell, Caption, Meter, Readout);
+         Coyote_GUI.Footer_Fields.Set_Context
+           (Meter, Readout,
+            Data.Context_Tokens.Value, Data.Context_Window.Value);
+         Apply_Style (Caption);
+         Apply_Style (Meter);
+         Apply_Style (Readout);
+         Coyote_GUI.Footer_Group.Add_Cell (C.Footer_Fields, Cell);
+      end Add_Context_Meter;
    begin
       if not C.Has_Exchange then
          return;
@@ -2293,8 +2362,50 @@ package body Coyote_GUI.Conversation_Stack is
       Footer_Box.Pack_Start
         (C.Footer_Heading, Expand => False, Fill => True, Padding => 0);
 
-      if Summary'Length > 0 then
+      C.Footer_Label := null;
+      C.Footer_Fields := null;
+      if C.Footer_Style = null then
+         Update_Footer_Style (C);
+      end if;
+      Apply_Style (C.Footer_Heading);
+
+      if Data.Available then
+         Coyote_GUI.Footer_Group.Gtk_New (C.Footer_Fields);
+         C.Footer_Fields.Set_Column_Spacing (16);
+         C.Footer_Fields.Set_Row_Spacing (4);
+         if Data.Context_Tokens.Known then
+            if Data.Context_Window.Known and then Data.Context_Window.Value > 0
+            then
+               Add_Context_Meter;
+            else
+               Add_Field
+                 ("Context used",
+                  Format_SI_Count (Data.Context_Tokens.Value) & " tokens");
+            end if;
+         end if;
+         if Data.Output_Tokens.Known then
+            Add_Field
+              ("Output",
+               Format_SI_Count (Data.Output_Tokens.Value) & " tokens");
+         end if;
+         if Data.Turn_Cost_Dmil.Known then
+            Add_Field ("Turn cost", Format_Cost (Data.Turn_Cost_Dmil.Value));
+         end if;
+         if Data.Session_Cost_Dmil.Known then
+            Add_Field
+              ("Session cost", Format_Cost (Data.Session_Cost_Dmil.Value));
+         end if;
+         Add_Field ("Model", To_String (Data.Model_Text));
+         Add_Field ("Stop reason", To_String (Data.Stop_Reason_Text));
+         if C.Footer_Fields.Get_Child_At_Index (0) = null then
+            C.Footer_Fields.Destroy;
+            C.Footer_Fields := null;
+         else
+            Footer_Box.Pack_Start (C.Footer_Fields, False, True, 0);
+         end if;
+      elsif Summary'Length > 0 then
          Gtk.Label.Gtk_New (C.Footer_Label, Summary);
+         Apply_Style (C.Footer_Label);
          C.Footer_Label.Set_Xalign (0.0);
          C.Footer_Label.Set_Line_Wrap (True);
          C.Footer_Label.Set_Selectable (False);
@@ -2861,6 +2972,14 @@ package body Coyote_GUI.Conversation_Stack is
    is
    begin
       C.Response_Font := To_Unbounded_String (Pango.Font.To_String (Desc));
+      if Pango.Font.Get_Size (Desc) > 0 then
+         Update_Footer_Style
+           (C,
+            Natural_Image (Natural (Pango.Font.Get_Size (Desc)) / 1024)
+            & (if Pango.Font.Get_Size_Is_Absolute (Desc) then "px" else "pt"));
+      else
+         Update_Footer_Style (C);
+      end if;
       if C.Active_View /= null then
          C.Active_View.Modify_Font (Desc);
       end if;

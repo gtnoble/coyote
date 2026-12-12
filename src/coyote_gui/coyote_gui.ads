@@ -9,6 +9,7 @@
 
 with Ada.Real_Time;
 with Ada.Strings.Unbounded;
+with Coyote_Turn_Summaries;
 with LLM.Model_Registry;
 
 with LLM.Types;
@@ -151,7 +152,8 @@ package Coyote_GUI is
    --    Set_Tool_Status    Text  = tool id; T_Status = lifecycle status
    --    Append_Notice      Text = message; N_Kind = severity
    --    Append_Turn_Footer Text = formatted footer; Text2 = typed summary;
-   --                       F_Kind = step or final
+   --                       F_Kind = step or final;
+   --                       Turn_Summary = optional typed counts and text
    --    Append_Action_Strip Text = display label;
    --                        Text2 = action kind ("fork");
    --                        Text3 = action data JSON (uuid, turn, step, pid)
@@ -264,6 +266,7 @@ package Coyote_GUI is
       Context_Window   : Natural           := 0;
       Stats            : Session_Stats_Record;
       Snapshot         : Status_Snapshot;
+      Turn_Summary     : Coyote_Turn_Summaries.Snapshot;
       Models           : LLM.Model_Registry.Model_Info_Vectors.Vector;
       T_Status         : Tool_Status       := Queued;
       Mode             : Run_Mode          := Idle;

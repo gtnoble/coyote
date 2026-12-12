@@ -4,6 +4,7 @@
 
 with Ada.Text_IO;
 with Coyote_App.Utils; use Coyote_App.Utils;
+with Coyote_Turn_Summaries;
 
 package body Coyote_App.Frontend.Plain is
 
@@ -160,9 +161,11 @@ package body Coyote_App.Frontend.Plain is
       Text    :        String;
       Kind    :        Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary :        String                          := "")
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>))
    is
-      pragma Unreferenced (Summary);
+      pragma Unreferenced (Summary, Data);
       Label : constant String :=
         (if Kind = Coyote_App.Frontend.Step_Footer then "[step] "
          else "[turn] ");

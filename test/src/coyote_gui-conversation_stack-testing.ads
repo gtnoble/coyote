@@ -2,6 +2,7 @@
 --
 --  Project: coyote
 
+with Glib;
 with Gtk.Adjustment;
 with Gtk.Button;
 with Gtk.Box;
@@ -10,6 +11,7 @@ with Gtk.Frame;
 with Gtk.Grid;
 with Gtk.Label;
 with Gtk.Image;
+with Gtk.Progress_Bar;
 with Gtk.Scrolled_Window;
 with Gtk.Separator;
 with Gtk.Text_View;
@@ -233,6 +235,51 @@ package Coyote_GUI.Conversation_Stack.Testing is
 
    function Footer_Summary_Selectable
      (C : Coyote_GUI.Conversation_Stack.Instance) return Boolean;
+
+   --  Latest structured transcript footer (Append_Turn_Footer Data), if any.
+   --  A legacy text footer leaves this null.
+   function Footer_Fields
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Flow_Box.Gtk_Flow_Box;
+
+   function Footer_Field_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural;
+
+   function Footer_Field_Caption
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive) return String;
+
+   --  Return the value text for the field named Caption (without its colon).
+   function Footer_Field_Value
+     (C       : Coyote_GUI.Conversation_Stack.Instance;
+      Caption : String) return String;
+
+   function Footer_Context_Meter
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Progress_Bar.Gtk_Progress_Bar;
+
+   function Footer_Context_Readout
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Label.Gtk_Label;
+
+   function Footer_Progress_Bar_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural;
+
+   --  Allocation row of a footer cell. Distinct rows indicate wrapping.
+   function Footer_Field_Row
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive) return Glib.Gint;
+
+   function Footer_Row_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural;
+
+   function Footer_Field_Focusable
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive) return Boolean;
+
+   --  Footer heading font size in Pango units; zero when no heading exists.
+   function Footer_Heading_Font_Size
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Glib.Gint;
 
    --  Return the number of Fork buttons in the transcript.  Each fork
    --  strip owns its own button (PCR-162); Index counts them in display

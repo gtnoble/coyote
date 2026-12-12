@@ -26,6 +26,13 @@ package Coyote_GUI_Conversation_Stack_Tests is
    procedure Test_Native_Footer_Uses_Status_Row_And_Fork_Button
      (T : in out Test);
 
+   procedure Test_Typed_Footer_Renders_Context_Meter (T : in out Test);
+   procedure Test_Typed_Footer_Counts_Without_Window (T : in out Test);
+   procedure Test_Typed_Footer_Zero_Context (T : in out Test);
+   procedure Test_Typed_Footer_Remains_Static_After_Completion
+     (T : in out Test);
+   procedure Test_Typed_Footer_Wraps_And_Zooms (T : in out Test);
+
    overriding procedure Set_Up (T : in out Test);
    overriding procedure Tear_Down (T : in out Test);
 

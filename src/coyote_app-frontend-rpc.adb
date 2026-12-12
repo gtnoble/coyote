@@ -10,6 +10,7 @@ with Coyote_App.Agent_RPC;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Utils;
 with Coyote_GUI;
+with Coyote_Turn_Summaries;
 
 package body Coyote_App.Frontend.RPC is
 
@@ -566,16 +567,51 @@ package body Coyote_App.Frontend.RPC is
       Text    :        String;
       Kind    :        Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary :        String                          := "")
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>))
    is
-      Data : constant JSON_Value := Object;
+      Payload : constant JSON_Value := Object;
    begin
-      Data.Set_Field ("text", Text);
-      Data.Set_Field ("summary", Summary);
-      Data.Set_Field
+      Payload.Set_Field ("text", Text);
+      Payload.Set_Field ("summary", Summary);
+      Payload.Set_Field
         ("kind",
          (if Kind = Coyote_App.Frontend.Step_Footer then "step" else "final"));
-      Emit (F, Footer, Data);
+      --  The metrics object is optional.  A known zero is emitted; an
+      --  unknown count is omitted so receivers can distinguish the two.
+      if Data.Available then
+         declare
+            Metrics : constant JSON_Value := Object;
+         begin
+            if Data.Context_Tokens.Known then
+               Metrics.Set_Field
+                 ("contextTokens", Long_Integer (Data.Context_Tokens.Value));
+            end if;
+            if Data.Context_Window.Known then
+               Metrics.Set_Field
+                 ("contextWindow", Long_Integer (Data.Context_Window.Value));
+            end if;
+            if Data.Output_Tokens.Known then
+               Metrics.Set_Field
+                 ("outputTokens", Long_Integer (Data.Output_Tokens.Value));
+            end if;
+            if Data.Turn_Cost_Dmil.Known then
+               Metrics.Set_Field
+                 ("turnCostDmil", Long_Integer (Data.Turn_Cost_Dmil.Value));
+            end if;
+            if Data.Session_Cost_Dmil.Known then
+               Metrics.Set_Field
+                 ("sessionCostDmil",
+                  Long_Integer (Data.Session_Cost_Dmil.Value));
+            end if;
+            Metrics.Set_Field ("modelText", To_String (Data.Model_Text));
+            Metrics.Set_Field
+              ("stopReasonText", To_String (Data.Stop_Reason_Text));
+            Payload.Set_Field ("metrics", Metrics);
+         end;
+      end if;
+      Emit (F, Footer, Payload);
    end Append_Turn_Footer;
 
    overriding procedure Complete_Request

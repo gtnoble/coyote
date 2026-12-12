@@ -46,6 +46,7 @@ with Coyote_GUI.Conversation_Stack.Testing;
 with Coyote_GUI.Markdown_Links;
 with Coyote_GUI.Math_Element;
 with Coyote_Math_Jobs;
+with Coyote_Turn_Summaries;
 with Gtk.Enums;
 with Glib.Properties;
 with Gtk.Flow_Box;
@@ -53,6 +54,7 @@ with Gtk.Flow_Box_Child;
 with Gtk.Frame;
 with Gtk.Grid;
 with Gtk.Label;
+with Gtk.Progress_Bar;
 with Gtk.Image;
 with Gdk.Pixbuf;
 with Gtk.Main;
@@ -101,6 +103,7 @@ package body Coyote_GUI_Conversation_Stack_Tests is
    use type Gtk.Frame.Gtk_Frame;
    use type Gtk.Grid.Gtk_Grid;
    use type Gtk.Label.Gtk_Label;
+   use type Gtk.Progress_Bar.Gtk_Progress_Bar;
    use type Gtk.Scrolled_Window.Gtk_Scrolled_Window;
    use type Gtk.Text_View.Gtk_Text_View;
    use type Gtk.Text_Tag.Gtk_Text_Tag;
@@ -587,6 +590,261 @@ package body Coyote_GUI_Conversation_Stack_Tests is
         (Fork_Turn = 3 and then Fork_Step = 2,
          "Fork callback receives the turn and step");
    end Test_Native_Footer_Uses_Status_Row_And_Fork_Button;
+
+   procedure Test_Typed_Footer_Renders_Context_Meter (T : in out Test) is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available         => True,
+         Context_Tokens    => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window    => Coyote_Turn_Summaries.Measured (200_000),
+         Output_Tokens     => Coyote_Turn_Summaries.Measured (537),
+         Turn_Cost_Dmil    => Coyote_Turn_Summaries.Measured (17_000),
+         Session_Cost_Dmil => Coyote_Turn_Summaries.Measured (124_000),
+         Model_Text        => To_Unbounded_String ("test/model"),
+         Stop_Reason_Text  => To_Unbounded_String ("end_turn"));
+      Meter : Gtk.Progress_Bar.Gtk_Progress_Bar;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C       => T.Stack.all,
+         Text    => "legacy footer",
+         Kind    => Final_Footer,
+         Summary => "[legacy summary]",
+         Data    => Data);
+      Assert
+        (Footer_Fields (T.Stack.all) /= null,
+         "typed footer creates a native field group");
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 6,
+         "typed footer renders every known metric");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 1) = "Context used:",
+         "context field leads the typed footer");
+      Meter := Footer_Context_Meter (T.Stack.all);
+      Assert
+        (Meter /= null,
+         "known context window renders a native progress bar");
+      Assert
+        (Footer_Context_Readout (T.Stack.all) /= null,
+         "context meter includes a native readout");
+      Assert
+        (Footer_Context_Readout (T.Stack.all).Get_Text =
+           "24k of 200k tokens (12%)",
+         "context readout reports used and window tokens");
+      Assert
+        (Meter.Get_Fraction > 0.11 and then Meter.Get_Fraction < 0.13,
+         "context meter fraction tracks token usage");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Output") = "537 tokens",
+         "typed footer renders output tokens");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Turn cost") = "$1.7000",
+         "typed footer renders turn cost");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Session cost") = "$12.4000",
+         "typed footer renders session cost");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Model") = "test/model",
+         "typed footer renders the model");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Stop reason") = "end_turn",
+         "typed footer renders the stop reason");
+      Assert
+        (Footer_Summary (T.Stack.all) = "",
+         "typed metrics replace the legacy summary label");
+   end Test_Typed_Footer_Renders_Context_Meter;
+
+   procedure Test_Typed_Footer_Counts_Without_Window (T : in out Test) is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available      => True,
+         Context_Tokens => Coyote_Turn_Summaries.Measured (24_000),
+         others         => <>);
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 1,
+         "missing context window renders a single count field");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 1) = "Context used:",
+         "count-only fallback keeps the context caption");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Context used") = "24k tokens",
+         "count-only fallback reports used tokens without a window");
+      Assert
+        (Footer_Context_Meter (T.Stack.all) = null,
+         "missing context window omits the progress bar");
+      Assert
+        (Footer_Context_Readout (T.Stack.all) = null,
+         "missing context window omits the meter readout");
+      Assert
+        (Footer_Progress_Bar_Count (T.Stack.all) = 0,
+         "count-only fallback contains no native bar");
+   end Test_Typed_Footer_Counts_Without_Window;
+
+   procedure Test_Typed_Footer_Zero_Context (T : in out Test) is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available      => True,
+         Context_Tokens => Coyote_Turn_Summaries.Measured (0),
+         Context_Window => Coyote_Turn_Summaries.Measured (200_000),
+         others         => <>);
+      Meter : Gtk.Progress_Bar.Gtk_Progress_Bar;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Meter := Footer_Context_Meter (T.Stack.all);
+      Assert
+        (Meter /= null,
+         "known zero context still renders a native bar");
+      Assert
+        (Meter.Get_Fraction = 0.0,
+         "known zero context leaves the bar empty");
+      Assert
+        (Footer_Context_Readout (T.Stack.all).Get_Text =
+           "0 of 200k tokens (0%)",
+         "known zero context reports zero of the window");
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 1,
+         "known zero context adds no unrelated fields");
+   end Test_Typed_Footer_Zero_Context;
+
+   procedure Test_Typed_Footer_Remains_Static_After_Completion
+     (T : in out Test)
+   is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available      => True,
+         Context_Tokens => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window => Coyote_Turn_Summaries.Measured (200_000),
+         Output_Tokens  => Coyote_Turn_Summaries.Measured (537),
+         others         => <>);
+      Readout  : Gtk.Label.Gtk_Label;
+      Fraction : Glib.Gdouble;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Readout := Footer_Context_Readout (T.Stack.all);
+      Assert
+        (Readout /= null,
+         "typed footer readout exists before completion");
+      Fraction := Footer_Context_Meter (T.Stack.all).Get_Fraction;
+      Complete_Request (T.Stack.all, Completed);
+      Drain_Gtk_Events;
+      Assert
+        (Is_Completed (T.Stack.all),
+         "typed footer follows an explicitly completed exchange");
+      Assert
+        (Last_Status (T.Stack.all) = Completed,
+         "completion status is retained beside the typed footer");
+      Assert
+        (Footer_Heading (T.Stack.all) = "Turn summary",
+         "completed footer keeps its semantic heading");
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 2,
+         "completed footer keeps its typed fields");
+      Assert
+        (Footer_Context_Readout (T.Stack.all) = Readout,
+         "completion does not replace the typed footer readout");
+      Assert
+        (Readout.Get_Text = "24k of 200k tokens (12%)",
+         "completed footer readout remains static");
+      Assert
+        (Footer_Context_Meter (T.Stack.all).Get_Fraction = Fraction,
+         "completed footer meter remains static");
+   end Test_Typed_Footer_Remains_Static_After_Completion;
+
+   procedure Test_Typed_Footer_Wraps_And_Zooms (T : in out Test) is
+      Wide   : constant Glib.Gint := 1_200;
+      Narrow : constant Glib.Gint := 640;
+      Font   : Pango.Font.Pango_Font_Description :=
+        Pango.Font.From_String ("sans 24");
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available      => True,
+         Context_Tokens => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window => Coyote_Turn_Summaries.Measured (200_000),
+         Output_Tokens  => Coyote_Turn_Summaries.Measured (537),
+         Turn_Cost_Dmil => Coyote_Turn_Summaries.Measured (17_000),
+         Model_Text     => To_Unbounded_String
+           ("provider/vision-model-with-a-long-identifier-for-wrapping"),
+         others         => <>);
+      Before_Zoom : Glib.Gint;
+      After_Zoom  : Glib.Gint;
+   begin
+      if not T.Display_Available then
+         Pango.Font.Free (Font);
+         return;
+      end if;
+      T.Parent.Set_Default_Size (Wide, 600);
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      T.Parent.Show_All;
+      Drain_Gtk_Events;
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 4,
+         "wrap fixture renders the expected footer fields");
+      Assert
+        (Footer_Row_Count (T.Stack.all) = 1,
+         "wide transcript keeps footer fields on one row");
+      for Index in 1 .. Footer_Field_Count (T.Stack.all) loop
+         Assert
+           (not Footer_Field_Focusable (T.Stack.all, Index),
+            "footer cells do not add keyboard focus stops");
+      end loop;
+      T.Parent.Resize (Narrow, 600);
+      Drain_Gtk_Events;
+      Assert
+        (Footer_Row_Count (T.Stack.all) > 1,
+         "narrow transcript wraps footer fields onto new rows");
+      T.Parent.Resize (Wide, 600);
+      Drain_Gtk_Events;
+      Assert
+        (Footer_Row_Count (T.Stack.all) = 1,
+         "widening the transcript restores a single footer row");
+      Before_Zoom := Footer_Heading_Font_Size (T.Stack.all);
+      Set_Font (T.Stack.all, Font, Math_Scale => 1.0);
+      Drain_Gtk_Events;
+      After_Zoom := Footer_Heading_Font_Size (T.Stack.all);
+      Assert
+        (After_Zoom > Before_Zoom,
+         "transcript zoom enlarges footer text");
+      Pango.Font.Free (Font);
+   end Test_Typed_Footer_Wraps_And_Zooms;
 
    procedure Ignore_Response_Capture
      (Parent : Gtk.Window.Gtk_Window; Binding : Natural;
@@ -4614,6 +4872,31 @@ package body Coyote_GUI_Conversation_Stack_Tests is
             Coyote_GUI_Conversation_Stack_Tests
               .Test_Native_Footer_Uses_Status_Row_And_Fork_Button'
               Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack renders typed footer meters",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Typed_Footer_Renders_Context_Meter'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack counts context without a window",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Typed_Footer_Counts_Without_Window'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack shows known zero context",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Typed_Footer_Zero_Context'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack keeps typed footers static",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Typed_Footer_Remains_Static_After_Completion'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack wraps and zooms typed footers",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Typed_Footer_Wraps_And_Zooms'Access));
       Result.Add_Test
         (Coyote_GUI_Conversation_Stack_Caller.Create
            ("Coyote.GUI.Conversation_Stack keeps actions inside the window",

@@ -10,6 +10,7 @@ with LLM.Compaction;
 with Coyote_App.Frontend;
 with Coyote_App.Utils;      use Coyote_App.Utils;
 with Coyote_GUI;
+with Coyote_Turn_Summaries;
 
 package body Coyote_App.Dispatch is
 
@@ -34,6 +35,18 @@ package body Coyote_App.Dispatch is
             return "unknown";
       end case;
    end Stop_Reason_Image;
+
+   --  Count carried by live App_State values.  App_State does not record
+   --  whether a counter was observed or merely left at its zero default,
+   --  so a zero is reported as unknown rather than as a measured zero.
+   function Measured_If_Positive
+     (Value : Natural) return Coyote_Turn_Summaries.Count is
+   begin
+      if Value > 0 then
+         return Coyote_Turn_Summaries.Measured (Value);
+      end if;
+      return (Known => False, Value => 0);
+   end Measured_If_Positive;
 
    --  Build the one-line status string.
    function Format_Status
@@ -139,6 +152,16 @@ package body Coyote_App.Dispatch is
            Turn_Cost_Dmil    => Turn_Cost_Dmil,
            Session_Cost_Dmil => Session_Cost_Dmil,
            Stop_Reason_Text  => Stop_Reason_Text);
+      Data              : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available         => True,
+         Context_Tokens    => Measured_If_Positive (Context_Tokens),
+         Context_Window    => Measured_If_Positive (Ctx_Window),
+         Output_Tokens     => Measured_If_Positive (Output_Tokens),
+         Turn_Cost_Dmil    => Measured_If_Positive (Turn_Cost_Dmil),
+         Session_Cost_Dmil => Measured_If_Positive (Session_Cost_Dmil),
+         Model_Text        => To_Unbounded_String (Model_Text),
+         Stop_Reason_Text  => To_Unbounded_String (Stop_Reason_Text),
+         others            => <>);
    begin
       State.Increment_Turn_Count;
       Frontend.Append_Turn_Footer
@@ -150,7 +173,8 @@ package body Coyote_App.Dispatch is
             Turn_Cost_Dmil    => Turn_Cost_Dmil,
             Session_Cost_Dmil => Session_Cost_Dmil,
             Stop_Reason_Text  => Stop_Reason_Text),
-         Summary => Footer_Summary);
+         Summary => Footer_Summary,
+         Data    => Data);
       Frontend.Append_Fork_Action
         (UUID => State.Session_Id, Turn_N => State.Turn_Count, Step_N => 0);
    end Append_Live_Turn_Footer;
@@ -175,6 +199,19 @@ package body Coyote_App.Dispatch is
            Model_Text       => Model_Text,
            Turn_Cost_Dmil   => Turn_Cost_Dmil,
            Stop_Reason_Text => Stop_Reason_Text);
+      Data             : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available         => True,
+         Context_Tokens    => Measured_If_Positive (Context_Tokens),
+         Context_Window    => Measured_If_Positive (Ctx_Window),
+         Output_Tokens     => Measured_If_Positive (Output_Tokens),
+         Turn_Cost_Dmil    => Measured_If_Positive (Turn_Cost_Dmil),
+         --  Session cost is cumulative and is only refreshed at the final
+         --  turn footer; report it as unknown at step level.  The legacy
+         --  display likewise passes zero here.
+         Session_Cost_Dmil => (Known => False, Value => 0),
+         Model_Text        => To_Unbounded_String (Model_Text),
+         Stop_Reason_Text  => To_Unbounded_String (Stop_Reason_Text),
+         others            => <>);
    begin
       Frontend.Append_Turn_Footer
         (Format_Turn_Footer_Display
@@ -187,7 +224,8 @@ package body Coyote_App.Dispatch is
             Stop_Reason_Text  => Stop_Reason_Text,
             Is_Step           => True),
          Kind    => Coyote_App.Frontend.Step_Footer,
-         Summary => Footer_Summary);
+         Summary => Footer_Summary,
+         Data    => Data);
       Frontend.Append_Fork_Action
         (UUID   => State.Session_Id,
          Turn_N => State.Turn_Count + 1,

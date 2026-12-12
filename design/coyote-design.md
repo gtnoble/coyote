@@ -73,6 +73,21 @@ character count, or field-count cap governs the layout. Section 5.34 and §4.1
 record the behavior and unit. This is a developer documentation record; no
 test, build, qualification, parity, or acceptance claim is made.
 
+**Typed turn-summary amendment (2026-12-12):** Live and replayed turn and
+step summaries use the presentation-neutral
+`Coyote_Turn_Summaries.Snapshot` carried optionally by
+`Append_Turn_Footer`. The GUI renders an available snapshot as wrapped
+labeled fields and shares `Coyote_GUI.Footer_Fields` caption/value and
+context-meter cells with the status bar. A native `Gtk.Progress_Bar` is used
+when both a used-token count and a positive context limit are known;
+otherwise a known context count is shown as text, and unknown counts are
+omitted. The replayed typed summary reports only values recorded in the
+session and does not substitute the current model limit. Session files and
+their JSONL shape are unchanged. RPC footers gain only an optional `metrics`
+object; the legacy `text`, `summary`, and `kind` fields, and legacy producers
+that omit `metrics`, remain valid. This is an implementation record; no
+verification, qualification, parity, or acceptance claim is made.
+
 **Native-math port (PCR-125):** SRS-MATH v1.0 and D01–D15 remain authoritative; this design does not change their scope. The coordinator-owned report §11, “Current implementation and qualification reconciliation — 2026-11-06”, is the current checkpoint; §10 and earlier sections are historical. Runtime Pango shaping and Unicode fallback are available, but system font-family resolution remains unpinned. Current evidence is recorded, not freshly reverified: 2,930 coverage rows comprise 2,929 partial, one approved deviation, zero qualified and zero missing; this source crosswalk does not show all behaviors complete. Recorded image comparison is 28/29 with `utilde-long` 0.9851 against the unchanged 0.99 threshold. Inline formulas still render through the GTK-main-task path; do not infer off-thread inline painting. Cooperative polling does not preempt native C calls or guarantee queue-inclusive 250 ms completion; the 50 ms representative warm p95 and separate 50 ms GTK work-slice targets remain open. The shared 64 MiB `Math_Raster_Budget` accounts for retained leases, not whole-job 256 MiB or process-wide memory. Full width/origin/options equivalence, complete-corpus readiness and human visual/accessibility acceptance remain open. No acceptance is implied.
 
 ---
@@ -472,6 +487,7 @@ not wait for the complete user turn.
 | `Coyote_App.Worker_Stdout` | Shared two-record subagent result writer | `src/coyote_app-worker_stdout.ads/.adb` |
 | `Coyote_App.Dispatch` | Event→frontend dispatch | `src/coyote_app-dispatch.ads/.adb` |
 | `Coyote_App.History` | Session replay | `src/coyote_app-history.ads/.adb` |
+| `Coyote_Turn_Summaries` | Presentation-neutral completed turn/step metrics snapshot with known/unknown counts; no session or transport dependency | `src/coyote_turn_summaries.ads` |
 | `Coyote_App.Utils` | Formatting utilities + UC_* glyphs | `src/coyote_app-utils.ads/.adb` |
 | `Coyote_App.Frontend` | Abstract frontend interface | `src/coyote_app-frontend.ads` |
 | `Coyote_App.Frontend.GUI` | GTK3 frontend implementation, agents tree, and selected virtual-window presentation | `src/coyote_app-frontend-gui.ads/.adb` |
@@ -484,6 +500,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Prompt_Queue` | Protected GTK→agent queue | `src/coyote_gui/coyote_gui-prompt_queue.ads/.adb` |
 | `Coyote_GUI.Conversation_Stack` | Native GTK exchange and step-frame host, update routing, Markdown response lifecycle, local-image request context, tool cards, and reset handling | `src/coyote_gui/coyote_gui-conversation_stack.ads/.adb` |
 | `Coyote_GUI.Footer_Group` | Internal GTK height-for-width helper; packs natural-width groups or whole fields in reading order and wraps when the next cell does not fit | `src/coyote_gui/coyote_gui-footer_group.ads/.adb` |
+| `Coyote_GUI.Footer_Fields` | Shared GTK caption/value and context-meter cells for the status footer and transcript summaries; native meter when used tokens and a positive limit are known | `src/coyote_gui/coyote_gui-footer_fields.ads/.adb` |
 | `Coyote_GUI.Response_Table` | Private adaptive GTK realization of native GFM response tables; local horizontal overflow and complete-grid Canvas capture | `src/coyote_gui/coyote_gui-response_table.ads/.adb` |
 | `Coyote_GUI.Text_Safety` | Conversation layout, NUL-safe UTF-8 streaming, fresh-iterator appends and boundary task ownership | `src/coyote_gui/coyote_gui-text_safety.ads/.adb` |
 | `Coyote_GUI.Transcript_Text_View` | Private GTK text view that follows the viewport width and updates its height after rewrapping | `src/coyote_gui/coyote_gui-transcript_text_view.ads/.adb` |
@@ -1057,6 +1074,19 @@ GUI step is finalized. Successful batches receive `Append_Turn_Footer` and
 separate frame for subsequent assistant output without implying a normal
 checkpoint. The step counter is maintained in `App_State` alongside
 `Turn_Count`.
+
+**Turn-footer data:** `Append_Turn_Footer` carries an optional
+`Coyote_Turn_Summaries.Snapshot` alongside the legacy display text and
+summary. Live dispatch marks a count measured only when the corresponding
+`App_State` value is positive, because `App_State` cannot distinguish an
+observed zero from its default; a zero therefore remains unknown. Step
+footers report session cost as unknown because it is refreshed only at the
+final footer. The RPC frontend adds an optional `metrics` object when typed
+data is available: known counts (`contextTokens`, `contextWindow`,
+`outputTokens`, `turnCostDmil`, and `sessionCostDmil`), including measured
+zeros, are emitted; unknown counts are omitted; `modelText` and
+`stopReasonText` are included. No `metrics` object is emitted for unavailable
+data, so legacy `text`/`summary`/`kind` payloads and consumers are unchanged.
 
 ---
 
@@ -2654,6 +2684,17 @@ notices — in the order they appear in the file. Skips compaction records
 Used at startup when `--session UUID` is supplied: the user sees the prior
 conversation rendered before the first new prompt.
 
+**Typed replayed summaries:** Each replayed footer also carries a
+`Coyote_Turn_Summaries.Snapshot`. Context and output counts are marked known
+only when the session record supplied every field used by replay, so a
+recorded zero stays known while an absent field stays unknown. The typed GUI
+summary leaves context-window, turn-cost, and session-cost counts unknown
+instead of borrowing current live state; it therefore renders a context
+count only when the session recorded one and never substitutes the current
+model limit. The legacy display and summary strings are still produced for
+frontends that consume formatted text. No session field is added or
+reinterpreted.
+
 ---
 
 ### 5.32 `Coyote_App.Utils`
@@ -2765,13 +2806,26 @@ startup and is the sole GTK conversation presentation (see §5.15).
     so the token and percentage text remains inside the bar without a fixed
     meter width. It shows `used of limit tokens (P%)` using SI counts, fills
     from `min(tokens, limit) / limit`, and shows `Unavailable` with an empty
-    fraction when the context limit is unknown.
+    fraction when the context limit is unknown. The status bar and transcript
+    summaries share `Coyote_GUI.Footer_Fields` for cell construction and meter
+    sizing.
   - **Model and settings** carries the selected agent's `Current model` and
     `Thinking`, the coordinator-global `Subagent model` and `Subagent
     thinking`, and `Sandbox`. The subagent fields describe a new launch and
     do not change when another agent is selected; each shows ` (Override)`
     independently while its corresponding runtime override is active.
   - **Session** carries `Working directory` and the full `Session`.
+  - **Turn and step summaries** appear after a completed exchange or step as
+    a wrapped `Coyote_GUI.Footer_Group` of labeled fields, using the same
+    `Coyote_GUI.Footer_Fields` cells as the status bar. With a typed
+    snapshot, only populated values are shown among `Context used`,
+    `Output`, `Turn cost`, `Session cost`, `Model`, and `Stop reason`.
+    `Context used` is a native `Gtk.Progress_Bar` only when both a
+    used-token count and a positive context limit are known; with a known
+    count and no limit it is text only, and with no count the field is
+    absent. A replayed summary uses session-recorded counters and never
+    substitutes the current limit. When typed data is unavailable, the
+    previous formatted summary label remains the fallback.
 
   Context and status updates are typed `Coyote_GUI.Update` values applied only
   by the GTK main-task drain; the conversation footer remains independent.
@@ -3125,7 +3179,9 @@ to `Coyote_App.Headless`, also used by the RPC frontend.
 **Rendering:** Interactive presentation goes to standard output; one-shot
 presentation goes to standard error, leaving the final result JSON as the only
 standard-output record. Thinking text, status, tool output and notices are
-rendered as line-oriented text without GTK initialization.
+rendered as line-oriented text without GTK initialization. Typed turn-footer
+data is ignored; Plain renders the legacy formatted `Text`, so line-oriented
+output is unchanged.
 
 **Prompt ownership:** The CLI resolves `--prompt`, including reading stdin for
 `--prompt -`. The headless runner executes that initial prompt directly and
@@ -3178,7 +3234,11 @@ context occupancy is deliberately excluded and travels as the separate
 `Set_Subagent_Settings_Readout` carries the effective subagent model in
 `Text` and the effective subagent thinking level in `Text2`; either string may
 include an independent ` (Override)` marker when its corresponding runtime
-override is active.
+override is active. `Append_Turn_Footer` carries the legacy formatted `Text`
+and `Text2` summary plus `Turn_Summary`, a presentation-neutral
+`Coyote_Turn_Summaries.Snapshot` whose counts distinguish known values from
+unavailable ones; when the snapshot is unavailable, the conversation renders
+the legacy summary label.
 
 ---
 

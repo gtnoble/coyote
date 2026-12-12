@@ -4,11 +4,16 @@
 
 with Coyote_GUI.Math_Element.Testing;
 with Glib;
+with Gtk.Bin;
 with Gtk.Container;
+with Gtk.Flow_Box_Child;
+with Gtk.Progress_Bar;
 with Gtk.Style_Context;
 with Gtk.Text_Buffer;
 with Gtk.Text_Iter;
 with Gtk.Widget;
+with Pango.Context;
+with Pango.Font;
 
 package body Coyote_GUI.Conversation_Stack.Testing is
 
@@ -17,6 +22,10 @@ package body Coyote_GUI.Conversation_Stack.Testing is
    use type Gtk.Widget.Widget_List.Glist;
    use type Gtk.Scrolled_Window.Gtk_Scrolled_Window;
    use type Gtk.Button.Gtk_Button;
+   use type Gtk.Flow_Box.Gtk_Flow_Box;
+   use type Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+   use type Gtk.Label.Gtk_Label;
+   use type Gtk.Progress_Bar.Gtk_Progress_Bar;
    use type Glib.Main.G_Source_Id;
    use type Glib.Main.G_Source;
 
@@ -653,6 +662,308 @@ package body Coyote_GUI.Conversation_Stack.Testing is
       end if;
       return C.Footer_Label.Get_Selectable;
    end Footer_Summary_Selectable;
+
+   function Field_Cell
+     (C : Coyote_GUI.Conversation_Stack.Instance; Index : Positive)
+      return Gtk.Widget.Gtk_Widget
+   is
+      Wrapper : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+   begin
+      if C.Footer_Fields = null then
+         return null;
+      end if;
+      Wrapper :=
+        C.Footer_Fields.Get_Child_At_Index (Glib.Gint (Index - 1));
+      if Wrapper = null then
+         return null;
+      end if;
+      return Wrapper.Get_Child;
+   end Field_Cell;
+
+   function First_Label
+     (Root : Gtk.Widget.Gtk_Widget) return Gtk.Label.Gtk_Label
+   is
+      use Gtk.Widget.Widget_List;
+      Children : Glist;
+      Node     : Glist;
+      Found    : Gtk.Label.Gtk_Label;
+   begin
+      if Root = null then
+         return null;
+      end if;
+      if Root.all in Gtk.Label.Gtk_Label_Record'Class then
+         return Gtk.Label.Gtk_Label (Root);
+      end if;
+      if Root.all in Gtk.Container.Gtk_Container_Record'Class then
+         Children := Gtk.Container.Gtk_Container (Root).Get_Children;
+         Node := First (Children);
+         while Node /= Null_List loop
+            Found := First_Label (Get_Data (Node));
+            if Found /= null then
+               Free (Children);
+               return Found;
+            end if;
+            Node := Next (Node);
+         end loop;
+         Free (Children);
+      end if;
+      return null;
+   end First_Label;
+
+   function First_Label_Except
+     (Root : Gtk.Widget.Gtk_Widget;
+      Skip : Gtk.Label.Gtk_Label) return Gtk.Label.Gtk_Label
+   is
+      use Gtk.Widget.Widget_List;
+      Children : Glist;
+      Node     : Glist;
+      Found    : Gtk.Label.Gtk_Label;
+   begin
+      if Root = null then
+         return null;
+      end if;
+      if Root.all in Gtk.Label.Gtk_Label_Record'Class
+        and then Gtk.Label.Gtk_Label (Root) /= Skip
+      then
+         return Gtk.Label.Gtk_Label (Root);
+      end if;
+      if Root.all in Gtk.Container.Gtk_Container_Record'Class then
+         Children := Gtk.Container.Gtk_Container (Root).Get_Children;
+         Node := First (Children);
+         while Node /= Null_List loop
+            Found := First_Label_Except (Get_Data (Node), Skip);
+            if Found /= null then
+               Free (Children);
+               return Found;
+            end if;
+            Node := Next (Node);
+         end loop;
+         Free (Children);
+      end if;
+      return null;
+   end First_Label_Except;
+
+   procedure Count_Progress_Bars
+     (Root : Gtk.Widget.Gtk_Widget; Count : in out Natural)
+   is
+      use Gtk.Widget.Widget_List;
+      Children : Glist;
+      Node     : Glist;
+   begin
+      if Root = null then
+         return;
+      end if;
+      if Root.all in Gtk.Progress_Bar.Gtk_Progress_Bar_Record'Class then
+         Count := Count + 1;
+      end if;
+      if Root.all in Gtk.Container.Gtk_Container_Record'Class then
+         Children := Gtk.Container.Gtk_Container (Root).Get_Children;
+         Node := First (Children);
+         while Node /= Null_List loop
+            Count_Progress_Bars (Get_Data (Node), Count);
+            Node := Next (Node);
+         end loop;
+         Free (Children);
+      end if;
+   end Count_Progress_Bars;
+
+   function Find_Progress_Bar
+     (Root : Gtk.Widget.Gtk_Widget)
+      return Gtk.Progress_Bar.Gtk_Progress_Bar
+   is
+      use Gtk.Widget.Widget_List;
+      Children : Glist;
+      Node     : Glist;
+      Found    : Gtk.Progress_Bar.Gtk_Progress_Bar;
+   begin
+      if Root = null then
+         return null;
+      end if;
+      if Root.all in Gtk.Progress_Bar.Gtk_Progress_Bar_Record'Class then
+         return Gtk.Progress_Bar.Gtk_Progress_Bar (Root);
+      end if;
+      if Root.all in Gtk.Container.Gtk_Container_Record'Class then
+         Children := Gtk.Container.Gtk_Container (Root).Get_Children;
+         Node := First (Children);
+         while Node /= Null_List loop
+            Found := Find_Progress_Bar (Get_Data (Node));
+            if Found /= null then
+               Free (Children);
+               return Found;
+            end if;
+            Node := Next (Node);
+         end loop;
+         Free (Children);
+      end if;
+      return null;
+   end Find_Progress_Bar;
+
+   function Footer_Fields
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Flow_Box.Gtk_Flow_Box
+   is
+   begin
+      return C.Footer_Fields;
+   end Footer_Fields;
+
+   function Footer_Field_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural
+   is
+      Count : Natural := 0;
+   begin
+      while Field_Cell (C, Count + 1) /= null loop
+         Count := Count + 1;
+      end loop;
+      return Count;
+   end Footer_Field_Count;
+
+   function Footer_Field_Caption
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive) return String
+   is
+      Cell  : constant Gtk.Widget.Gtk_Widget := Field_Cell (C, Index);
+      Label : constant Gtk.Label.Gtk_Label := First_Label (Cell);
+   begin
+      if Label = null then
+         return "";
+      end if;
+      return Label.Get_Text;
+   end Footer_Field_Caption;
+
+   function Footer_Field_Value
+     (C       : Coyote_GUI.Conversation_Stack.Instance;
+      Caption : String) return String
+   is
+   begin
+      for Index in 1 .. Footer_Field_Count (C) loop
+         if Footer_Field_Caption (C, Index) = Caption & ":" then
+            declare
+               Cell  : constant Gtk.Widget.Gtk_Widget := Field_Cell (C, Index);
+               Skip  : constant Gtk.Label.Gtk_Label := First_Label (Cell);
+               Value : constant Gtk.Label.Gtk_Label :=
+                 First_Label_Except (Cell, Skip);
+            begin
+               if Value /= null then
+                  return Value.Get_Text;
+               end if;
+            end;
+         end if;
+      end loop;
+      return "";
+   end Footer_Field_Value;
+
+   function Footer_Context_Meter
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Progress_Bar.Gtk_Progress_Bar
+   is
+   begin
+      if C.Footer_Fields = null then
+         return null;
+      end if;
+      return Find_Progress_Bar (Gtk.Widget.Gtk_Widget (C.Footer_Fields));
+   end Footer_Context_Meter;
+
+   function Footer_Context_Readout
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Label.Gtk_Label
+   is
+      Meter : constant Gtk.Progress_Bar.Gtk_Progress_Bar :=
+        Footer_Context_Meter (C);
+   begin
+      if Meter = null then
+         return null;
+      end if;
+      return First_Label (Meter.Get_Parent);
+   end Footer_Context_Readout;
+
+   function Footer_Progress_Bar_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural
+   is
+      Count : Natural := 0;
+   begin
+      if C.Footer_Fields /= null then
+         Count_Progress_Bars
+           (Gtk.Widget.Gtk_Widget (C.Footer_Fields), Count);
+      end if;
+      return Count;
+   end Footer_Progress_Bar_Count;
+
+   function Footer_Field_Row
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive) return Glib.Gint
+   is
+      Wrapper    : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+      Allocation : Gtk.Widget.Gtk_Allocation;
+   begin
+      if C.Footer_Fields = null then
+         return 0;
+      end if;
+      Wrapper :=
+        C.Footer_Fields.Get_Child_At_Index (Glib.Gint (Index - 1));
+      if Wrapper = null then
+         return 0;
+      end if;
+      Wrapper.Get_Allocation (Allocation);
+      return Allocation.Y;
+   end Footer_Field_Row;
+
+   function Footer_Row_Count
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Natural
+   is
+      use type Glib.Gint;
+      Rows : Natural := 0;
+   begin
+      for Index in 1 .. Footer_Field_Count (C) loop
+         declare
+            Seen : Boolean := False;
+         begin
+            for Previous in 1 .. Index - 1 loop
+               if Footer_Field_Row (C, Index) =
+                 Footer_Field_Row (C, Previous)
+               then
+                  Seen := True;
+               end if;
+            end loop;
+            if not Seen then
+               Rows := Rows + 1;
+            end if;
+         end;
+      end loop;
+      return Rows;
+   end Footer_Row_Count;
+
+   function Footer_Field_Focusable
+     (C     : Coyote_GUI.Conversation_Stack.Instance;
+      Index : Positive) return Boolean
+   is
+      Wrapper : Gtk.Flow_Box_Child.Gtk_Flow_Box_Child;
+   begin
+      if C.Footer_Fields = null then
+         return False;
+      end if;
+      Wrapper :=
+        C.Footer_Fields.Get_Child_At_Index (Glib.Gint (Index - 1));
+      if Wrapper = null then
+         return False;
+      end if;
+      return Wrapper.Get_Can_Focus;
+   end Footer_Field_Focusable;
+
+   function Footer_Heading_Font_Size
+     (C : Coyote_GUI.Conversation_Stack.Instance) return Glib.Gint
+   is
+   begin
+      if C.Footer_Heading = null then
+         return 0;
+      end if;
+      declare
+         Context : constant Pango.Context.Pango_Context :=
+           C.Footer_Heading.Get_Pango_Context;
+      begin
+         return Pango.Font.Get_Size
+           (Pango.Context.Get_Font_Description (Context));
+      end;
+   end Footer_Heading_Font_Size;
 
    --  Collect every Fork-labelled button in the transcript widget tree in
    --  display order (container children are kept in packing order).

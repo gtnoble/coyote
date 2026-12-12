@@ -1,5 +1,34 @@
 # Component Development Log — Frontends
 
+## 2026-12-12 — Typed turn summaries and shared footer fields
+
+Completed turn and step summaries in the GUI now render from a typed
+`Coyote_Turn_Summaries.Snapshot` when one is available. They use the same
+wrapped caption/value and context-meter cells as the persistent status bar,
+now factored into `Coyote_GUI.Footer_Fields`. A native `Gtk.Progress_Bar`
+appears only when a used-token count and a positive context limit are both
+known; otherwise a known context count is shown as text, and unknown counts
+are omitted. The previous formatted summary label remains the fallback when
+no typed data is present.
+
+Live dispatch marks a count measured only when the corresponding `App_State`
+value is positive, because zero cannot be distinguished from the default.
+History replay marks usage counts known only when the session record supplied
+the fields used by replay, leaves the context-window and cost counts unknown,
+and therefore does not substitute the current model limit; a context count is
+shown only when recorded. Session JSONL files and their fields are unchanged.
+
+RPC footers add only an optional `metrics` object containing known counts
+(including measured zeros), `modelText`, and `stopReasonText`; unknown counts
+are omitted. Legacy `text`, `summary`, and `kind` fields remain unchanged, and
+producers that omit `metrics` stay valid. Plain continues to print the legacy
+formatted text.
+
+The design inventory adds `Coyote_Turn_Summaries` and
+`Coyote_GUI.Footer_Fields`; design §§5.3, 5.31, 5.34, 5.37, and 5.38 and the
+Status Area Help topic record the behavior. No tests, build, qualification,
+or acceptance verification was performed for this documentation change.
+
 ## 2026-12-10 — Busy Send steers Canvas images
 
 Send with attachments now tries root steering first; an inactive inbox falls

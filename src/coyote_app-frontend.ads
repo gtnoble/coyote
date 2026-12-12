@@ -9,6 +9,7 @@
 
 with Ada.Strings.Unbounded;
 with Coyote_GUI;
+with Coyote_Turn_Summaries;
 with LLM.Steering;
 with LLM.Types;
 package Coyote_App.Frontend is
@@ -151,12 +152,16 @@ package Coyote_App.Frontend is
      (Step_Footer,
       Final_Footer);
 
-   --  Append a formatted turn footer.
+   --  Append a formatted turn footer.  Text and Summary carry the legacy
+   --  presentation strings.  Data carries the same values as typed counts
+   --  when the producer measured them; unavailable fields stay unknown.
    procedure Append_Turn_Footer
      (F       : in out Instance;
       Text    :        String;
       Kind    :        Footer_Kind := Final_Footer;
-      Summary :        String      := "") is abstract;
+      Summary :        String      := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>)) is abstract;
 
    type Completion_Status is
      (Completed,

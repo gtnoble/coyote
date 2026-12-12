@@ -22,6 +22,7 @@
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Coyote_GUI;
+with Coyote_Turn_Summaries;
 with Glib;                  use Glib;
 with LLM.Agent;
 with LLM.Steering;
@@ -157,7 +158,9 @@ package Coyote_App.Frontend.GUI is
       Text    :        String;
       Kind    :        Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary :        String                          := "");
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>));
 
    overriding procedure Complete_Request
      (F : in out Instance; Status : Coyote_App.Frontend.Completion_Status);

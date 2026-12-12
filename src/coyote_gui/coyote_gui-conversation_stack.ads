@@ -18,9 +18,11 @@ with Coyote_GUI.Navigation;
 with Coyote_GUI.Rich_Text;
 with Coyote_GUI.Text_Safety;
 with Coyote_GUI.Tool_Detail_Window;
+with Coyote_Turn_Summaries;
 with Glib;
 with Glib.Main;
 with Gtk.Box;
+with Gtk.Css_Provider;
 with Gtk.Frame;
 with Gtk.Flow_Box;
 with Gtk.Button;
@@ -127,12 +129,13 @@ package Coyote_GUI.Conversation_Stack is
    procedure Append_Notice
      (C : in out Instance; Kind : Coyote_GUI.Notice_Kind; Text : String);
 
-   --  Summary is the typed status text used by the native footer label.
+   --  Render snapshot metrics, or use Summary for a legacy text footer.
    procedure Append_Turn_Footer
      (C       : in out Instance;
       Text    :        String;
       Kind    :        Coyote_GUI.Footer_Kind;
-      Summary :        String := "");
+      Summary :        String := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot := (others => <>));
 
    type Show_Revision_Handler is access procedure (Drawing_Id, Revision_Id : String);
    procedure Append_User_Image
@@ -345,6 +348,8 @@ private
       Footer_Separator    : Gtk.Separator.Gtk_Separator;
       Footer_Heading      : Gtk.Label.Gtk_Label;
       Footer_Label        : Gtk.Label.Gtk_Label;
+      Footer_Fields       : Gtk.Flow_Box.Gtk_Flow_Box;
+      Footer_Style        : Gtk.Css_Provider.Gtk_Css_Provider;
       --  Follow mode and click-gesture state; see Set_Following and
       --  Set_Searching.
       Following           : Boolean                      := True;

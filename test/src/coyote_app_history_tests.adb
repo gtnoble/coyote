@@ -7,12 +7,14 @@ with Ada.Text_IO;
 with Coyote_App;
 with Coyote_App.Frontend;
 with Coyote_App.History;
+with Coyote_Turn_Summaries;
 with LLM.Session_Store;
 with Session_Fixture;
 
 package body Coyote_App_History_Tests is
 
    use AUnit.Assertions;
+   use type Coyote_App.Frontend.Footer_Kind;
    use type Coyote_App.Frontend.Tool_Status;
 
    type Text_Block_Array is
@@ -25,6 +27,12 @@ package body Coyote_App_History_Tests is
 
    type Tool_End_Status_Array is
      array (Positive range 1 .. 8) of Coyote_App.Frontend.Tool_End_Status;
+
+   type Footer_Kind_Array is
+     array (Positive range 1 .. 8) of Coyote_App.Frontend.Footer_Kind;
+
+   type Footer_Data_Array is
+     array (Positive range 1 .. 8) of Coyote_Turn_Summaries.Snapshot;
 
    type Recorder is new Coyote_App.Frontend.Instance with record
       Source_Directory       : Unbounded_String;
@@ -45,6 +53,15 @@ package body Coyote_App_History_Tests is
         (others => Coyote_App.Frontend.Success);
       End_Tool_Results       : Tool_Event_Array :=
         (others => Null_Unbounded_String);
+      Footer_Count           : Natural := 0;
+      Footer_Kinds           : Footer_Kind_Array :=
+        (others => Coyote_App.Frontend.Final_Footer);
+      Footer_Texts           : Text_Block_Array :=
+        (others => Null_Unbounded_String);
+      Footer_Summaries       : Text_Block_Array :=
+        (others => Null_Unbounded_String);
+      Footer_Data            : Footer_Data_Array :=
+        (others => (others => <>));
    end record;
 
    overriding procedure Set_Source_Directory
@@ -88,7 +105,8 @@ package body Coyote_App_History_Tests is
       Text    : String;
       Kind    : Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary : String := "");
+      Summary : String := "";
+      Data    : Coyote_Turn_Summaries.Snapshot := (others => <>));
    overriding procedure Append_Fork_Action
      (F      : in out Recorder;
       UUID   : String;
@@ -220,9 +238,17 @@ package body Coyote_App_History_Tests is
       Text    : String;
       Kind    : Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary : String := "") is
+      Summary : String := "";
+      Data    : Coyote_Turn_Summaries.Snapshot := (others => <>)) is
    begin
-      null;
+      F.Footer_Count := F.Footer_Count + 1;
+      if F.Footer_Count <= F.Footer_Kinds'Last then
+         F.Footer_Kinds (F.Footer_Count) := Kind;
+         F.Footer_Texts (F.Footer_Count) := To_Unbounded_String (Text);
+         F.Footer_Summaries (F.Footer_Count) :=
+           To_Unbounded_String (Summary);
+         F.Footer_Data (F.Footer_Count) := Data;
+      end if;
    end Append_Turn_Footer;
 
    overriding
@@ -273,6 +299,39 @@ package body Coyote_App_History_Tests is
         & """}],""usage"":{},""stopReason"":""stop"""
         & "}";
    end Assistant_JSON;
+
+   procedure Append_Assistant_Record
+     (Home        : String;
+      Cwd_Slug    : String;
+      UUID        : String;
+      Text        : String;
+      Stop_Reason : String;
+      Usage_Json  : String)
+   is
+      File : Ada.Text_IO.File_Type;
+   begin
+      Ada.Text_IO.Open
+        (File, Ada.Text_IO.Append_File,
+         Session_Fixture.Session_File_Path (Home, Cwd_Slug, UUID));
+      Ada.Text_IO.Put_Line
+        (File,
+         "{""role"":""assistant"",""provider"":""anthropic"""
+         & ",""model"":""m1"","
+         & """content"":[{""type"":""text"",""text"":"""
+         & Text
+         & """}],""usage"":"
+         & Usage_Json
+         & ",""stopReason"":"""
+         & Stop_Reason
+         & """}");
+      Ada.Text_IO.Close (File);
+   exception
+      when others =>
+         if Ada.Text_IO.Is_Open (File) then
+            Ada.Text_IO.Close (File);
+         end if;
+         raise;
+   end Append_Assistant_Record;
 
    procedure Append_Result_Status
      (Home     : String;
@@ -499,6 +558,163 @@ package body Coyote_App_History_Tests is
          raise;
    end Test_Tool_Replay_Status_And_Result;
 
+   procedure Test_Replay_Footer_Typed_Provenance (T : in out Test) is
+      pragma Unreferenced (T);
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Root         : constant String :=
+        "/tmp/coyote_history_footer_test";
+      Cwd_Slug     : constant String := "--tmp--";
+      Live_Window  : constant Natural := 200_000;
+      Session_Id   : Unbounded_String;
+      Frontend     : Recorder;
+      State        : Coyote_App.App_State;
+   begin
+      if Ada.Directories.Exists (Root) then
+         Ada.Directories.Delete_Tree (Root);
+      end if;
+      Ada.Directories.Create_Path (Root);
+      Ada.Environment_Variables.Set ("HOME", Root);
+
+      Session_Id := To_Unbounded_String
+        (Session_Fixture.Create_Native_Session
+           (Home => Root, Cwd_Slug => Cwd_Slug,
+            Name => "footer provenance"));
+
+      --  Turn one records every usage field that a typed footer can
+      --  report and stops at a tool step.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "first prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "step response", Stop_Reason => "toolUse",
+         Usage_Json => "{""input"":100,""output"":20,"
+           & """cacheRead"":5,""cacheWrite"":7,"
+           & """contextTokens"":112}");
+
+      --  Turn two records input and output but omits the cache counters
+      --  that the context fallback would otherwise sum as zeroes.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "second prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "partial usage response", Stop_Reason => "stop",
+         Usage_Json => "{""input"":100,""output"":40}");
+
+      --  Turn three records no usage fields at all.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "third prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "absent usage response", Stop_Reason => "stop",
+         Usage_Json => "{}");
+
+      --  Turn four records explicit zeroes, which stay measurable.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "fourth prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "zero usage response", Stop_Reason => "stop",
+         Usage_Json => "{""input"":0,""output"":0,"
+           & """cacheRead"":0,""cacheWrite"":0,"
+           & """contextTokens"":0}");
+
+      --  A live context window is present, but replay may not promote it
+      --  into the typed footer limit.
+      State.Set_Context_Window (Live_Window);
+      Coyote_App.History.Render_Session_History
+        (UUID => To_String (Session_Id), Frontend => Frontend,
+         State => State);
+
+      Assert (Frontend.Footer_Count = 4,
+              "replay should preserve every step and final footer");
+
+      for I in 1 .. Frontend.Footer_Count loop
+         Assert (Frontend.Footer_Data (I).Available,
+                 "replay footer" & Natural'Image (I)
+                 & " should carry typed data");
+         Assert (not Frontend.Footer_Data (I).Context_Window.Known,
+                 "replay footer" & Natural'Image (I)
+                 & " should not adopt the live context window");
+      end loop;
+
+      Assert (Frontend.Footer_Kinds (1) =
+                Coyote_App.Frontend.Step_Footer,
+              "tool-use replay should emit a step footer");
+      Assert (Frontend.Footer_Data (1).Context_Tokens.Known
+              and then Frontend.Footer_Data (1).Context_Tokens.Value = 112,
+              "recorded context count should survive replay");
+      Assert (Frontend.Footer_Data (1).Output_Tokens.Known
+              and then Frontend.Footer_Data (1).Output_Tokens.Value = 20,
+              "recorded output count should survive replay");
+      Assert (To_String (Frontend.Footer_Data (1).Model_Text) =
+                "anthropic/m1",
+              "typed footer should retain the recorded model");
+      Assert (To_String (Frontend.Footer_Data (1).Stop_Reason_Text) =
+                "toolUse",
+              "typed footer should retain the step stop reason");
+      Assert (not Frontend.Footer_Data (1).Turn_Cost_Dmil.Known
+              and then
+                not Frontend.Footer_Data (1).Session_Cost_Dmil.Known,
+              "replay should not borrow live cost counters");
+
+      Assert (Frontend.Footer_Kinds (2) =
+                Coyote_App.Frontend.Final_Footer
+              and then Frontend.Footer_Kinds (3) =
+                Coyote_App.Frontend.Final_Footer
+              and then Frontend.Footer_Kinds (4) =
+                Coyote_App.Frontend.Final_Footer,
+              "completed replay should preserve final footers");
+      Assert (To_String (Frontend.Footer_Data (2).Stop_Reason_Text) =
+                "stop",
+              "typed footer should retain the final stop reason");
+      Assert (not Frontend.Footer_Data (2).Context_Tokens.Known,
+              "partial usage should not manufacture a context count");
+      Assert (Frontend.Footer_Data (2).Output_Tokens.Known
+              and then Frontend.Footer_Data (2).Output_Tokens.Value = 40,
+              "recorded output should survive partial usage");
+      Assert (not Frontend.Footer_Data (3).Context_Tokens.Known
+              and then
+                not Frontend.Footer_Data (3).Output_Tokens.Known,
+              "absent usage should remain unknown");
+      Assert (Frontend.Footer_Data (4).Context_Tokens.Known
+              and then Frontend.Footer_Data (4).Context_Tokens.Value = 0,
+              "a recorded zero context count should stay measured");
+      Assert (Frontend.Footer_Data (4).Output_Tokens.Known
+              and then Frontend.Footer_Data (4).Output_Tokens.Value = 0,
+              "a recorded zero output count should stay measured");
+
+      if Ada.Directories.Exists (Root) then
+         Ada.Directories.Delete_Tree (Root);
+      end if;
+      if Home_Was_Set then
+         Ada.Environment_Variables.Set ("HOME", Old_Home);
+      else
+         Ada.Environment_Variables.Clear ("HOME");
+      end if;
+   exception
+      when others =>
+         if Ada.Directories.Exists (Root) then
+            Ada.Directories.Delete_Tree (Root);
+         end if;
+         if Home_Was_Set then
+            Ada.Environment_Variables.Set ("HOME", Old_Home);
+         else
+            Ada.Environment_Variables.Clear ("HOME");
+         end if;
+         raise;
+   end Test_Replay_Footer_Typed_Provenance;
+
    procedure Append_Result_Status
      (Home     : String;
       Cwd_Slug : String;
@@ -534,6 +750,10 @@ package body Coyote_App_History_Tests is
         (Caller.Create
            ("Coyote_App.History replays terminal tool results",
             Test_Tool_Replay_Status_And_Result'Access));
+      Result.Add_Test
+        (Caller.Create
+           ("Coyote_App.History preserves typed footer provenance",
+            Test_Replay_Footer_Typed_Provenance'Access));
       return Result;
    end Suite;
 

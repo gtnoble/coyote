@@ -11,6 +11,7 @@ with Ada.Strings.Unbounded;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Frontend;
 with Coyote_GUI;
+with Coyote_Turn_Summaries;
 with LLM.Steering;
 
 package Coyote_App.Frontend.RPC is
@@ -83,7 +84,9 @@ package Coyote_App.Frontend.RPC is
       Text    :        String;
       Kind    :        Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary :        String                          := "");
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>));
    overriding procedure Complete_Request
      (F : in out Instance; Status : Coyote_App.Frontend.Completion_Status);
    overriding procedure Append_Fork_Action

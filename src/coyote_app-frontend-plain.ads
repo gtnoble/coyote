@@ -8,6 +8,7 @@
 --  Project: coyote
 
 with Coyote_App.Frontend;
+with Coyote_Turn_Summaries;
 
 package Coyote_App.Frontend.Plain is
 
@@ -68,7 +69,9 @@ package Coyote_App.Frontend.Plain is
       Text    :        String;
       Kind    :        Coyote_App.Frontend.Footer_Kind :=
         Coyote_App.Frontend.Final_Footer;
-      Summary :        String                          := "");
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>));
 
    overriding procedure Complete_Request
      (F : in out Instance; Status : Coyote_App.Frontend.Completion_Status);
