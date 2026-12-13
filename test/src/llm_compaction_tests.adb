@@ -27,14 +27,14 @@ package body LLM_Compaction_Tests is
         (Role      => LLM.Types.User,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Make_User_Message;
 
    function Make_Assistant_Text_Message
      (Text  : String;
-      Usage : LLM.Types.Usage       := (others => 0);
+      Usage : LLM.Types.Usage       := (others => <>);
       Stop  : LLM.Types.Stop_Reason := LLM.Types.Stop)
       return LLM.Types.Message
    is
@@ -80,7 +80,7 @@ package body LLM_Compaction_Tests is
         (Role      => LLM.Types.Assistant,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Tool_Use,
          Timestamp => Null_Unbounded_String);
    end Make_Assistant_Thinking_Tool_Message;
@@ -103,7 +103,7 @@ package body LLM_Compaction_Tests is
         (Role      => LLM.Types.Assistant,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Tool_Use,
          Timestamp => Null_Unbounded_String);
    end Make_Assistant_Tool_Call_Message;
@@ -128,7 +128,7 @@ package body LLM_Compaction_Tests is
         (Role      => LLM.Types.Tool_Result,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Make_Tool_Result_Message;
@@ -159,7 +159,7 @@ package body LLM_Compaction_Tests is
         (Role      => LLM.Types.Tool_Result,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Make_Tool_Result_Image_Message;
@@ -233,6 +233,7 @@ package body LLM_Compaction_Tests is
               (Input       => 11,
                Output      => 7,
                Cache_Read     => 3,
+               Cache_Read_Known => True,
                Cache_Write    => 2,
                Thinking       => 0,
                Context_Tokens => 16)));
@@ -267,6 +268,7 @@ package body LLM_Compaction_Tests is
               (Input          => 900,
                Output         => 10,
                Cache_Read     => 100,
+               Cache_Read_Known => True,
                Cache_Write    => 0,
                Thinking       => 0,
                Context_Tokens => 1_000)));

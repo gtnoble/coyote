@@ -2126,3 +2126,23 @@ session creation, header metadata, and the outgoing provider request.
 `python3 test/tools/check-subagent-thinking.py` passed four actual child
 process cases against a loopback provider, checking request and header
 agreement. No live-provider qualification is claimed.
+
+## 2026-12-13 — Reported prefix-cache counts (PCR-169)
+
+The three provider adapters record whether they received a valid cache-read
+count. Assistant session usage persists `cacheReadKnown`; legacy records
+can recover positive counts but cannot prove that a zero was reported.
+Cache-heavy Anthropic-wire responses use normalized prompt tokens to bill
+uncached input, avoiding negative turn costs before `Message_End` delivery.
+Provider, session-store, and loopback agent regressions passed in the full
+Xvfb suite. No live-provider qualification was performed.
+
+## 2026-12-13 — Shared saved usage decoder (PCR-170)
+
+Session resume and transcript replay share validation of the existing
+assistant usage fields. A malformed or missing cache count cannot be
+interpreted as a reported zero; legacy positive counts are accepted only
+when the presence marker is absent. The final Turn summary uses normalized
+input from the same assistant message, with no estimate or earlier-step
+fallback. The JSONL writer format is unchanged. The final full Xvfb suite
+passed (1,254/1,254), including persistence and replay regressions.

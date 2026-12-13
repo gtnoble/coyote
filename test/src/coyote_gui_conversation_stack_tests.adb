@@ -600,7 +600,8 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          Turn_Cost_Dmil    => Coyote_Turn_Summaries.Measured (17_000),
          Session_Cost_Dmil => Coyote_Turn_Summaries.Measured (124_000),
          Model_Text        => To_Unbounded_String ("test/model"),
-         Stop_Reason_Text  => To_Unbounded_String ("end_turn"));
+         Stop_Reason_Text  => To_Unbounded_String ("end_turn"),
+         others            => <>);
       Meter : Gtk.Progress_Bar.Gtk_Progress_Bar;
    begin
       if not T.Display_Available then
@@ -845,6 +846,391 @@ package body Coyote_GUI_Conversation_Stack_Tests is
          "transcript zoom enlarges footer text");
       Pango.Font.Free (Font);
    end Test_Typed_Footer_Wraps_And_Zooms;
+
+   procedure Test_Final_Footer_Renders_Cache_Meter (T : in out Test) is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available          => True,
+         Context_Tokens     => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window     => Coyote_Turn_Summaries.Measured (200_000),
+         Cache_Read         => Coyote_Turn_Summaries.Measured (300),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (500),
+         others             => <>);
+      Cache : Gtk.Progress_Bar.Gtk_Progress_Bar;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 2,
+         "final footer shows context then cache reuse");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 1) = "Context used:",
+         "context used remains the leading final footer field");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 2) = "Cache reuse rate:",
+         "cache reuse follows context used");
+      Assert
+        (Footer_Context_Meter (T.Stack.all) /= null,
+         "the context meter still renders beside the cache meter");
+      Cache := Footer_Cache_Meter (T.Stack.all);
+      Assert
+        (Cache /= null,
+         "the final footer renders a native cache reuse meter");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all) /= null,
+         "the cache meter includes a native readout");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all).Get_Text =
+           "300 of 500 input tokens (60%)",
+         "the cache readout reports exact counts and truncated percent");
+      Assert
+        (abs (Cache.Get_Fraction - 0.6) < 1.0e-9,
+         "the cache meter fraction is cached reads over input tokens");
+      Assert
+        (Cache.Get_Tooltip_Text =
+           "Cache reuse rate: 300 of 500 input tokens in the final "
+           & "model call of this turn",
+         "the cache tooltip names the final model call of this turn");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Cache reuse rate") =
+           "300 of 500 input tokens (60%)",
+         "the cache field value exposes the overlaid readout");
+      Assert
+        (Footer_Progress_Bar_Count (T.Stack.all) = 2,
+         "context and cache use independent native meters");
+   end Test_Final_Footer_Renders_Cache_Meter;
+
+   procedure Test_Final_Footer_Cache_Meter_Without_Window
+     (T : in out Test)
+   is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available          => True,
+         Context_Tokens     => Coyote_Turn_Summaries.Measured (24_000),
+         Cache_Read         => Coyote_Turn_Summaries.Measured (300),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (500),
+         others             => <>);
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 2,
+         "cache reuse does not depend on a context window");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 1) = "Context used:",
+         "context used becomes a count-only field without a window");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Context used") = "24k tokens",
+         "the context count remains visible without a window");
+      Assert
+        (Footer_Context_Meter (T.Stack.all) = null,
+         "the context field has no meter without a window");
+      Assert
+        (Footer_Context_Readout (T.Stack.all) = null,
+         "the context field has no readout without a window");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 2) = "Cache reuse rate:",
+         "the cache meter still follows context used");
+      Assert
+        (Footer_Cache_Meter (T.Stack.all) /= null,
+         "cache reuse needs only its recorded input total");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all).Get_Text =
+           "300 of 500 input tokens (60%)",
+         "the windowless cache readout keeps exact counts");
+      Assert
+        (Footer_Progress_Bar_Count (T.Stack.all) = 1,
+         "only the cache field renders a native bar without a window");
+   end Test_Final_Footer_Cache_Meter_Without_Window;
+
+   procedure Test_Final_Footer_Cache_Meter_Measured_Zero
+     (T : in out Test)
+   is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available          => True,
+         Context_Tokens     => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window     => Coyote_Turn_Summaries.Measured (200_000),
+         Cache_Read         => Coyote_Turn_Summaries.Measured (0),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (500),
+         others             => <>);
+      Cache : Gtk.Progress_Bar.Gtk_Progress_Bar;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Cache := Footer_Cache_Meter (T.Stack.all);
+      Assert
+        (Cache /= null,
+         "a measured zero cached-read count remains a real rate");
+      Assert
+        (Cache.Get_Fraction = 0.0,
+         "a measured zero leaves the cache bar empty");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all).Get_Text =
+           "0 of 500 input tokens (0%)",
+         "a measured zero reports zero of the recorded input");
+      Assert
+        (Cache.Get_Tooltip_Text =
+           "Cache reuse rate: 0 of 500 input tokens in the final "
+           & "model call of this turn",
+         "the measured zero tooltip keeps exact counts");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Cache reuse rate") =
+           "0 of 500 input tokens (0%)",
+         "the measured zero field exposes the overlaid readout");
+   end Test_Final_Footer_Cache_Meter_Measured_Zero;
+
+   procedure Test_Final_Footer_Cache_Meter_Omitted_Without_Input
+     (T : in out Test)
+   is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available      => True,
+         Context_Tokens => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window => Coyote_Turn_Summaries.Measured (200_000),
+         Cache_Read     => Coyote_Turn_Summaries.Measured (300),
+         others         => <>);
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 1,
+         "a missing input total omits the cache field");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 1) = "Context used:",
+         "omitting cache leaves the context field in place");
+      Assert
+        (Footer_Cache_Meter (T.Stack.all) = null,
+         "a missing input total renders no cache meter");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all) = null,
+         "a missing input total renders no cache readout");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Cache reuse rate") = "",
+         "a missing input total leaves no cache field value");
+      Assert
+        (Footer_Progress_Bar_Count (T.Stack.all) = 1,
+         "only the context meter remains when cache input is unknown");
+   end Test_Final_Footer_Cache_Meter_Omitted_Without_Input;
+
+   procedure Test_Final_Footer_Cache_Meter_Omitted_Without_Read
+     (T : in out Test)
+   is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available          => True,
+         Context_Tokens     => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window     => Coyote_Turn_Summaries.Measured (200_000),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (500),
+         others             => <>);
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 1,
+         "a missing cached-read count omits the cache field");
+      Assert
+        (Footer_Cache_Meter (T.Stack.all) = null,
+         "a missing cached-read count renders no cache meter");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all) = null,
+         "a missing cached-read count renders no cache readout");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Cache reuse rate") = "",
+         "a missing cached-read count leaves no cache field value");
+      Assert
+        (Footer_Progress_Bar_Count (T.Stack.all) = 1,
+         "only the context meter remains when cache reads are unknown");
+   end Test_Final_Footer_Cache_Meter_Omitted_Without_Read;
+
+   procedure Test_Final_Footer_Cache_Meter_Omitted_For_Zero_Input
+     (T : in out Test)
+   is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available          => True,
+         Context_Tokens     => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window     => Coyote_Turn_Summaries.Measured (200_000),
+         Cache_Read         => Coyote_Turn_Summaries.Measured (300),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (0),
+         others             => <>);
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 1,
+         "a zero input total cannot define a cache rate");
+      Assert
+        (Footer_Cache_Meter (T.Stack.all) = null,
+         "a zero input total renders no cache meter");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all) = null,
+         "a zero input total renders no cache readout");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Cache reuse rate") = "",
+         "a zero input total leaves no cache field value");
+      Assert
+        (Footer_Progress_Bar_Count (T.Stack.all) = 1,
+         "only the context meter remains for zero cache input");
+   end Test_Final_Footer_Cache_Meter_Omitted_For_Zero_Input;
+
+   procedure Test_Step_Footer_Omits_Cache_Meter (T : in out Test) is
+      Data : constant Coyote_Turn_Summaries.Snapshot :=
+        (Available          => True,
+         Context_Tokens     => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window     => Coyote_Turn_Summaries.Measured (200_000),
+         Cache_Read         => Coyote_Turn_Summaries.Measured (300),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (500),
+         others             => <>);
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Step_Footer,
+         Data => Data);
+      Assert
+        (Ada.Strings.Fixed.Index
+           (Footer_Heading (T.Stack.all), "Step ") = 1,
+         "the cache omission case still renders a Step summary");
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 1,
+         "a Step summary ignores present cache fields");
+      Assert
+        (Footer_Field_Caption (T.Stack.all, 1) = "Context used:",
+         "the Step summary keeps only its context field");
+      Assert
+        (Footer_Cache_Meter (T.Stack.all) = null,
+         "a Step summary never renders a cache meter");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all) = null,
+         "a Step summary never renders a cache readout");
+      Assert
+        (Footer_Field_Value (T.Stack.all, "Cache reuse rate") = "",
+         "a Step summary exposes no cache field value");
+      Assert
+        (Footer_Progress_Bar_Count (T.Stack.all) = 1,
+         "a Step summary keeps only the context meter");
+   end Test_Step_Footer_Omits_Cache_Meter;
+
+   procedure Test_Final_Footer_Cache_Meter_Stays_Frozen
+     (T : in out Test)
+   is
+      Data : Coyote_Turn_Summaries.Snapshot :=
+        (Available          => True,
+         Context_Tokens     => Coyote_Turn_Summaries.Measured (24_000),
+         Context_Window     => Coyote_Turn_Summaries.Measured (200_000),
+         Cache_Read         => Coyote_Turn_Summaries.Measured (300),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (500),
+         others             => <>);
+      Cache    : Gtk.Progress_Bar.Gtk_Progress_Bar;
+      Readout  : Gtk.Label.Gtk_Label;
+      Fraction : Glib.Gdouble;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Begin_Request (T.Stack.all, "request", Prompt);
+      Append_Text (T.Stack.all, "response");
+      End_Text_Block (T.Stack.all);
+      Append_Turn_Footer
+        (C    => T.Stack.all,
+         Text => "legacy footer",
+         Kind => Final_Footer,
+         Data => Data);
+      Cache := Footer_Cache_Meter (T.Stack.all);
+      Readout := Footer_Cache_Readout (T.Stack.all);
+      Assert
+        (Cache /= null and then Readout /= null,
+         "the frozen cache fixture starts with live widgets");
+      Fraction := Cache.Get_Fraction;
+      Data.Cache_Read := Coyote_Turn_Summaries.Measured (900);
+      Data.Cache_Input_Tokens := Coyote_Turn_Summaries.Measured (1_000);
+      Data.Context_Tokens := Coyote_Turn_Summaries.Measured (1);
+      Data.Context_Window := Coyote_Turn_Summaries.Measured (1);
+      Complete_Request (T.Stack.all, Completed);
+      Drain_Gtk_Events;
+      Assert
+        (Is_Completed (T.Stack.all),
+         "the frozen cache fixture follows explicit completion");
+      Assert
+        (Footer_Cache_Meter (T.Stack.all) = Cache,
+         "completion does not replace the cache meter");
+      Assert
+        (Footer_Cache_Readout (T.Stack.all) = Readout,
+         "completion does not replace the cache readout");
+      Assert
+        (Readout.Get_Text = "300 of 500 input tokens (60%)",
+         "the cache readout keeps the frozen counts");
+      Assert
+        (Cache.Get_Fraction = Fraction,
+         "the cache meter keeps the frozen fraction");
+      Assert
+        (Cache.Get_Tooltip_Text =
+           "Cache reuse rate: 300 of 500 input tokens in the final "
+           & "model call of this turn",
+         "the cache tooltip keeps the frozen final-call counts");
+      Assert
+        (Footer_Field_Count (T.Stack.all) = 2,
+         "completion does not add or remove cache fields");
+      Assert
+        (Footer_Context_Readout (T.Stack.all).Get_Text =
+           "24k of 200k tokens (12%)",
+         "the context readout keeps its frozen counts");
+   end Test_Final_Footer_Cache_Meter_Stays_Frozen;
 
    procedure Ignore_Response_Capture
      (Parent : Gtk.Window.Gtk_Window; Binding : Natural;
@@ -4897,6 +5283,46 @@ package body Coyote_GUI_Conversation_Stack_Tests is
            ("Coyote.GUI.Conversation_Stack wraps and zooms typed footers",
             Coyote_GUI_Conversation_Stack_Tests
               .Test_Typed_Footer_Wraps_And_Zooms'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack renders the final cache meter",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Final_Footer_Renders_Cache_Meter'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack caches reuse without a window",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Final_Footer_Cache_Meter_Without_Window'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack shows a measured zero cache rate",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Final_Footer_Cache_Meter_Measured_Zero'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack omits cache without input",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Final_Footer_Cache_Meter_Omitted_Without_Input'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack omits cache without a read",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Final_Footer_Cache_Meter_Omitted_Without_Read'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack omits cache for zero input",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Final_Footer_Cache_Meter_Omitted_For_Zero_Input'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack omits cache from step footers",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Step_Footer_Omits_Cache_Meter'Access));
+      Result.Add_Test
+        (Coyote_GUI_Conversation_Stack_Caller.Create
+           ("Coyote.GUI.Conversation_Stack freezes the final cache meter",
+            Coyote_GUI_Conversation_Stack_Tests
+              .Test_Final_Footer_Cache_Meter_Stays_Frozen'Access));
       Result.Add_Test
         (Coyote_GUI_Conversation_Stack_Caller.Create
            ("Coyote.GUI.Conversation_Stack keeps actions inside the window",

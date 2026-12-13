@@ -1037,7 +1037,7 @@ package body LLM_Codex_Tests is
    type Event_Collector is record
       Sequence   : String_Vectors.Vector;
       Last_Stop  : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
-      Usage      : LLM.Types.Usage       := (others => 0);
+      Usage      : LLM.Types.Usage       := (others => <>);
       Last_Error : Unbounded_String;
    end record;
 
@@ -1047,7 +1047,7 @@ package body LLM_Codex_Tests is
    begin
       Current_Collector.Sequence.Clear;
       Current_Collector.Last_Stop  := LLM.Types.Unknown_Stop;
-      Current_Collector.Usage      := (others => 0);
+      Current_Collector.Usage      := (others => <>);
       Current_Collector.Last_Error := Null_Unbounded_String;
    end Reset_Collector;
 
@@ -1140,7 +1140,7 @@ package body LLM_Codex_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       return Messages;

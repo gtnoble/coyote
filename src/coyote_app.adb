@@ -87,6 +87,7 @@ package body Coyote_App is
       function Context_Window return Natural is (P_Ctx_Win);
       function Context_Tokens return Natural is (P_Ctx_Tokens);
       function Turn_Context_Tokens return Natural is (P_Turn_Context);
+      function Last_Call_Usage return LLM.Types.Usage is (P_Last_Call_Usage);
       function Turn_Input_Tokens return Natural is (P_Turn_In);
       function Turn_Output_Tokens return Natural is (P_Turn_Out);
       function Turn_Count return Natural is (P_Turn_Count);
@@ -278,6 +279,11 @@ package body Coyote_App is
       begin
          P_Turn_Context := N;
       end Set_Turn_Context_Tokens;
+
+      procedure Set_Last_Call_Usage (Value : LLM.Types.Usage) is
+      begin
+         P_Last_Call_Usage := Value;
+      end Set_Last_Call_Usage;
 
       procedure Set_Turn_Tokens (Input, Output : Natural) is
       begin
@@ -744,6 +750,7 @@ package body Coyote_App is
                   State.Set_Last_Error_Message ("");
                   State.Set_Pending_Stats (False);
                   State.Set_Turn_Context_Tokens (0);
+                  State.Set_Last_Call_Usage ((others => <>));
                   State.Set_Turn_Tokens (0, 0);
                   State.Set_Turn_Cost (0);
                   State.Set_Session_Stats (0, 0, 0, 0, 0, 0);

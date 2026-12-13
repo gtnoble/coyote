@@ -55,7 +55,7 @@ package body LLM.Providers.Anthropic_Messages is
       Parser            : LLM.SSE.Parser;
       Blocks            : Stream_Block_State_Vectors.Vector;
       Stop              : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
-      Tok_Usage         : LLM.Types.Usage       := (others => 0);
+      Tok_Usage         : LLM.Types.Usage       := (others => <>);
       Message_Started   : Boolean               := False;
       Message_Ended     : Boolean               := False;
       Raw_Response_Body : Unbounded_String;
@@ -181,6 +181,15 @@ package body LLM.Providers.Anthropic_Messages is
 
       return Default;
    end Get_Natural_Field;
+
+   function Has_Nonnegative_Int_Field
+     (Value : GNATCOLL.JSON.JSON_Value; Field : String) return Boolean
+   is
+   begin
+      return
+        Has_Int_Field (Value, Field)
+        and then Long_Integer'(Value.Get (Field).Get) >= 0;
+   end Has_Nonnegative_Int_Field;
 
    function Thinking_Budget
      (Thinking : LLM.Providers.Thinking_Level) return Natural
@@ -716,9 +725,11 @@ package body LLM.Providers.Anthropic_Messages is
         Get_Natural_Field (Usage, "input_tokens", State.Tok_Usage.Input);
       State.Tok_Usage.Output      :=
         Get_Natural_Field (Usage, "output_tokens", State.Tok_Usage.Output);
-      State.Tok_Usage.Cache_Read  :=
-        Get_Natural_Field
-          (Usage, "cache_read_input_tokens", State.Tok_Usage.Cache_Read);
+      if Has_Nonnegative_Int_Field (Usage, "cache_read_input_tokens") then
+         State.Tok_Usage.Cache_Read :=
+           Get_Natural_Field (Usage, "cache_read_input_tokens");
+         State.Tok_Usage.Cache_Read_Known := True;
+      end if;
       State.Tok_Usage.Cache_Write :=
         Get_Natural_Field
           (Usage, "cache_creation_input_tokens", State.Tok_Usage.Cache_Write);

@@ -18,6 +18,8 @@ package LLM_Session_Store_Tests is
    procedure Test_Load_Legacy_Pi_Envelope_Lines (T : in out Test);
    procedure Test_Load_Skips_Malformed_Lines (T : in out Test);
    procedure Test_Assistant_Usage_And_Stop_Reason_Persist (T : in out Test);
+   procedure Test_Cache_Read_Known_Persist_And_Legacy_Inference
+     (T : in out Test);
    procedure Test_New_Assistant_JSON_Omits_Legacy_Format_Metadata
      (T : in out Test);
    procedure Test_Unknown_Format_Metadata_Ignored (T : in out Test);

@@ -41,16 +41,17 @@ package body Coyote_GUI.Footer_Fields is
       Cell.Pack_Start (Value, True, True, 0);
    end New_Text;
 
-   procedure New_Context
+   procedure New_Meter
      (Cell    : out Gtk.Box.Gtk_Box;
       Caption : out Gtk.Label.Gtk_Label;
       Meter   : out Gtk.Progress_Bar.Gtk_Progress_Bar;
-      Readout : out Gtk.Label.Gtk_Label)
+      Readout : out Gtk.Label.Gtk_Label;
+      Name    :     String)
    is
       Overlay : Gtk.Overlay.Gtk_Overlay;
       Sizing  : Gtk.Size_Group.Gtk_Size_Group;
    begin
-      New_Cell (Cell, Caption, "Context used");
+      New_Cell (Cell, Caption, Name);
       Gtk.Overlay.Gtk_New (Overlay);
       Gtk.Progress_Bar.Gtk_New (Meter);
       Meter.Set_Show_Text (False);
@@ -69,6 +70,15 @@ package body Coyote_GUI.Footer_Fields is
       Sizing.Add_Widget (Readout);
       Sizing.Unref;
       Cell.Pack_Start (Overlay, True, True, 0);
+   end New_Meter;
+
+   procedure New_Context
+     (Cell    : out Gtk.Box.Gtk_Box;
+      Caption : out Gtk.Label.Gtk_Label;
+      Meter   : out Gtk.Progress_Bar.Gtk_Progress_Bar;
+      Readout : out Gtk.Label.Gtk_Label) is
+   begin
+      New_Meter (Cell, Caption, Meter, Readout, "Context used");
    end New_Context;
 
    procedure Set_Context
@@ -94,5 +104,31 @@ package body Coyote_GUI.Footer_Fields is
             & Natural_Image (Window) & " tokens");
       end if;
    end Set_Context;
+
+   procedure Set_Cache_Reuse
+     (Meter   : Gtk.Progress_Bar.Gtk_Progress_Bar;
+      Readout : Gtk.Label.Gtk_Label;
+      Cached  : Natural;
+      Input   : Natural;
+      Known   : Boolean;
+      Call_Description : String := "the last model call")
+   is
+      Bounded : constant Natural := Natural'Min (Cached, Input);
+   begin
+      if not Known or else Input = 0 then
+         Meter.Set_Fraction (0.0);
+         Readout.Set_Text ("Unavailable");
+         Meter.Set_Tooltip_Text ("Cache reuse data unavailable");
+      else
+         Meter.Set_Fraction (Gdouble (Bounded) / Gdouble (Input));
+         Readout.Set_Text
+           (Format_SI_Count (Cached) & " of " & Format_SI_Count (Input)
+            & " input tokens ("
+            & Natural_Image (Context_Percentage (Cached, Input)) & "%)");
+         Meter.Set_Tooltip_Text
+           ("Cache reuse rate: " & Natural_Image (Cached) & " of "
+            & Natural_Image (Input) & " input tokens in " & Call_Description);
+      end if;
+   end Set_Cache_Reuse;
 
 end Coyote_GUI.Footer_Fields;

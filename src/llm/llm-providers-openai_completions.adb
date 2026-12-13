@@ -41,7 +41,7 @@ package body LLM.Providers.OpenAI_Completions is
       Text_Started         : Boolean               := False;
       Thinking_Started     : Boolean               := False;
       Stop                 : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
-      Tok_Usage            : LLM.Types.Usage       := (others => 0);
+      Tok_Usage            : LLM.Types.Usage       := (others => <>);
       Tool_Calls           : Tool_Call_State_Vectors.Vector;
       Done                 : Boolean               := False;
       Saw_Stream_Event     : Boolean               := False;
@@ -249,6 +249,15 @@ package body LLM.Providers.OpenAI_Completions is
       return Default;
    end Get_Natural_Field;
 
+   function Has_Nonnegative_Int_Field
+     (Value : GNATCOLL.JSON.JSON_Value; Field : String) return Boolean
+   is
+   begin
+      return
+        Has_Int_Field (Value, Field)
+        and then Long_Integer'(Value.Get (Field).Get) >= 0;
+   end Has_Nonnegative_Int_Field;
+
    function To_Stop_Reason
      (Finish_Reason : String) return LLM.Types.Stop_Reason
    is
@@ -286,16 +295,21 @@ package body LLM.Providers.OpenAI_Completions is
         Get_Object_Field (Value, "prompt_tokens_details");
       Comp_Det : constant GNATCOLL.JSON.JSON_Value :=
         Get_Object_Field (Value, "completion_tokens_details");
+      Nested_Known : constant Boolean :=
+        Has_Nonnegative_Int_Field (Details, "cached_tokens");
+      Fallback_Known : constant Boolean :=
+        Has_Nonnegative_Int_Field (Value, "prompt_cache_hit_tokens");
+      Cache_Read : constant Natural :=
+        (if Nested_Known then Get_Natural_Field (Details, "cached_tokens")
+         elsif Fallback_Known then
+           Get_Natural_Field (Value, "prompt_cache_hit_tokens")
+         else 0);
    begin
       return
         (Input       => Get_Natural_Field (Value, "prompt_tokens"),
          Output      => Get_Natural_Field (Value, "completion_tokens"),
-         Cache_Read  =>
-           (if
-              Get_Natural_Field (Details, "cached_tokens") > 0
-            then
-              Get_Natural_Field (Details, "cached_tokens")
-            else Get_Natural_Field (Value, "prompt_cache_hit_tokens")),
+         Cache_Read       => Cache_Read,
+         Cache_Read_Known => Nested_Known or else Fallback_Known,
          Cache_Write => 0,
          Thinking       => Get_Natural_Field (Comp_Det, "reasoning_tokens"),
          Context_Tokens => Get_Natural_Field (Value, "prompt_tokens"));

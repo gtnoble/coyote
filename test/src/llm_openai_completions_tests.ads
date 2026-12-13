@@ -19,6 +19,10 @@ package LLM_OpenAI_Completions_Tests is
    procedure Test_OpenAI_System_Cache_Control (T : in out Test);
    procedure Test_OpenAI_Last_Tool_Cache_Control (T : in out Test);
    procedure Test_OpenAI_Cached_Tokens_In_Usage (T : in out Test);
+   procedure Test_OpenAI_Cache_Read_Nested_Zero_Precedence
+     (T : in out Test);
+   procedure Test_OpenAI_Cache_Read_Fallback (T : in out Test);
+   procedure Test_OpenAI_Cache_Read_Absent_Unknown (T : in out Test);
 
    procedure Test_Tool_Result_Image_Serialised (T : in out Test);
 

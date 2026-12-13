@@ -14,7 +14,9 @@ package body LLM.Types is
       return
         (Input          => Left.Input + Right.Input,
          Output         => Left.Output + Right.Output,
-         Cache_Read     => Left.Cache_Read + Right.Cache_Read,
+         Cache_Read       => Left.Cache_Read + Right.Cache_Read,
+         Cache_Read_Known =>
+           Left.Cache_Read_Known and Right.Cache_Read_Known,
          Cache_Write    => Left.Cache_Write + Right.Cache_Write,
          Thinking       => Left.Thinking + Right.Thinking,
          Context_Tokens => Left.Context_Tokens + Right.Context_Tokens);

@@ -22,6 +22,7 @@ with Session_Lister;        use Session_Lister;
 package body Coyote_App.History is
 
    use type LLM.Types.Tool_Result_Status;
+   use type LLM.Types.Role;
    use type GNATCOLL.JSON.JSON_Value_Type;
 
    --  ── Session history replay types ──────────────────────────────────────
@@ -102,6 +103,10 @@ package body Coyote_App.History is
       In_Turn        : Boolean          := False;
       Saw_Asst_Text  : Boolean          := False;
       Turn_Stop      : Unbounded_String := Null_Unbounded_String;
+      Final_Cache_Read  : Coyote_Turn_Summaries.Count :=
+        (Known => False, Value => 0);
+      Final_Cache_Input : Coyote_Turn_Summaries.Count :=
+        (Known => False, Value => 0);
 
       --  Return the Tool_Result_Entry whose Id matches, or a blank entry.
       function Find_TR (Id : String) return Tool_Result_Entry is
@@ -135,18 +140,43 @@ package body Coyote_App.History is
       --  Typed snapshot for the turn currently being replayed.  Sessions
       --  record usage counters but no per-turn cost or context-window value,
       --  so those counts stay unknown instead of borrowing live State values.
-      function Replay_Data return Coyote_Turn_Summaries.Snapshot is
+      function Replay_Data
+        (Cache_Read         : Coyote_Turn_Summaries.Count :=
+           (Known => False, Value => 0);
+         Cache_Input_Tokens : Coyote_Turn_Summaries.Count :=
+           (Known => False, Value => 0))
+        return Coyote_Turn_Summaries.Snapshot
+      is
       begin
          return
-           (Available         => True,
-            Context_Tokens    =>
+           (Available          => True,
+            Context_Tokens     =>
               Recorded_Count (Turn_Context_Known, Turn_Context),
-            Output_Tokens     =>
+            Output_Tokens      =>
               Recorded_Count (Turn_Output_Known, Turn_Output),
-            Model_Text        => To_Unbounded_String (To_String (Cur_Model)),
-            Stop_Reason_Text  => To_Unbounded_String (To_String (Turn_Stop)),
-            others            => <>);
+            Cache_Read         => Cache_Read,
+            Cache_Input_Tokens => Cache_Input_Tokens,
+            Model_Text         => To_Unbounded_String (To_String (Cur_Model)),
+            Stop_Reason_Text   => To_Unbounded_String (To_String (Turn_Stop)),
+            others             => <>);
       end Replay_Data;
+
+      --  Final footers freeze cache reuse from the last assistant call of the
+      --  turn.  Matching live output requires a completed stop/length call;
+      --  aborted, error, and unknown stops report both counts as unavailable.
+      function Final_Replay_Data return Coyote_Turn_Summaries.Snapshot is
+         No_Count  : constant Coyote_Turn_Summaries.Count :=
+           (Known => False, Value => 0);
+         Qualifies : constant Boolean :=
+           To_String (Turn_Stop) = "stop"
+           or else To_String (Turn_Stop) = "length";
+      begin
+         return Replay_Data
+           (Cache_Read         =>
+              (if Qualifies then Final_Cache_Read else No_Count),
+            Cache_Input_Tokens =>
+              (if Qualifies then Final_Cache_Input else No_Count));
+      end Final_Replay_Data;
 
       --  Return the direct message object for either supported session
       --  format, or JSON_Null for non-message lines.
@@ -179,6 +209,7 @@ package body Coyote_App.History is
 
    begin
       --  Clear any preceding agent context before replaying this session.
+      State.Set_Last_Call_Usage ((others => <>));
       Frontend.Set_Source_Directory (Work_Dir);
 
       if Path'Length = 0 then
@@ -422,7 +453,7 @@ package body Coyote_App.History is
                                          Model_Text => To_String (Cur_Model),
                                          Stop_Reason_Text =>
                                            To_String (Turn_Stop)),
-                                    Data    => Replay_Data);
+                                    Data    => Final_Replay_Data);
                                  Frontend.Append_Fork_Action
                                    (UUID   => UUID,
                                     Turn_N => Turns_Rendered,
@@ -434,6 +465,10 @@ package body Coyote_App.History is
                               Turn_Output  := 0;
                               Turn_Context_Known := False;
                               Turn_Output_Known  := False;
+                              Final_Cache_Read :=
+                                (Known => False, Value => 0);
+                              Final_Cache_Input :=
+                                (Known => False, Value => 0);
                               Call_In_Turn  := 0;
                               Turn_Step     := 0;
                               Turn_Stop     := Null_Unbounded_String;
@@ -518,21 +553,28 @@ package body Coyote_App.History is
                                    To_Unbounded_String
                                      (Provider & "/" & Model_Id);
                               end if;
+                              --  Every assistant call replaces the final
+                              --  cache provenance; absent usage must not
+                              --  inherit an earlier step's records.
+                              Final_Cache_Read :=
+                                (Known => False, Value => 0);
+                              Final_Cache_Input :=
+                                (Known => False, Value => 0);
                               --  Capture token usage for context restore.
                               if Usage.Kind /= JSON_Null_Type then
                                  declare
+                                    Recorded : constant LLM.Types.Usage :=
+                                      LLM.Session_Store.Parse_Usage (Usage);
                                     Input_Count   : constant Natural :=
-                                      Get_Integer (Usage, "input")
+                                      Recorded.Input
                                       + (if Provider = "openai" then 0
-                                         else Get_Integer
-                                           (Usage, "cacheRead"))
+                                         else Recorded.Cache_Read)
                                       + (if Provider = "openai" then 0
-                                         else Get_Integer
-                                           (Usage, "cacheWrite"));
+                                         else Recorded.Cache_Write);
                                     Context_Count : constant Natural :=
-                                      Get_Integer (Usage, "contextTokens");
+                                      Recorded.Context_Tokens;
                                     Output_Count  : constant Natural :=
-                                      Get_Integer (Usage, "output");
+                                      Recorded.Output;
                                     --  Context falls back to input plus cache
                                     --  counters.  A value is recorded only when
                                     --  the session supplied every field that
@@ -554,6 +596,11 @@ package body Coyote_App.History is
                                     Output_Recorded  : constant Boolean :=
                                       Usage.Has_Field ("output");
                                  begin
+                                    Final_Cache_Read := Recorded_Count
+                                      (Recorded.Cache_Read_Known,
+                                       Recorded.Cache_Read);
+                                    Final_Cache_Input := Recorded_Count
+                                      (Context_Count > 0, Context_Count);
                                     Turn_Context :=
                                       (if Context_Count > 0 then Context_Count
                                        else Input_Count);
@@ -750,7 +797,7 @@ package body Coyote_App.History is
                  Ctx_Window       => State.Context_Window,
                  Model_Text       => To_String (Cur_Model),
                  Stop_Reason_Text => To_String (Turn_Stop)),
-            Data    => Replay_Data);
+            Data    => Final_Replay_Data);
          Frontend.Append_Fork_Action
            (UUID => UUID, Turn_N => Turns_Rendered, Step_N => 0);
          Frontend.Complete_Request (Coyote_App.Frontend.Completed);
@@ -761,11 +808,23 @@ package body Coyote_App.History is
          State.Set_Turn_Context_Tokens (Last_Context);
          State.Set_Turn_Tokens (Last_Input, Last_Output);
       end if;
-      State.Set_Context_Tokens
-        (LLM.Compaction.Estimate_Context_Tokens
-           (if Messages.Is_Empty
-            then LLM.Session_Store.Load_Messages (UUID)
-            else Messages));
+      declare
+         Saved_Messages : constant LLM.Types.Message_Vectors.Vector :=
+           (if Messages.Is_Empty then LLM.Session_Store.Load_Messages (UUID)
+            else Messages);
+      begin
+         for Msg of reverse Saved_Messages loop
+            if Msg.Role = LLM.Types.Assistant
+              and then Msg.Stop in LLM.Types.Stop | LLM.Types.Length
+                                   | LLM.Types.Tool_Use
+            then
+               State.Set_Last_Call_Usage (Msg.Tok_Usage);
+               exit;
+            end if;
+         end loop;
+         State.Set_Context_Tokens
+           (LLM.Compaction.Estimate_Context_Tokens (Saved_Messages));
+      end;
       Frontend.Set_Context_Progress
         (Context_Tokens => State.Context_Tokens,
          Context_Window => State.Context_Window);

@@ -852,15 +852,32 @@ package body Coyote_GUI.Conversation_Stack.Testing is
       return "";
    end Footer_Field_Value;
 
-   function Footer_Context_Meter
-     (C : Coyote_GUI.Conversation_Stack.Instance)
-      return Gtk.Progress_Bar.Gtk_Progress_Bar
+   --  Locate the meter belonging to the footer field with the given caption.
+   --  Caption lookup keeps the context and cache meters distinct when only
+   --  one of them is present.
+   function Footer_Meter_With_Caption
+     (C       : Coyote_GUI.Conversation_Stack.Instance;
+      Caption : String) return Gtk.Progress_Bar.Gtk_Progress_Bar
    is
+      Cell : Gtk.Widget.Gtk_Widget;
    begin
       if C.Footer_Fields = null then
          return null;
       end if;
-      return Find_Progress_Bar (Gtk.Widget.Gtk_Widget (C.Footer_Fields));
+      for Index in 1 .. Footer_Field_Count (C) loop
+         if Footer_Field_Caption (C, Index) = Caption & ":" then
+            Cell := Field_Cell (C, Index);
+            return Find_Progress_Bar (Cell);
+         end if;
+      end loop;
+      return null;
+   end Footer_Meter_With_Caption;
+
+   function Footer_Context_Meter
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Progress_Bar.Gtk_Progress_Bar is
+   begin
+      return Footer_Meter_With_Caption (C, "Context used");
    end Footer_Context_Meter;
 
    function Footer_Context_Readout
@@ -875,6 +892,26 @@ package body Coyote_GUI.Conversation_Stack.Testing is
       end if;
       return First_Label (Meter.Get_Parent);
    end Footer_Context_Readout;
+
+   function Footer_Cache_Meter
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Progress_Bar.Gtk_Progress_Bar is
+   begin
+      return Footer_Meter_With_Caption (C, "Cache reuse rate");
+   end Footer_Cache_Meter;
+
+   function Footer_Cache_Readout
+     (C : Coyote_GUI.Conversation_Stack.Instance)
+      return Gtk.Label.Gtk_Label
+   is
+      Meter : constant Gtk.Progress_Bar.Gtk_Progress_Bar :=
+        Footer_Cache_Meter (C);
+   begin
+      if Meter = null then
+         return null;
+      end if;
+      return First_Label (Meter.Get_Parent);
+   end Footer_Cache_Readout;
 
    function Footer_Progress_Bar_Count
      (C : Coyote_GUI.Conversation_Stack.Instance) return Natural

@@ -203,6 +203,9 @@ package Coyote_GUI is
       Session_Id        : Ada.Strings.Unbounded.Unbounded_String;
       Tools_Running     : Natural := 0;
       Tools_Done        : Natural := 0;
+      --  Both counts describe the same completed model call, not occupancy.
+      Cache_Read        : Coyote_Turn_Summaries.Count;
+      Last_Call_Input   : Natural := 0;
    end record;
 
    type Update_Kind is

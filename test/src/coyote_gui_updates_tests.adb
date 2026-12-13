@@ -193,7 +193,9 @@ package body Coyote_GUI_Updates_Tests is
          Turn_Cost_Dmil    => Coyote_Turn_Summaries.Measured (0),
          Session_Cost_Dmil => Coyote_Turn_Summaries.Measured (17),
          Model_Text        => To_Unbounded_String ("test/model"),
-         Stop_Reason_Text  => To_Unbounded_String ("endTurn"));
+         Stop_Reason_Text  => To_Unbounded_String ("endTurn"),
+         Cache_Read         => Coyote_Turn_Summaries.Measured (0),
+         Cache_Input_Tokens => Coyote_Turn_Summaries.Measured (500));
       Queue.Enqueue (Input, Wake);
       Queue.Dequeue (Output, Got);
       Assert (Got, "typed footer update must be dequeued");
@@ -203,6 +205,11 @@ package body Coyote_GUI_Updates_Tests is
         (Output.Turn_Summary.Context_Tokens.Known
          and then Output.Turn_Summary.Context_Tokens.Value = 0,
          "a measured zero context count must remain known");
+      Assert
+        (Coyote_Turn_Summaries.Has_Cache_Reuse (Output.Turn_Summary)
+         and then Output.Turn_Summary.Cache_Read.Value = 0
+         and then Output.Turn_Summary.Cache_Input_Tokens.Value = 500,
+         "the historical cache pair must survive the update queue");
       Assert
         (Output.Turn_Summary.Turn_Cost_Dmil.Known
          and then Output.Turn_Summary.Turn_Cost_Dmil.Value = 0,

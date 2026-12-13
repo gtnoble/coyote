@@ -33,7 +33,7 @@ package body LLM_OpenAI_Completions_Tests is
    type Event_Collector is record
       Sequence   : String_Vectors.Vector;
       Last_Stop  : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
-      Usage      : LLM.Types.Usage       := (others => 0);
+      Usage      : LLM.Types.Usage       := (others => <>);
       Last_Error : Unbounded_String;
    end record;
 
@@ -78,7 +78,7 @@ package body LLM_OpenAI_Completions_Tests is
    begin
       Current_Collector.Sequence.Clear;
       Current_Collector.Last_Stop  := LLM.Types.Unknown_Stop;
-      Current_Collector.Usage      := (others => 0);
+      Current_Collector.Usage      := (others => <>);
       Current_Collector.Last_Error := Null_Unbounded_String;
    end Reset_Collector;
 
@@ -369,6 +369,110 @@ package body LLM_OpenAI_Completions_Tests is
       return To_String (Result);
    end Sequence_Image;
 
+   --  ── Cache-read validity probes ────────────────────────────────────────
+
+   function Build_Usage_SSE
+     (Has_Nested    : Boolean := False;
+      Nested        : Natural := 0;
+      Has_Fallback  : Boolean := False;
+      Fallback      : Natural := 0)
+      return String
+   is
+      use GNATCOLL.JSON;
+
+      Finish_Event  : constant JSON_Value := Create_Object;
+      Finish_Choice : constant JSON_Value := Create_Object;
+      Finish_Delta  : constant JSON_Value := Create_Object;
+      Usage         : constant JSON_Value := Create_Object;
+      Details       : constant JSON_Value := Create_Object;
+      Choices       : JSON_Array          := Empty_Array;
+   begin
+      Finish_Choice.Set_Field ("delta", Finish_Delta);
+      Finish_Choice.Set_Field ("finish_reason", "stop");
+      Append (Choices, Finish_Choice);
+      Finish_Event.Set_Field ("choices", Choices);
+      Usage.Set_Field ("prompt_tokens", Integer (500));
+      Usage.Set_Field ("completion_tokens", Integer (50));
+      if Has_Nested then
+         Details.Set_Field ("cached_tokens", Integer (Nested));
+         Usage.Set_Field ("prompt_tokens_details", Details);
+      end if;
+      if Has_Fallback then
+         Usage.Set_Field
+           ("prompt_cache_hit_tokens", Integer (Fallback));
+      end if;
+      Finish_Event.Set_Field ("usage", Usage);
+      return SSE_Record (Finish_Event) & SSE_Record ("[DONE]");
+   end Build_Usage_SSE;
+
+   procedure Run_Cache_Read_Probe
+     (Port           : Positive;
+      Base_Url       : String;
+      SSE_Payload    : String;
+      Expected_Read  : Natural;
+      Expected_Known : Boolean;
+      Detail         : String)
+   is
+      Provider : LLM.Providers.OpenAI_Completions.Provider :=
+        LLM.Providers.OpenAI_Completions.Create
+          (Base_Url => Base_Url, Api_Key => "test-key");
+      Messages : LLM.Types.Message_Vectors.Vector;
+      Content  : LLM.Types.Content_Block_Vectors.Vector;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         pragma Unreferenced (Req);
+      begin
+         Res.Status := 200;
+         Append (Res.Body_Data, SSE_Payload);
+      end Handle_Request;
+
+      Server_Stopped : Boolean := False;
+      Srv            :
+        Test_HTTP_Server.Server
+          (Handler => Handle_Request'Unrestricted_Access);
+   begin
+      Reset_Collector;
+      Content.Append
+        ((Kind => LLM.Types.Text_Block,
+          Text => To_Unbounded_String ("Cache-read probe")));
+      Messages.Append
+        ((Role      => LLM.Types.User,
+          Content   => Content,
+          Tok_Usage =>
+            (others => <>),
+          Stop      => LLM.Types.Unknown_Stop,
+          Timestamp => Null_Unbounded_String));
+      Srv.Bind (Port);
+      Send_With_Retry
+        (P             => Provider,
+         Model_Id      => "test-cache-model",
+         System_Prompt => "Cache test",
+         Messages      => Messages,
+         Tools_Json    => "[]",
+         Max_Tokens    => 64,
+         Handler       => On_Event'Access);
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (Current_Collector.Usage.Input = 500,
+         Detail & ": prompt_tokens should still parse");
+      Assert
+        (Current_Collector.Usage.Cache_Read = Expected_Read,
+         Detail & ": unexpected Cache_Read value");
+      Assert
+        (Current_Collector.Usage.Cache_Read_Known = Expected_Known,
+         Detail & ": unexpected Cache_Read_Known value");
+   exception
+      when others =>
+         if not Server_Stopped then
+            Srv.Stop;
+         end if;
+         raise;
+   end Run_Cache_Read_Probe;
+
    --  ── Test procedures ───────────────────────────────────────────────────
 
    procedure Test_Stream_Text_Response (T : in out Test) is
@@ -455,7 +559,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -676,7 +780,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -689,7 +793,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Assistant_Blocks,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Tool_Use,
           Timestamp => Null_Unbounded_String));
 
@@ -705,7 +809,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.Tool_Result,
           Content   => Tool_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -922,7 +1026,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1031,7 +1135,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1129,7 +1233,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.Compaction_Summary,
           Content   => Summary_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1212,7 +1316,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1332,7 +1436,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1426,7 +1530,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1533,7 +1637,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       Srv.Bind (Port);
@@ -1604,7 +1708,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1695,7 +1799,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1791,7 +1895,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1910,7 +2014,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1936,6 +2040,9 @@ package body LLM_OpenAI_Completions_Tests is
         (Current_Collector.Usage.Cache_Read = 300,
          "Usage.Cache_Read should be 300 from cached_tokens");
       Assert
+        (Current_Collector.Usage.Cache_Read_Known,
+         "A reported nested cached_tokens count should be known");
+      Assert
         (Current_Collector.Usage.Context_Tokens = 500,
          "Context_Tokens should use prompt_tokens without cache double-counting");
    exception
@@ -1945,6 +2052,54 @@ package body LLM_OpenAI_Completions_Tests is
          end if;
          raise;
    end Test_OpenAI_Cached_Tokens_In_Usage;
+
+   procedure Test_OpenAI_Cache_Read_Nested_Zero_Precedence
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+   begin
+      Run_Cache_Read_Probe
+        (Port           => 18_921,
+         Base_Url       => "http://127.0.0.1:18921",
+         SSE_Payload    =>
+           Build_Usage_SSE
+             (Has_Nested   => True,
+              Nested       => 0,
+              Has_Fallback => True,
+              Fallback     => 40),
+         Expected_Read  => 0,
+         Expected_Known => True,
+         Detail         =>
+           "A valid nested explicit zero must override the fallback field");
+   end Test_OpenAI_Cache_Read_Nested_Zero_Precedence;
+
+   procedure Test_OpenAI_Cache_Read_Fallback (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Cache_Read_Probe
+        (Port           => 18_922,
+         Base_Url       => "http://127.0.0.1:18922",
+         SSE_Payload    =>
+           Build_Usage_SSE
+             (Has_Fallback => True, Fallback => 40),
+         Expected_Read  => 40,
+         Expected_Known => True,
+         Detail         => "A valid top-level fallback must be known");
+   end Test_OpenAI_Cache_Read_Fallback;
+
+   procedure Test_OpenAI_Cache_Read_Absent_Unknown (T : in out Test) is
+      pragma Unreferenced (T);
+   begin
+      Run_Cache_Read_Probe
+        (Port           => 18_923,
+         Base_Url       => "http://127.0.0.1:18923",
+         SSE_Payload    => Build_Usage_SSE,
+         Expected_Read  => 0,
+         Expected_Known => False,
+         Detail         =>
+           "An absent cache-read count must remain unknown with positive "
+           & "prompt tokens");
+   end Test_OpenAI_Cache_Read_Absent_Unknown;
 
    --  ── Test_Tool_Result_Image_Serialised ─────────────────────────────────
    --  Verify that a Tool_Result message with a non-empty Media_Type is
@@ -1993,7 +2148,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -2008,7 +2163,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Asst_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Tool_Use,
           Timestamp => Null_Unbounded_String));
 
@@ -2024,7 +2179,7 @@ package body LLM_OpenAI_Completions_Tests is
         ((Role      => LLM.Types.Tool_Result,
           Content   => Result_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -2243,6 +2398,22 @@ package body LLM_OpenAI_Completions_Tests is
            ("LLM.OpenAI_Completions cached_tokens parsed in usage",
             LLM_OpenAI_Completions_Tests.Test_OpenAI_Cached_Tokens_In_Usage'
               Access));
+      Result.Add_Test
+        (LLM_OpenAI_Completions_Caller.Create
+           ("LLM.OpenAI_Completions nested explicit zero overrides fallback",
+            LLM_OpenAI_Completions_Tests
+              .Test_OpenAI_Cache_Read_Nested_Zero_Precedence'
+              Access));
+      Result.Add_Test
+        (LLM_OpenAI_Completions_Caller.Create
+           ("LLM.OpenAI_Completions accepts valid cache-read fallback",
+            LLM_OpenAI_Completions_Tests
+              .Test_OpenAI_Cache_Read_Fallback'Access));
+      Result.Add_Test
+        (LLM_OpenAI_Completions_Caller.Create
+           ("LLM.OpenAI_Completions absent cache-read remains unknown",
+            LLM_OpenAI_Completions_Tests
+              .Test_OpenAI_Cache_Read_Absent_Unknown'Access));
       Result.Add_Test
         (LLM_OpenAI_Completions_Caller.Create
            ("OpenAI tool_result image uses image_url data URI format",

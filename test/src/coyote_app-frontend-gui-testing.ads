@@ -67,6 +67,24 @@ package Coyote_App.Frontend.GUI.Testing is
    function Context_Tooltip_Text
      (F : Coyote_App.Frontend.GUI.Instance) return String;
 
+   --  Cache-reuse meter widgets, text, and tooltip for the selected agent.
+   --  The meter shows the cached share of the last model call's input.
+   function Cache_Reuse_Progress
+     (F : Coyote_App.Frontend.GUI.Instance)
+     return Gtk.Progress_Bar.Gtk_Progress_Bar;
+
+   function Cache_Reuse_Readout
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label;
+
+   function Cache_Reuse_Caption
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label;
+
+   function Cache_Reuse_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
+   function Cache_Reuse_Tooltip_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String;
+
    function Main_Window
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Window.Gtk_Window;
 

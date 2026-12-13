@@ -33,6 +33,22 @@ package Coyote_GUI_Conversation_Stack_Tests is
      (T : in out Test);
    procedure Test_Typed_Footer_Wraps_And_Zooms (T : in out Test);
 
+   --  PCR-169 final Turn summary cache reuse meter.
+   procedure Test_Final_Footer_Renders_Cache_Meter (T : in out Test);
+   procedure Test_Final_Footer_Cache_Meter_Without_Window
+     (T : in out Test);
+   procedure Test_Final_Footer_Cache_Meter_Measured_Zero
+     (T : in out Test);
+   procedure Test_Final_Footer_Cache_Meter_Omitted_Without_Input
+     (T : in out Test);
+   procedure Test_Final_Footer_Cache_Meter_Omitted_Without_Read
+     (T : in out Test);
+   procedure Test_Final_Footer_Cache_Meter_Omitted_For_Zero_Input
+     (T : in out Test);
+   procedure Test_Step_Footer_Omits_Cache_Meter (T : in out Test);
+   procedure Test_Final_Footer_Cache_Meter_Stays_Frozen
+     (T : in out Test);
+
    overriding procedure Set_Up (T : in out Test);
    overriding procedure Tear_Down (T : in out Test);
 

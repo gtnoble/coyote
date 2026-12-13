@@ -612,6 +612,9 @@ package body Coyote_App.Frontend.GUI is
             & " completed, " & Natural_Image (S.Tools_Running) & " running"
           else ""));
       Show_Context (F, Data.Context_Tokens, Data.Context_Window);
+      Coyote_GUI.Footer_Fields.Set_Cache_Reuse
+        (F.Cache_Reuse_Progress, F.Cache_Reuse_Readout,
+         S.Cache_Read.Value, S.Last_Call_Input, S.Cache_Read.Known);
    end Show_Selected_Agent_Status;
 
    procedure Set_Agent_Status
@@ -1062,7 +1065,13 @@ package body Coyote_App.Frontend.GUI is
                        (Get_String (J, "workingDirectory")),
                      Session_Id => To_Unbounded_String (Get_String (J, "sessionId")),
                      Tools_Running => Count ("toolsRunning"),
-                     Tools_Done => Count ("toolsDone"));
+                     Tools_Done => Count ("toolsDone"),
+                     Cache_Read =>
+                       (Known => J.Has_Field ("cacheRead")
+                          and then J.Get ("cacheRead").Kind = JSON_Int_Type
+                          and then Long_Integer'(J.Get ("cacheRead").Get) >= 0,
+                        Value => Count ("cacheRead")),
+                     Last_Call_Input => Count ("lastCallInput"));
                end if;
                Emit := True;
             end;
@@ -1223,6 +1232,8 @@ package body Coyote_App.Frontend.GUI is
                         Context_Tokens   => Read_Count ("contextTokens"),
                         Context_Window   => Read_Count ("contextWindow"),
                         Output_Tokens    => Read_Count ("outputTokens"),
+                        Cache_Read       => Read_Count ("cacheRead"),
+                        Cache_Input_Tokens => Read_Count ("cacheInputTokens"),
                         Turn_Cost_Dmil   => Read_Count ("turnCostDmil"),
                         Session_Cost_Dmil =>
                           Read_Count ("sessionCostDmil"),
@@ -4959,6 +4970,9 @@ package body Coyote_App.Frontend.GUI is
          Attach_Style (F.Context_Caption);
          Attach_Style (F.Context_Readout);
          Attach_Style (F.Context_Progress);
+         Attach_Style (F.Cache_Reuse_Caption);
+         Attach_Style (F.Cache_Reuse_Readout);
+         Attach_Style (F.Cache_Reuse_Progress);
          for Id in Status_Field loop
             Attach_Style (F.Footer_Fields (Id));
             Attach_Style (F.Footer_Captions (Id));
@@ -6013,6 +6027,7 @@ package body Coyote_App.Frontend.GUI is
          use Gtk.Enums;
          Groups, Activity, Models, Session : Gtk.Flow_Box.Gtk_Flow_Box;
          Context_Box : Gtk.Box.Gtk_Box;
+         Cache_Reuse_Box : Gtk.Box.Gtk_Box;
          use Coyote_GUI.Footer_Group;
 
          procedure Add_Group (Group : out Gtk.Flow_Box.Gtk_Flow_Box) is
@@ -6068,6 +6083,11 @@ package body Coyote_App.Frontend.GUI is
             F.Context_Readout);
          F.Context_Caption.Set_Mnemonic_Widget (F.Context_Progress);
          Add_Cell (Activity, Context_Box);
+         Coyote_GUI.Footer_Fields.New_Meter
+           (Cache_Reuse_Box, F.Cache_Reuse_Caption, F.Cache_Reuse_Progress,
+            F.Cache_Reuse_Readout, "Cache reuse rate");
+         F.Cache_Reuse_Caption.Set_Mnemonic_Widget (F.Cache_Reuse_Progress);
+         Add_Cell (Activity, Cache_Reuse_Box);
 
          Add_Group (Models);
          Add_Field (Models, Current_Model, "Current model");

@@ -147,6 +147,128 @@ package body Coyote_App_Frontend_RPC_Tests is
       Value     : Frame;
       Available : Boolean := False;
 
+      Unknown : constant Coyote_Turn_Summaries.Count :=
+        (Known => False, Value => 0);
+
+      function Payload_Text (Item : Frame) return String is
+         Parsed : constant GNATCOLL.JSON.Read_Result :=
+           GNATCOLL.JSON.Read (To_String (Item.Payload_Json));
+      begin
+         if not Parsed.Success
+           or else Parsed.Value.Kind /= GNATCOLL.JSON.JSON_Object_Type
+         then
+            return "";
+         end if;
+         return Coyote_App.Utils.Get_String (Parsed.Value, "text");
+      end Payload_Text;
+
+      procedure Wait_For_Footer (Text : String) is
+      begin
+         for Attempt in 1 .. 100 loop
+            Captured_Frame.Read (Value, Available);
+            exit when Available
+              and then Value.Kind = Event
+              and then Value.Event_Name = Footer
+              and then Payload_Text (Value) = Text;
+            delay 0.01;
+         end loop;
+      end Wait_For_Footer;
+
+      function Payload return GNATCOLL.JSON.JSON_Value is
+         Parsed : constant GNATCOLL.JSON.Read_Result :=
+           GNATCOLL.JSON.Read (To_String (Value.Payload_Json));
+      begin
+         return Parsed.Value;
+      end Payload;
+
+      function Metrics_Object return GNATCOLL.JSON.JSON_Value is
+         Parsed : constant GNATCOLL.JSON.Read_Result :=
+           GNATCOLL.JSON.Read (To_String (Value.Payload_Json));
+      begin
+         return Parsed.Value.Get ("metrics");
+      end Metrics_Object;
+
+      procedure Send_Footer
+        (Text    : String;
+         Kind    : Coyote_App.Frontend.Footer_Kind;
+         Data    : Coyote_Turn_Summaries.Snapshot;
+         Summary : String := "typed summary")
+      is
+      begin
+         Frontend.Append_Turn_Footer
+           (Text    => Text,
+            Kind    => Kind,
+            Summary => Summary,
+            Data    => Data);
+         Wait_For_Footer (Text);
+      end Send_Footer;
+
+      function Footer_Data
+        (Cache_Read, Cache_Input : Coyote_Turn_Summaries.Count)
+        return Coyote_Turn_Summaries.Snapshot
+      is
+      begin
+         return
+           (Available          => True,
+            Context_Tokens     => Coyote_Turn_Summaries.Measured (1_200),
+            Context_Window     => Coyote_Turn_Summaries.Measured (200_000),
+            Output_Tokens      => Unknown,
+            Cache_Read         => Cache_Read,
+            Cache_Input_Tokens => Cache_Input,
+            Turn_Cost_Dmil     => Coyote_Turn_Summaries.Measured (0),
+            Session_Cost_Dmil  => Coyote_Turn_Summaries.Measured (9),
+            Model_Text         => To_Unbounded_String ("test/model"),
+            Stop_Reason_Text   => To_Unbounded_String ("stop"));
+      end Footer_Data;
+
+      procedure Assert_Cache_Pair
+        (Cached : Natural;
+         Input  : Natural;
+         Where  : String)
+      is
+         M : constant GNATCOLL.JSON.JSON_Value := Metrics_Object;
+      begin
+         Assert
+           (Available
+            and then Value.Kind = Event
+            and then Value.Event_Name = Footer,
+            Where & ": footer must reach the RPC service");
+         Assert
+           (M.Kind = GNATCOLL.JSON.JSON_Object_Type,
+            Where & ": metrics must be a JSON object");
+         Assert
+           (M.Has_Field ("cacheRead")
+            and then M.Get ("cacheRead").Kind
+              = GNATCOLL.JSON.JSON_Int_Type
+            and then
+              Coyote_App.Utils.Get_Integer (M, "cacheRead") = Cached,
+            Where & ": cacheRead must be the measured count");
+         Assert
+           (M.Has_Field ("cacheInputTokens")
+            and then M.Get ("cacheInputTokens").Kind
+              = GNATCOLL.JSON.JSON_Int_Type
+            and then
+              Coyote_App.Utils.Get_Integer (M, "cacheInputTokens") = Input,
+            Where & ": cacheInputTokens must be the measured count");
+      end Assert_Cache_Pair;
+
+      procedure Assert_No_Cache_Pair (Where : String) is
+         M : constant GNATCOLL.JSON.JSON_Value := Metrics_Object;
+      begin
+         Assert
+           (Available
+            and then Value.Kind = Event
+            and then Value.Event_Name = Footer,
+            Where & ": footer must reach the RPC service");
+         Assert
+           (M.Kind = GNATCOLL.JSON.JSON_Object_Type,
+            Where & ": metrics must be a JSON object");
+         Assert
+           (not M.Has_Field ("cacheRead")
+            and then not M.Has_Field ("cacheInputTokens"),
+            Where & ": cache pair must be omitted");
+      end Assert_No_Cache_Pair;
+
       function Has_Metrics (Item : Frame) return Boolean is
          Parsed : constant GNATCOLL.JSON.Read_Result :=
            GNATCOLL.JSON.Read (To_String (Item.Payload_Json));
@@ -169,6 +291,8 @@ package body Coyote_App_Frontend_RPC_Tests is
             Context_Tokens    => Coyote_Turn_Summaries.Measured (0),
             Context_Window    => Coyote_Turn_Summaries.Measured (200_000),
             Output_Tokens     => (Known => False, Value => 0),
+            Cache_Read         => (Known => False, Value => 0),
+            Cache_Input_Tokens => (Known => False, Value => 0),
             Turn_Cost_Dmil    => Coyote_Turn_Summaries.Measured (0),
             Session_Cost_Dmil => Coyote_Turn_Summaries.Measured (9),
             Model_Text        => To_Unbounded_String ("test/model"),
@@ -246,6 +370,55 @@ package body Coyote_App_Frontend_RPC_Tests is
             "stop reason text must be serialized in metrics");
       end;
 
+      --  The optional cache pair is emitted only for a final footer when
+      --  both counts are known and the recorded input denominator is
+      --  positive.  A measured zero cache read remains representable.
+      Send_Footer
+        ("cache final nonzero", Coyote_App.Frontend.Final_Footer,
+         Footer_Data (Coyote_Turn_Summaries.Measured (300),
+                      Coyote_Turn_Summaries.Measured (1_200)));
+      Assert_Cache_Pair (300, 1_200, "final nonzero cache pair");
+
+      Send_Footer
+        ("cache final zero read", Coyote_App.Frontend.Final_Footer,
+         Footer_Data (Coyote_Turn_Summaries.Measured (0),
+                      Coyote_Turn_Summaries.Measured (500)));
+      Assert_Cache_Pair (0, 500, "measured zero cache pair");
+
+      --  Step footers never expose the pair even when both values are known.
+      Send_Footer
+        ("cache step", Coyote_App.Frontend.Step_Footer,
+         Footer_Data (Coyote_Turn_Summaries.Measured (300),
+                      Coyote_Turn_Summaries.Measured (1_200)));
+      Assert_No_Cache_Pair ("step footer");
+      Assert
+        (Coyote_App.Utils.Get_String (Payload, "kind") = "step",
+         "step footer kind must be unchanged");
+      Assert
+        (Metrics_Object.Has_Field ("contextTokens")
+         and then
+           Coyote_App.Utils.Get_Integer (Metrics_Object, "contextTokens")
+           = 1_200,
+         "step footer must retain its non-cache metrics");
+
+      --  A half-known pair and a zero denominator are both omitted.
+      Send_Footer
+        ("cache missing input", Coyote_App.Frontend.Final_Footer,
+         Footer_Data (Coyote_Turn_Summaries.Measured (7), Unknown));
+      Assert_No_Cache_Pair ("missing denominator");
+
+      Send_Footer
+        ("cache missing read", Coyote_App.Frontend.Final_Footer,
+         Footer_Data (Unknown,
+                      Coyote_Turn_Summaries.Measured (500)));
+      Assert_No_Cache_Pair ("missing cache read");
+
+      Send_Footer
+        ("cache zero input", Coyote_App.Frontend.Final_Footer,
+         Footer_Data (Coyote_Turn_Summaries.Measured (7),
+                      Coyote_Turn_Summaries.Measured (0)));
+      Assert_No_Cache_Pair ("zero denominator");
+
       --  Legacy producers omit the optional object; no metrics field may
       --  appear and the text/summary/kind payload stays unchanged.
       Frontend.Append_Turn_Footer
@@ -307,7 +480,7 @@ package body Coyote_App_Frontend_RPC_Tests is
             Test_Source_Directory_Is_Forwarded'Access));
       Result.Add_Test
         (Caller.Create
-           ("RPC frontend serializes typed turn-footer metrics",
+           ("RPC frontend serializes typed footer metrics and cache pair",
             Test_Turn_Footer_Metrics_Serialization'Access));
       return Result;
    end Suite;

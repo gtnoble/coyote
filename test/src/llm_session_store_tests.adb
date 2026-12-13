@@ -258,7 +258,7 @@ package body LLM_Session_Store_Tests is
         (Role      => LLM.Types.Compaction_Summary,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Make_Compaction_Summary_Message;
@@ -274,7 +274,7 @@ package body LLM_Session_Store_Tests is
         (Role      => LLM.Types.User,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Make_User_Message;
@@ -293,6 +293,7 @@ package body LLM_Session_Store_Tests is
            (Input       => 11,
             Output      => 7,
             Cache_Read     => 3,
+            Cache_Read_Known => True,
             Cache_Write    => 2,
             Thinking       => 0,
             Context_Tokens => 16),
@@ -336,6 +337,7 @@ package body LLM_Session_Store_Tests is
            (Input       => 20,
             Output      => 5,
             Cache_Read     => 0,
+            Cache_Read_Known => False,
             Cache_Write    => 0,
             Thinking       => 0,
             Context_Tokens => 20),
@@ -363,6 +365,7 @@ package body LLM_Session_Store_Tests is
            (Input       => 6,
             Output      => 4,
             Cache_Read     => 1,
+            Cache_Read_Known => True,
             Cache_Write    => 0,
             Thinking       => 0,
             Context_Tokens => 7),
@@ -386,7 +389,7 @@ package body LLM_Session_Store_Tests is
         (Role      => LLM.Types.Tool_Result,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Make_Tool_Result;
@@ -965,12 +968,13 @@ package body LLM_Session_Store_Tests is
               (Text  => "Usage persists",
                Stop  => LLM.Types.Stop,
                Usage =>
-                 (Input       => 31,
-                  Output      => 17,
-                  Cache_Read     => 5,
-                  Cache_Write    => 2,
-                  Thinking       => 0,
-                  Context_Tokens => 36)));
+                 (Input            => 31,
+                  Output           => 17,
+                  Cache_Read       => 5,
+                  Cache_Read_Known => True,
+                  Cache_Write      => 2,
+                  Thinking         => 0,
+                  Context_Tokens   => 36)));
 
          Messages := LLM.Session_Store.Load_Messages (Session_Id);
 
@@ -987,6 +991,9 @@ package body LLM_Session_Store_Tests is
          Assert
            (Messages.Element (0).Tok_Usage.Context_Tokens = 36,
             "Assistant context-token usage should persist");
+         Assert
+           (Messages.Element (0).Tok_Usage.Cache_Read_Known,
+            "A persisted cache-read-known flag should round-trip");
       end;
 
       Restore_Env ("HOME", Home_Was_Set, Old_Home);
@@ -997,6 +1004,124 @@ package body LLM_Session_Store_Tests is
          Cleanup_Test_Root;
          raise;
    end Test_Assistant_Usage_And_Stop_Reason_Persist;
+
+   procedure Test_Cache_Read_Known_Persist_And_Legacy_Inference
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String  :=
+        Ada.Environment_Variables.Value ("HOME", "");
+   begin
+      Prepare_Test_Home;
+      declare
+         Session_Id : constant String :=
+           LLM.Session_Store.Create_Session (Source_Cwd);
+         Path       : constant String :=
+           LLM.Session_Store.Session_File_Path (Session_Id);
+         Messages   : LLM.Types.Message_Vectors.Vector;
+         File       : Ada.Text_IO.File_Type;
+      begin
+         LLM.Session_Store.Append_Message
+           (Session_Id, Make_Assistant_With_Usage
+              (Text  => "explicit false",
+               Stop  => LLM.Types.Stop,
+               Usage =>
+                 (Input            => 1,
+                  Output           => 1,
+                  Cache_Read       => 9,
+                  Cache_Read_Known => False,
+                  Cache_Write      => 0,
+                  Thinking         => 0,
+                  Context_Tokens   => 2)));
+         LLM.Session_Store.Append_Message
+           (Session_Id, Make_Assistant_With_Usage
+              (Text  => "explicit true zero",
+               Stop  => LLM.Types.Stop,
+               Usage =>
+                 (Input            => 1,
+                  Output           => 1,
+                  Cache_Read       => 0,
+                  Cache_Read_Known => True,
+                  Cache_Write      => 0,
+                  Thinking         => 0,
+                  Context_Tokens   => 2)));
+
+         --  Legacy records carry no cacheReadKnown flag.  A positive count is
+         --  provably known; a legacy zero is indistinguishable from absent
+         --  and must remain unknown.
+         Ada.Text_IO.Open (File, Ada.Text_IO.Append_File, Path);
+         Ada.Text_IO.Put_Line
+           (File,
+            "{""role"":""assistant"",""content"":[{""type"":""text"""
+            & ",""text"":""legacy positive""}],""usage"":{""input"":1"
+            & ",""output"":1,""cacheRead"":4,""cacheWrite"":0}"
+            & ",""stopReason"":""stop""}");
+         Ada.Text_IO.Put_Line
+           (File,
+            "{""role"":""assistant"",""content"":[{""type"":""text"""
+            & ",""text"":""legacy zero""}],""usage"":{""input"":1"
+            & ",""output"":1,""cacheRead"":0,""cacheWrite"":0}"
+            & ",""stopReason"":""stop""}");
+         Ada.Text_IO.Put_Line
+           (File, "{""role"":""assistant"",""usage"":{""cacheReadKnown"":true},"
+            & """stopReason"":""stop""}");
+         Ada.Text_IO.Put_Line
+           (File, "{""role"":""assistant"",""usage"":{""cacheRead"":-1,"
+            & """cacheReadKnown"":true},""stopReason"":""stop""}");
+         Ada.Text_IO.Put_Line
+           (File, "{""role"":""assistant"",""usage"":{""cacheRead"":5,"
+            & """cacheReadKnown"":""true""},""stopReason"":""stop""}");
+         Ada.Text_IO.Close (File);
+
+         Messages := LLM.Session_Store.Load_Messages (Session_Id);
+         Assert
+           (Messages.Length = 7, "Seven assistant records should load");
+         Assert
+           (Messages.Element (0).Tok_Usage.Cache_Read = 9
+            and then not Messages.Element (0).Tok_Usage.Cache_Read_Known,
+            "An explicit false flag must override a positive legacy count");
+         Assert
+           (Messages.Element (1).Tok_Usage.Cache_Read = 0
+            and then Messages.Element (1).Tok_Usage.Cache_Read_Known,
+            "An explicit true flag must preserve a known zero");
+         Assert
+           (Messages.Element (2).Tok_Usage.Cache_Read = 4
+            and then Messages.Element (2).Tok_Usage.Cache_Read_Known,
+            "Legacy positive cacheRead should infer a known count");
+         Assert
+           (Messages.Element (3).Tok_Usage.Cache_Read = 0
+            and then not Messages.Element (3).Tok_Usage.Cache_Read_Known,
+            "Legacy zero cacheRead must not infer a known count");
+         for I in 4 .. 6 loop
+            Assert
+              (not Messages.Element (I).Tok_Usage.Cache_Read_Known,
+               "Missing or invalid cache telemetry must not become known");
+         end loop;
+         Assert
+           (Contains (Read_File (Path), """cacheReadKnown"":false"),
+            "New assistant JSON should persist cacheReadKnown as a boolean");
+         Assert
+           (Contains (Read_File (Path), """cacheReadKnown"":true"),
+            "New assistant JSON should persist a true cacheReadKnown");
+      exception
+         when others =>
+            if Ada.Text_IO.Is_Open (File) then
+               Ada.Text_IO.Close (File);
+            end if;
+            raise;
+      end;
+
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Root;
+   exception
+      when others =>
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Root;
+         raise;
+   end Test_Cache_Read_Known_Persist_And_Legacy_Inference;
 
    procedure Test_New_Assistant_JSON_Omits_Legacy_Format_Metadata
      (T : in out Test)
@@ -1494,7 +1619,7 @@ package body LLM_Session_Store_Tests is
            (Role      => LLM.Types.Tool_Result,
             Content   => Content,
             Tok_Usage =>
-              (others => 0),
+              (others => <>),
             Stop      => LLM.Types.Unknown_Stop,
             Timestamp => Null_Unbounded_String);
 
@@ -1561,7 +1686,7 @@ package body LLM_Session_Store_Tests is
            (Role      => LLM.Types.Assistant,
             Content   => Content,
             Tok_Usage =>
-              (others => 0),
+              (others => <>),
             Stop      => LLM.Types.Tool_Use,
             Timestamp => Null_Unbounded_String);
 
@@ -2408,6 +2533,12 @@ package body LLM_Session_Store_Tests is
            ("LLM.Session_Store persists assistant usage and stop reason",
             LLM_Session_Store_Tests
               .Test_Assistant_Usage_And_Stop_Reason_Persist'
+              Access));
+      Result.Add_Test
+        (LLM_Session_Store_Caller.Create
+           ("LLM.Session_Store persists cacheReadKnown and infers legacy",
+            LLM_Session_Store_Tests
+              .Test_Cache_Read_Known_Persist_And_Legacy_Inference'
               Access));
       Result.Add_Test
         (LLM_Session_Store_Caller.Create

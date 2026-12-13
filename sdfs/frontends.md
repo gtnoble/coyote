@@ -3511,3 +3511,28 @@ With the old count and the new cleanup, the isolated Xvfb test reported the
 expected assertion failure without timing out. With the corrected count, the
 isolated test and the full Xvfb AUnit suite passed (1,223/1,223). The GTK
 interaction suite (9/9) and its runner containment self-test also passed.
+
+## 2026-12-13 — Cache reuse rate status meter (PCR-169)
+
+The activity group places the native `Cache reuse rate` meter next to
+`Context used`. It shows the selected agent's latest completed model call,
+including tool-use stops, using cached prefix reads divided by that call's
+normalized input. The bar shares the context meter layout but not its data.
+The typed status snapshot and worker RPC carry the measurement per agent.
+Resumed sessions restore it when possible; a reset or missing telemetry
+shows `Unavailable`, distinct from a reported `0%`.
+
+Development application and test builds, full Xvfb AUnit (1,244/1,244),
+GTK interactions (9/9), runner containment, and Help checks passed.
+
+## 2026-12-13 — Final Turn summary cache meter (PCR-170)
+
+The GTK final Turn summary uses the same native `Cache reuse rate` meter
+as the live status bar, but freezes the final model call's counts. The typed
+snapshot and optional worker footer metrics carry both counts. A confirmed
+zero remains visible and a missing or invalid measurement is omitted. The
+meter does not need the model context limit. Step and Plain summaries are
+unchanged.
+
+Development builds, full Xvfb AUnit (1,254/1,254), GTK interactions (9/9),
+runner containment, and Help checks passed.

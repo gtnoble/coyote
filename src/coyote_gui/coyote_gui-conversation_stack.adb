@@ -2342,6 +2342,24 @@ package body Coyote_GUI.Conversation_Stack is
          Apply_Style (Readout);
          Coyote_GUI.Footer_Group.Add_Cell (C.Footer_Fields, Cell);
       end Add_Context_Meter;
+
+      procedure Add_Cache_Meter is
+         Cell    : Gtk.Box.Gtk_Box;
+         Caption : Gtk.Label.Gtk_Label;
+         Readout : Gtk.Label.Gtk_Label;
+         Meter   : Gtk.Progress_Bar.Gtk_Progress_Bar;
+      begin
+         Coyote_GUI.Footer_Fields.New_Meter
+           (Cell, Caption, Meter, Readout, "Cache reuse rate");
+         Coyote_GUI.Footer_Fields.Set_Cache_Reuse
+           (Meter, Readout, Data.Cache_Read.Value,
+            Data.Cache_Input_Tokens.Value, Known => True,
+            Call_Description => "the final model call of this turn");
+         Apply_Style (Caption);
+         Apply_Style (Meter);
+         Apply_Style (Readout);
+         Coyote_GUI.Footer_Group.Add_Cell (C.Footer_Fields, Cell);
+      end Add_Cache_Meter;
    begin
       if not C.Has_Exchange then
          return;
@@ -2382,6 +2400,11 @@ package body Coyote_GUI.Conversation_Stack is
                  ("Context used",
                   Format_SI_Count (Data.Context_Tokens.Value) & " tokens");
             end if;
+         end if;
+         if Kind = Coyote_GUI.Final_Footer
+           and then Coyote_Turn_Summaries.Has_Cache_Reuse (Data)
+         then
+            Add_Cache_Meter;
          end if;
          if Data.Output_Tokens.Known then
             Add_Field

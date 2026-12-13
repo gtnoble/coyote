@@ -7,6 +7,7 @@ package LLM_Anthropic_Messages_Tests is
    type Test is new AUnit.Test_Fixtures.Test_Fixture with null record;
 
    procedure Test_Stream_Thinking_And_Text_Response (T : in out Test);
+   procedure Test_Anthropic_Cache_Read_Known (T : in out Test);
    procedure Test_Request_Headers (T : in out Test);
    procedure Test_Thinking_Budget_Injection (T : in out Test);
    procedure Test_Compaction_Summary_Encodes_As_User_Anthropic

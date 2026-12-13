@@ -89,7 +89,7 @@ package body LLM_Types_Tests is
         (Role      => Compaction_Summary,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => Unknown_Stop,
          Timestamp => To_Unbounded_String ("2026-05-02T12:00:00Z"));
 
@@ -107,23 +107,33 @@ package body LLM_Types_Tests is
       Left  : constant Usage :=
         (Input          => 10,
          Output         => 20,
-         Cache_Read     => 3,
-         Cache_Write    => 4,
-         Thinking       => 0,
-         Context_Tokens => 13);
+         Cache_Read       => 3,
+         Cache_Read_Known => True,
+         Cache_Write      => 4,
+         Thinking         => 0,
+         Context_Tokens   => 13);
       Right : constant Usage :=
-        (Input       => 1,
-         Output      => 2,
-         Cache_Read     => 30,
-         Cache_Write    => 40,
-         Thinking       => 0,
-         Context_Tokens => 37);
+        (Input            => 1,
+         Output           => 2,
+         Cache_Read       => 30,
+         Cache_Read_Known => False,
+         Cache_Write      => 40,
+         Thinking         => 0,
+         Context_Tokens   => 37);
       Sum   : constant Usage := Left + Right;
+      Known_Sum : constant Usage :=
+        Left + Left;
    begin
       Assert (Sum.Input = 11, "Input counts should add");
       Assert (Sum.Output = 22, "Output counts should add");
       Assert (Sum.Cache_Read = 33, "Cache_Read counts should add");
       Assert (Sum.Cache_Write = 44, "Cache_Write counts should add");
+      Assert
+        (not Sum.Cache_Read_Known,
+         "A sum is cache-read known only when every operand is known");
+      Assert
+        (Known_Sum.Cache_Read_Known,
+         "Known cache-read counts should remain known when summed");
    end Test_Usage_Addition;
 
    procedure Test_Message_Vectors (T : in out Test) is
@@ -149,6 +159,7 @@ package body LLM_Types_Tests is
            (Input          => 1,
             Output         => 0,
             Cache_Read     => 0,
+            Cache_Read_Known => False,
             Cache_Write    => 0,
             Thinking       => 0,
             Context_Tokens => 1),
@@ -161,6 +172,7 @@ package body LLM_Types_Tests is
            (Input       => 4,
             Output      => 7,
             Cache_Read     => 0,
+            Cache_Read_Known => False,
             Cache_Write    => 0,
             Thinking       => 0,
             Context_Tokens => 4),

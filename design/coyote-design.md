@@ -1,8 +1,8 @@
 # coyote Design Description (SDD-CORE)
 
 **Component:** coyote (core agent executable and shared libraries)
-**Version:** 1.70
-**Date:** 2026-12-06
+**Version:** 1.72
+**Date:** 2026-12-13
 
 **Status:** PCR-114 former-C evidence retained; PCR-116 and PCR-117 qualification results historical; PCR-118 ownership verified; PCR-119 native qualification verified; PCR-120/121 development builds and recorded tests verified; DEM-060 desktop qualification pending; PCR-133 direct Canvas editing and PCR-134 finger editing developer-tested; PCR-135 live Eraser developer-tested; physical-device and performance qualification pending.
 **Requirements:** `requirements/coyote-requirements.md` (SRS-CORE)
@@ -87,6 +87,35 @@ their JSONL shape are unchanged. RPC footers gain only an optional `metrics`
 object; the legacy `text`, `summary`, and `kind` fields, and legacy producers
 that omit `metrics`, remain valid. This is an implementation record; no
 verification, qualification, parity, or acceptance claim is made.
+
+**Cache reuse status meter amendment (2026-12-13):** The selected-agent status
+group now carries a `Cache reuse rate` meter next to `Context used`.
+`Status_Snapshot` optionally carries the latest qualifying completed call's
+cache-read count and normalized prompt input; the RPC status encoding emits
+`cacheRead` and `lastCallInput` together only when the count is explicitly
+known. The meter reports cached prefix reads against that call's normalized
+prompt total, excludes cache writes as reuse, and shows `Unavailable` for
+unknown counts, zero prompt totals, new sessions, and legacy records without a
+recoverable normalized total. Sections 5.2, 5.31, 5.32, 5.34, and 5.38 and
+§4.1 unit inventory record the behavior. This is a developer documentation
+record; no verification, qualification, parity, or acceptance claim is made.
+
+**Cache reuse Turn-summary amendment (2026-12-13):** In addition to the
+selected-agent status meter, the GTK final `Turn summary` carries a
+`Cache reuse rate` meter beside `Context used`; Step summaries do not.
+`Coyote_Turn_Summaries.Snapshot` may carry the final model call's cached-read
+count and normalized recorded input total; the optional RPC footer `metrics`
+object encodes them as `cacheRead` and `cacheInputTokens` as a valid pair. The
+meter shows the frozen fraction of cached prefix reads over that recorded
+input, needs no model context-window limit, shows a measured zero read, and
+omits the field when the pair is absent or invalid or the recorded input is
+zero. New and legacy replay render the meter when their recorded values are
+valid. Plain output is unchanged. The summary uses the existing session
+usage fields `cacheRead`, `cacheReadKnown`, and `contextTokens`; it adds no
+JSONL fields. Sections 5.2, 5.31, 5.32, 5.34, and 5.38 and the §4.1 unit
+inventory record the behavior.
+This is a developer documentation record; no verification, qualification,
+parity, or acceptance claim is made.
 
 **Native-math port (PCR-125):** SRS-MATH v1.0 and D01–D15 remain authoritative; this design does not change their scope. The coordinator-owned report §11, “Current implementation and qualification reconciliation — 2026-11-06”, is the current checkpoint; §10 and earlier sections are historical. Runtime Pango shaping and Unicode fallback are available, but system font-family resolution remains unpinned. Current evidence is recorded, not freshly reverified: 2,930 coverage rows comprise 2,929 partial, one approved deviation, zero qualified and zero missing; this source crosswalk does not show all behaviors complete. Recorded image comparison is 28/29 with `utilde-long` 0.9851 against the unchanged 0.99 threshold. Inline formulas still render through the GTK-main-task path; do not infer off-thread inline painting. Cooperative polling does not preempt native C calls or guarantee queue-inclusive 250 ms completion; the 50 ms representative warm p95 and separate 50 ms GTK work-slice targets remain open. The shared 64 MiB `Math_Raster_Budget` accounts for retained leases, not whole-job 256 MiB or process-wide memory. Full width/origin/options equivalence, complete-corpus readiness and human visual/accessibility acceptance remain open. No acceptance is implied.
 
@@ -500,7 +529,7 @@ not wait for the complete user turn.
 | `Coyote_GUI.Prompt_Queue` | Protected GTK→agent queue | `src/coyote_gui/coyote_gui-prompt_queue.ads/.adb` |
 | `Coyote_GUI.Conversation_Stack` | Native GTK exchange and step-frame host, update routing, Markdown response lifecycle, local-image request context, tool cards, and reset handling | `src/coyote_gui/coyote_gui-conversation_stack.ads/.adb` |
 | `Coyote_GUI.Footer_Group` | Internal GTK height-for-width helper; packs natural-width groups or whole fields in reading order and wraps when the next cell does not fit | `src/coyote_gui/coyote_gui-footer_group.ads/.adb` |
-| `Coyote_GUI.Footer_Fields` | Shared GTK caption/value and context-meter cells for the status footer and transcript summaries; native meter when used tokens and a positive limit are known | `src/coyote_gui/coyote_gui-footer_fields.ads/.adb` |
+| `Coyote_GUI.Footer_Fields` | Shared GTK caption/value and context-meter cells for the status footer and transcript summaries, the status `Cache reuse rate` meter, and the final-Turn-summary cache-reuse meter; a context meter appears when used tokens and a positive limit are known, status cache reuse is measured for a known cached count and positive normalized prompt total, and the final Turn summary measures its frozen recorded pair | `src/coyote_gui/coyote_gui-footer_fields.ads/.adb` |
 | `Coyote_GUI.Response_Table` | Private adaptive GTK realization of native GFM response tables; local horizontal overflow and complete-grid Canvas capture | `src/coyote_gui/coyote_gui-response_table.ads/.adb` |
 | `Coyote_GUI.Text_Safety` | Conversation layout, NUL-safe UTF-8 streaming, fresh-iterator appends and boundary task ownership | `src/coyote_gui/coyote_gui-text_safety.ads/.adb` |
 | `Coyote_GUI.Transcript_Text_View` | Private GTK text view that follows the viewport width and updates its height after rewrapping | `src/coyote_gui/coyote_gui-transcript_text_view.ads/.adb` |
@@ -1058,15 +1087,16 @@ to any window or dialog.
 **Status publication:** `Coyote_App.Dispatch.Publish_Status` builds one
 `Coyote_GUI.Status_Snapshot` from `App_State` (current model, thinking level,
 sandbox profile, working directory, session identifier, tools completed and
-tools running) and calls `Set_Status_Snapshot` with the lifecycle word
-instead of the former string-only `Set_Status`. The dispatch site also passes
-the same text through `Format_Status` as `Plain_Text`; the base frontend's
-`Set_Status_Snapshot` default ignores the typed payload and dispatches that
-line to the concrete `Set_Status`, so Plain output is unchanged. GUI status
-therefore reaches the frontend as typed per-agent state, while context
-occupancy continues to arrive separately as `Set_Context_Progress` from
-`Context_Update_Event`. `Set_Status` remains the primitive for notices that
-carry no snapshot.
+tools running, and the latest qualifying call's known cache-read count and
+normalized prompt input) and calls `Set_Status_Snapshot` with the lifecycle
+word instead of the former string-only `Set_Status`. The dispatch site also
+passes the same text through `Format_Status` as `Plain_Text`; the base
+frontend's `Set_Status_Snapshot` default ignores the typed payload and
+dispatches that line to the concrete `Set_Status`, so Plain output is
+unchanged. GUI status therefore reaches the frontend as typed per-agent
+state, while context occupancy continues to arrive separately as
+`Set_Context_Progress` from `Context_Update_Event`. `Set_Status` remains the
+primitive for notices that carry no snapshot.
 
 **Tool-batch boundaries:** After the last tool result in a `toolUse` batch, the
 GUI step is finalized. Successful batches receive `Append_Turn_Footer` and
@@ -1081,12 +1111,18 @@ summary. Live dispatch marks a count measured only when the corresponding
 `App_State` value is positive, because `App_State` cannot distinguish an
 observed zero from its default; a zero therefore remains unknown. Step
 footers report session cost as unknown because it is refreshed only at the
-final footer. The RPC frontend adds an optional `metrics` object when typed
-data is available: known counts (`contextTokens`, `contextWindow`,
-`outputTokens`, `turnCostDmil`, and `sessionCostDmil`), including measured
-zeros, are emitted; unknown counts are omitted; `modelText` and
-`stopReasonText` are included. No `metrics` object is emitted for unavailable
-data, so legacy `text`/`summary`/`kind` payloads and consumers are unchanged.
+final footer. For the final turn only, the snapshot may also carry the final
+model call's cached prefix-read count and normalized recorded input total,
+and the RPC footer `metrics` object encodes them as `cacheRead` and
+`cacheInputTokens`. They travel as a valid pair, so a measured zero read is
+representable and an absent or invalid pair is omitted. The RPC frontend adds
+an optional `metrics` object when typed data is available: known counts
+(`contextTokens`, `contextWindow`, `outputTokens`, `turnCostDmil`, and
+`sessionCostDmil`), including measured zeros, are emitted; unknown counts are
+omitted; `modelText` and `stopReasonText` are included. No `metrics` object
+is emitted for unavailable data, so legacy `text`/`summary`/`kind` payloads
+and consumers are unchanged. These optional fields add no record kind or
+required session field and do not change the JSONL schema.
 
 ---
 
@@ -2691,9 +2727,14 @@ recorded zero stays known while an absent field stays unknown. The typed GUI
 summary leaves context-window, turn-cost, and session-cost counts unknown
 instead of borrowing current live state; it therefore renders a context
 count only when the session recorded one and never substitutes the current
-model limit. The legacy display and summary strings are still produced for
-frontends that consume formatted text. No session field is added or
-reinterpreted.
+model limit. Cache-read and normalized-input counts are recovered from
+recorded usage when valid, so new and legacy replays render the cache meter
+under the same rule; absent or invalid values leave it unknown. The legacy
+display and summary strings are still produced for frontends that consume
+formatted text. Replay and resume share the saved usage decoder. A valid
+recorded cache read is known when `cacheReadKnown` is true, or when the
+read count is positive and the marker is absent. A malformed marker or
+count does not establish a cache-read measurement.
 
 ---
 
@@ -2733,9 +2774,14 @@ points > 255 cannot appear as character literals.
 - `Format_Model_Picker_Count (Visible, Filtered) → String` — status text for
   the Change Model filter label (`N models` unfiltered, `N matches` filtered).
 - `Format_SI_Count (N : Natural) → String` — abbreviates a token count for the
-  status `Context used` meter (`950`, `24.3k`, `400k`).
+  status and summary `Context used` meters and the status and
+  final-turn-summary `Cache reuse rate` meters (`950`, `24.3k`, `400k`).
 - `Context_Percentage (Context_Tokens, Context_Window : Natural) → Natural` —
-  truncated prompt-occupancy percentage, returning 0 when either operand is 0.
+  truncated percentage used by the context and cache-reuse meters, returning 0
+  when either operand is 0. The status cache-reuse caller supplies the
+  qualifying call's normalized prompt total, and the final-Turn-summary caller
+  supplies its recorded input total, as the second operand; no model context
+  limit is consulted.
   The multiplication runs in 64-bit arithmetic so a large history estimate
   cannot overflow; a value beyond `Natural'Last` saturates there. The function
   itself does not cap at 100, so the meter text can report more than 100% for
@@ -2809,6 +2855,19 @@ startup and is the sole GTK conversation presentation (see §5.15).
     fraction when the context limit is unknown. The status bar and transcript
     summaries share `Coyote_GUI.Footer_Fields` for cell construction and meter
     sizing.
+    The `Cache reuse rate` meter sits next to `Context used` and uses the same
+    overlay and natural-width policy. It reports the selected agent's latest
+    completed call with a normal, length, or tool-use stop: provider-reported
+    cached prefix reads over that call's provider-normalized prompt token
+    total. Cache writes are not counted as reuse. It shows SI-abbreviated
+    cached and input token counts with the percentage, fills from
+    `min(cached, prompt) / prompt`, and exposes the exact counts in its
+    tooltip. It shows `Unavailable` with an empty fraction when the call has
+    no explicit cache-read count or a zero normalized total; an explicit zero
+    read with a positive total is a measurable zero. A legacy record without
+    the known marker recovers a positive read only when a normalized total is
+    also present. Resume seeds both values from the latest qualifying
+    assistant message, while new and reset sessions show `Unavailable`.
   - **Model and settings** carries the selected agent's `Current model` and
     `Thinking`, the coordinator-global `Subagent model` and `Subagent
     thinking`, and `Sandbox`. The subagent fields describe a new launch and
@@ -2818,28 +2877,38 @@ startup and is the sole GTK conversation presentation (see §5.15).
   - **Turn and step summaries** appear after a completed exchange or step as
     a wrapped `Coyote_GUI.Footer_Group` of labeled fields, using the same
     `Coyote_GUI.Footer_Fields` cells as the status bar. With a typed
-    snapshot, only populated values are shown among `Context used`,
-    `Output`, `Turn cost`, `Session cost`, `Model`, and `Stop reason`.
+    snapshot, only populated values are shown among `Context used`, `Output`,
+    `Turn cost`, `Session cost`, `Model`, and `Stop reason`; the final turn
+    may also show `Cache reuse rate`.
     `Context used` is a native `Gtk.Progress_Bar` only when both a
     used-token count and a positive context limit are known; with a known
     count and no limit it is text only, and with no count the field is
-    absent. A replayed summary uses session-recorded counters and never
-    substitutes the current limit. When typed data is unavailable, the
-    previous formatted summary label remains the fallback.
+    absent. For the final turn only, `Cache reuse rate` appears as a native
+    meter beside `Context used` when the snapshot has a known cached-read
+    count and a positive normalized recorded input total. It shows the frozen
+    cached-read share of that input, with SI counts and the truncated
+    percentage, needs no model context limit, and renders a measured zero.
+    An absent or invalid pair, or a zero input total, omits the field. Step
+    summaries do not show it. A replayed summary uses session-recorded
+    counters, never substitutes the current limit, and renders the cache
+    meter when the recorded pair is valid. When typed data is unavailable,
+    the previous formatted summary label remains the fallback.
 
   Context and status updates are typed `Coyote_GUI.Update` values applied only
   by the GTK main-task drain; the conversation footer remains independent.
   `Set_Status_Snapshot` replaces the typed model/thinking/sandbox/cwd/session/
-  tool snapshot for one runtime agent, and `Set_Context_Progress` remains a
-  separate update. The latest status message, tool counts,
-  and context occupancy are cached per runtime agent and are not built
-  from retained conversation history, so replay and clear cannot overwrite
-  them with historical status text; session resume still emits one fresh
-  context update for the restored session. The selected agent's cache is
-  re-rendered when the agent tree selection changes. This makes the work
-  area, control area, and status area explicit without changing the
-  conversation's expansion policy. The arrangement follows the IRIX guidance
-  for a work area above a control area and a status area along the bottom.
+  tool and cache-reuse snapshot for one runtime agent, and
+  `Set_Context_Progress` remains a separate update. The latest status message,
+  tool counts, context occupancy, and cache-reuse data are cached per runtime
+  agent and are not built from retained conversation history, so replay and
+  clear cannot overwrite them with historical status text; session resume
+  still emits one fresh context update for the restored session and publishes
+  the restored cache-reuse snapshot, while a new or reset session clears it.
+  The selected agent's cache is re-rendered when the agent tree selection
+  changes. This makes the work area, control area, and status area explicit
+  without changing the conversation's expansion policy. The arrangement
+  follows the IRIX guidance for a work area above a control area and a status
+  area along the bottom.
   **Help targeting:** The status container and every footer field carry the
   `coyote-help-status` widget name and a button-press handler, so Click for
   Help resolves to the Status Area topic from anywhere in the footer. The
@@ -3228,17 +3297,22 @@ payload fields appropriate to that kind. `Set_Stats` carries a typed
 and cumulative token/cost totals; `Clear_Stats` carries no payload.
 `Set_Status_Snapshot` carries the one-line lifecycle text plus a typed
 `Status_Snapshot` record of current model, thinking level, sandbox profile,
-working directory, session identifier, and tool completed/running counts;
-context occupancy is deliberately excluded and travels as the separate
+working directory, session identifier, tool completed/running counts, and
+optional cache-reuse data (`Cache_Read` with its known flag and
+`Last_Call_Input`, both from the latest qualifying completed call); context
+occupancy is deliberately excluded and travels as the separate
 `Set_Context_Progress` update carrying `Context_Tokens` and `Context_Window`.
+The RPC frontend encodes the optional status cache pair as `cacheRead` and
+`lastCallInput`, emitted together only when the count is explicitly known.
 `Set_Subagent_Settings_Readout` carries the effective subagent model in
 `Text` and the effective subagent thinking level in `Text2`; either string may
 include an independent ` (Override)` marker when its corresponding runtime
 override is active. `Append_Turn_Footer` carries the legacy formatted `Text`
 and `Text2` summary plus `Turn_Summary`, a presentation-neutral
 `Coyote_Turn_Summaries.Snapshot` whose counts distinguish known values from
-unavailable ones; when the snapshot is unavailable, the conversation renders
-the legacy summary label.
+unavailable ones and may include the final call's cached-read count and
+normalized input total for the `Cache reuse rate` meter; when the snapshot is
+unavailable, the conversation renders the legacy summary label.
 
 ---
 

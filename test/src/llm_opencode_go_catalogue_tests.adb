@@ -188,7 +188,7 @@ package body LLM_OpenCode_Go_Catalogue_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -350,7 +350,7 @@ package body LLM_OpenCode_Go_Catalogue_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 

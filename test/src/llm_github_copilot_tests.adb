@@ -259,7 +259,7 @@ package body LLM_GitHub_Copilot_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       return Messages;
@@ -276,7 +276,7 @@ package body LLM_GitHub_Copilot_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Stop,
           Timestamp => Null_Unbounded_String));
       return Messages;

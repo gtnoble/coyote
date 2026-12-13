@@ -5597,3 +5597,32 @@ are historical, not current-source qualification.
   and injected ENOSPC while draining both pipes.
 - **Status:** implemented in the working tree and developer-verified; no
   installed-binary update, release, or live-provider qualification.
+
+## PCR-169 — Cache reuse rate status meter (2026-12-13)
+
+- **Category:** Requirements, Design, Code, Test.
+- **Priority:** 3 — Routine GUI enhancement.
+- **Change:** Add a selected-agent prefix-cache reuse meter based on the
+  latest completed model call, distinguish unavailable counts from reported
+  zero, and retain that distinction across worker RPC and session resume.
+  Correct normalized uncached billing so cache-heavy Anthropic-wire calls
+  can publish their usage.
+- **Verification:** Development application and test builds; full Xvfb
+  AUnit suite 1,244/1,244; GTK interactions 9/9, runner containment, and
+  Help checks passed. See the frontend and core-agent SDF entries.
+- **Status:** Implemented and developer-verified; no installed-binary
+  update, release, or live-provider qualification.
+
+## PCR-170 — Cache reuse in final Turn summaries (2026-12-13)
+
+- **Category:** Requirements, Design, Code, Test.
+- **Priority:** 3 — Routine GUI enhancement.
+- **Change:** Show a fixed cache reuse meter beside `Context used` in final
+  GTK Turn summaries. Live, worker, and saved summaries use the final model
+  call's normalized input and cache-read counts, or omit the meter when
+  either value is unavailable. Step summaries, Plain, and existing session
+  fields are unchanged.
+- **Verification:** Both development builds, full Xvfb AUnit (1,254/1,254),
+  GTK interactions (9/9), runner containment, and Help checks passed.
+- **Status:** Implemented and developer-verified; no release, installation,
+  or live-provider qualification.

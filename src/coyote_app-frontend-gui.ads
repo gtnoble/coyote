@@ -409,6 +409,9 @@ private
       Context_Readout         : Gtk.Label.Gtk_Label;
       Status_Content_Box      : Gtk.Box.Gtk_Box;
       Context_Progress        : Gtk.Progress_Bar.Gtk_Progress_Bar;
+      Cache_Reuse_Caption     : Gtk.Label.Gtk_Label;
+      Cache_Reuse_Readout     : Gtk.Label.Gtk_Label;
+      Cache_Reuse_Progress    : Gtk.Progress_Bar.Gtk_Progress_Bar;
       Prompt_Box              : Gtk.Box.Gtk_Box;
       Status_Box              : Gtk.Box.Gtk_Box;
       Conversation_Prompt_Sep : Gtk.Separator.Gtk_Separator;

@@ -37,7 +37,7 @@ package body LLM_Anthropic_Messages_Tests is
    type Event_Collector is record
       Sequence          : String_Vectors.Vector;
       Last_Stop         : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
-      Usage             : LLM.Types.Usage       := (others => 0);
+      Usage             : LLM.Types.Usage       := (others => <>);
       Last_Thinking_Sig : Unbounded_String;
       Last_Error        : Unbounded_String;
    end record;
@@ -183,7 +183,7 @@ package body LLM_Anthropic_Messages_Tests is
    begin
       Current_Collector.Sequence.Clear;
       Current_Collector.Last_Stop         := LLM.Types.Unknown_Stop;
-      Current_Collector.Usage             := (others => 0);
+      Current_Collector.Usage             := (others => <>);
       Current_Collector.Last_Thinking_Sig := Null_Unbounded_String;
       Current_Collector.Last_Error        := Null_Unbounded_String;
    end Reset_Collector;
@@ -471,7 +471,7 @@ package body LLM_Anthropic_Messages_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       return Messages;
@@ -490,7 +490,7 @@ package body LLM_Anthropic_Messages_Tests is
         ((Role      => LLM.Types.Compaction_Summary,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       return Messages;
@@ -583,6 +583,10 @@ package body LLM_Anthropic_Messages_Tests is
       Assert
         (Current_Collector.Usage.Context_Tokens = 11,
          "Context_Tokens should include Anthropic cache components");
+      Assert
+        (not Current_Collector.Usage.Cache_Read_Known,
+         "An absent Anthropic cache-read count must remain unknown even with "
+         & "a positive input count");
    exception
       when others =>
          if not Server_Stopped then
@@ -590,6 +594,129 @@ package body LLM_Anthropic_Messages_Tests is
          end if;
          raise;
    end Test_Stream_Thinking_And_Text_Response;
+
+   procedure Test_Anthropic_Cache_Read_Known (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Port     : constant Positive                         := 18_920;
+      Provider : LLM.Providers.Anthropic_Messages.Provider :=
+        LLM.Providers.Anthropic_Messages.Create
+          (Base_Url => "http://127.0.0.1:18920", Api_Key => "test-key");
+      Messages : constant LLM.Types.Message_Vectors.Vector := Build_Messages;
+
+      function Build_Cache_SSE return String is
+         use GNATCOLL.JSON;
+
+         Message_Start     : constant JSON_Value := Create_Object;
+         Message_Value     : constant JSON_Value := Create_Object;
+         Message_Usage     : constant JSON_Value := Create_Object;
+         Block_Start       : constant JSON_Value := Create_Object;
+         Block_Value       : constant JSON_Value := Create_Object;
+         Delta_Event       : constant JSON_Value := Create_Object;
+         Delta_Value       : constant JSON_Value := Create_Object;
+         Block_Stop        : constant JSON_Value := Create_Object;
+         Message_Delta     : constant JSON_Value := Create_Object;
+         Delta_Value_2     : constant JSON_Value := Create_Object;
+         Delta_Usage       : constant JSON_Value := Create_Object;
+         Message_Stop      : constant JSON_Value := Create_Object;
+      begin
+         Message_Start.Set_Field ("type", "message_start");
+         Message_Value.Set_Field ("id", "msg_cache");
+         Message_Value.Set_Field ("type", "message");
+         Message_Value.Set_Field ("role", "assistant");
+         Message_Value.Set_Field ("content", Empty_Array);
+         Message_Usage.Set_Field ("input_tokens", Integer (10));
+         Message_Usage.Set_Field ("output_tokens", Integer (0));
+         Message_Usage.Set_Field ("cache_read_input_tokens", Integer (30));
+         Message_Usage.Set_Field
+           ("cache_creation_input_tokens", Integer (20));
+         Message_Value.Set_Field ("usage", Message_Usage);
+         Message_Start.Set_Field ("message", Message_Value);
+
+         Block_Start.Set_Field ("type", "content_block_start");
+         Block_Start.Set_Field ("index", Integer (0));
+         Block_Value.Set_Field ("type", "text");
+         Block_Start.Set_Field ("content_block", Block_Value);
+
+         Delta_Event.Set_Field ("type", "content_block_delta");
+         Delta_Event.Set_Field ("index", Integer (0));
+         Delta_Value.Set_Field ("type", "text_delta");
+         Delta_Value.Set_Field ("text", "cached");
+         Delta_Event.Set_Field ("delta", Delta_Value);
+
+         Block_Stop.Set_Field ("type", "content_block_stop");
+         Block_Stop.Set_Field ("index", Integer (0));
+
+         Message_Delta.Set_Field ("type", "message_delta");
+         Delta_Value_2.Set_Field ("stop_reason", "end_turn");
+         Message_Delta.Set_Field ("delta", Delta_Value_2);
+         Delta_Usage.Set_Field ("output_tokens", Integer (5));
+         Message_Delta.Set_Field ("usage", Delta_Usage);
+
+         Message_Stop.Set_Field ("type", "message_stop");
+
+         return
+           Event_Record ("message_start", Message_Start)
+           & Event_Record ("content_block_start", Block_Start)
+           & Event_Record ("content_block_delta", Delta_Event)
+           & Event_Record ("content_block_stop", Block_Stop)
+           & Event_Record ("message_delta", Message_Delta)
+           & Event_Record ("message_stop", Message_Stop);
+      end Build_Cache_SSE;
+
+      SSE_Payload : constant String := Build_Cache_SSE;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         pragma Unreferenced (Req);
+      begin
+         Res.Status := 200;
+         Append (Res.Body_Data, SSE_Payload);
+      end Handle_Request;
+
+      Server_Stopped : Boolean := False;
+      Srv            :
+        Test_HTTP_Server.Server
+          (Handler => Handle_Request'Unrestricted_Access);
+   begin
+      Reset_Collector;
+      Srv.Bind (Port);
+      Send_With_Retry
+        (P             => Provider,
+         Model_Id      => "claude-sonnet-4.6",
+         System_Prompt => "Be helpful.",
+         Messages      => Messages,
+         Thinking      => LLM.Providers.Off,
+         Handler       => On_Event'Access);
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (Current_Collector.Usage.Input = 10,
+         "Input token usage should be parsed from message_start");
+      Assert
+        (Current_Collector.Usage.Output = 5,
+         "Output token usage should be parsed from message_delta");
+      Assert
+        (Current_Collector.Usage.Cache_Read = 30,
+         "Anthropic cache_read_input_tokens should populate Cache_Read");
+      Assert
+        (Current_Collector.Usage.Cache_Read_Known,
+         "A reported Anthropic cache-read count should be known");
+      Assert
+        (Current_Collector.Usage.Cache_Write = 20,
+         "Anthropic cache_creation_input_tokens should populate Cache_Write");
+      Assert
+        (Current_Collector.Usage.Context_Tokens = 60,
+         "Anthropic context should sum input plus cache read and write");
+   exception
+      when others =>
+         if not Server_Stopped then
+            Srv.Stop;
+         end if;
+         raise;
+   end Test_Anthropic_Cache_Read_Known;
 
    procedure Test_Request_Headers (T : in out Test) is
       pragma Unreferenced (T);
@@ -1368,7 +1495,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.User,
              Content   => User_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Unknown_Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -1385,7 +1512,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.Assistant,
              Content   => Asst_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -1512,7 +1639,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.User,
              Content   => User_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Unknown_Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -1527,7 +1654,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.Assistant,
              Content   => Asst_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Tool_Use,
              Timestamp => Null_Unbounded_String));
 
@@ -1545,7 +1672,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.Tool_Result,
              Content   => Result_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Unknown_Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -1831,7 +1958,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.User,
              Content   => Content_1,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Unknown_Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -1842,7 +1969,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.User,
              Content   => Content_2,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Unknown_Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -1952,7 +2079,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.User,
              Content   => User_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Unknown_Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -1967,7 +2094,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.Assistant,
              Content   => Asst_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Tool_Use,
              Timestamp => Null_Unbounded_String));
 
@@ -1983,7 +2110,7 @@ package body LLM_Anthropic_Messages_Tests is
            ((Role      => LLM.Types.Tool_Result,
              Content   => Result_Content,
              Tok_Usage =>
-               (others => 0),
+               (others => <>),
              Stop      => LLM.Types.Unknown_Stop,
              Timestamp => Null_Unbounded_String));
 
@@ -2162,6 +2289,11 @@ package body LLM_Anthropic_Messages_Tests is
            ("LLM.Anthropic_Messages streams thinking and text SSE responses",
             LLM_Anthropic_Messages_Tests
               .Test_Stream_Thinking_And_Text_Response'
+              Access));
+      Result.Add_Test
+        (LLM_Anthropic_Messages_Caller.Create
+           ("LLM.Anthropic_Messages records reported cache-read counts",
+            LLM_Anthropic_Messages_Tests.Test_Anthropic_Cache_Read_Known'
               Access));
       Result.Add_Test
         (LLM_Anthropic_Messages_Caller.Create

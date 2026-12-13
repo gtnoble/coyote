@@ -390,7 +390,7 @@ package body Coyote_App_Frontend_GUI_Tests is
            = Pango.Layout.Ellipsize_Middle,
          "the Status value is a selectable single-line ellipsizing label");
       Assert
-        (Flow_Child_Count (Activity) = 3
+        (Flow_Child_Count (Activity) = 4
          and then Flow_Child_Count (Models) = 5
          and then Flow_Child_Count (Session_Group) = 2,
          "each status group packs one direct cell per field");
@@ -399,6 +399,27 @@ package body Coyote_App_Frontend_GUI_Tests is
          and then Context_Text (Frontend) = "Unavailable"
          and then Progress.Get_Tooltip_Text = "Context limit unavailable",
          "context meter starts empty and reports an unavailable limit");
+      Assert
+        (Cache_Reuse_Caption (Frontend).Get_Text = "Cache reuse rate:"
+         and then Cache_Reuse_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse data unavailable"
+         and then Cache_Reuse_Progress (Frontend).Get_Fraction = 0.0
+         and then Cache_Reuse_Caption (Frontend).Get_Visible
+         and then Cache_Reuse_Readout (Frontend).Get_Visible
+         and then Cache_Reuse_Progress (Frontend).Get_Visible,
+         "the cache reuse meter starts unavailable without a measurement");
+      Assert
+        (Gtk.Widget.Is_Ancestor
+           (Gtk.Widget.Gtk_Widget (Cache_Reuse_Progress (Frontend)),
+            Gtk.Widget.Gtk_Widget (Activity))
+         and then Gtk.Widget.Is_Ancestor
+           (Gtk.Widget.Gtk_Widget (Cache_Reuse_Caption (Frontend)),
+            Gtk.Widget.Gtk_Widget (Activity))
+         and then Gtk.Widget.Is_Ancestor
+           (Gtk.Widget.Gtk_Widget (Cache_Reuse_Readout (Frontend)),
+            Gtk.Widget.Gtk_Widget (Activity)),
+         "the cache reuse meter is the fourth activity field");
 
       Assert
         (Outer.Get_Child (3) = Gtk.Widget.Gtk_Widget (Conv_Prompt),
@@ -704,6 +725,12 @@ package body Coyote_App_Frontend_GUI_Tests is
          and then Context_Tooltip_Text (Frontend)
            = "Context limit unavailable",
          "the context meter starts unavailable");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse data unavailable"
+         and then Cache_Reuse_Progress (Frontend).Get_Fraction = 0.0,
+         "the cache reuse meter starts unavailable");
       Assert (Subagent_Model_Text (Frontend) = "Unavailable",
               "the subagent model readout starts unavailable");
 
@@ -718,7 +745,9 @@ package body Coyote_App_Frontend_GUI_Tests is
          & """workingDirectory"":""/work/root"","
          & """sessionId"":""sess-root-1"","
          & """toolsRunning"":2,"
-         & """toolsDone"":7}}");
+         & """toolsDone"":7,"
+         & """cacheRead"":300,"
+         & """lastCallInput"":500}}");
       Apply_Event
         (Frontend, "root", 2, Context_Update,
          "{""contextTokens"":1000,""contextWindow"":100000}");
@@ -743,14 +772,28 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Context_Tooltip_Text (Frontend)
            = "Context used: 1000 of 100000 tokens",
          "the context meter tooltip carries the exact counts");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "300 of 500 input tokens (60%)"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse rate: 300 of 500 input tokens in the last "
+           & "model call"
+         and then abs (Cache_Reuse_Progress (Frontend).Get_Fraction - 0.6)
+           < 1.0e-9,
+         "a measured last-call cache rate reaches the meter exactly");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "300 of 500 input tokens (60%)",
+         "the independent context update leaves the cache rate intact");
 
       --  A later status without a snapshot keeps the typed readout.
       Apply_Event (Frontend, "root", 3, Status, "{""text"":""updated root""}");
       Assert (Status_Text (Frontend) = "updated root",
               "a snapshot-less status still updates the lifecycle text");
       Assert (Current_Model_Text (Frontend) = "test/model-a"
-              and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
-              "the previous snapshot and context survive a text-only status");
+              and then Context_Text (Frontend) = "1k of 100k tokens (1%)"
+              and then Cache_Reuse_Text (Frontend)
+                = "300 of 500 input tokens (60%)",
+              "the previous snapshot, context, and cache rate survive a "
+              & "text-only status");
 
       --  A newly registered worker has no status and no context of its own.
       Apply_Handshake (Frontend, "worker", "root", "worker");
@@ -764,7 +807,8 @@ package body Coyote_App_Frontend_GUI_Tests is
          and then Working_Directory_Text (Frontend) = "Unavailable"
          and then Session_Identifier_Text (Frontend) = "Unavailable"
          and then Tool_Counts_Text (Frontend) = "Unavailable"
-         and then Context_Text (Frontend) = "Unavailable",
+         and then Context_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Text (Frontend) = "Unavailable",
          "a worker without a snapshot renders unavailable readouts");
       Assert (Status_Value (Frontend).Get_Text = "Starting",
               "the Status field starts from the worker fallback");
@@ -782,14 +826,18 @@ package body Coyote_App_Frontend_GUI_Tests is
          & """workingDirectory"":""/work/worker"","
          & """sessionId"":""sess-worker-1"","
          & """toolsRunning"":1,"
-         & """toolsDone"":3}}");
+         & """toolsDone"":3,"
+         & """cacheRead"":150,"
+         & """lastCallInput"":1000}}");
       Apply_Event
         (Frontend, "worker", 2, Context_Update,
          "{""contextTokens"":5000,""contextWindow"":200000}");
       Assert (Status_Text (Frontend) = "updated root",
               "background worker status does not replace selected root");
       Assert (Current_Model_Text (Frontend) = "test/model-a"
-              and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
+              and then Context_Text (Frontend) = "1k of 100k tokens (1%)"
+              and then Cache_Reuse_Text (Frontend)
+                = "300 of 500 input tokens (60%)",
               "background worker readouts do not leak into the root view");
 
       Select_Agent (Frontend, "worker");
@@ -806,6 +854,12 @@ package body Coyote_App_Frontend_GUI_Tests is
               "the worker typed snapshot is shown while it is selected");
       Assert (Context_Text (Frontend) = "5k of 200k tokens (2%)",
               "the worker context usage is isolated from the root");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "150 of 1k input tokens (15%)"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse rate: 150 of 1000 input tokens in the last "
+           & "model call",
+         "the worker cache rate is isolated from the root");
       Assert (Status_Fields_Read_Only (Frontend),
               "footer values are selectable, read-only labels");
 
@@ -818,11 +872,105 @@ package body Coyote_App_Frontend_GUI_Tests is
       Assert (Status_Text (Frontend) = "another root",
               "selecting root restores its latest status");
       Assert (Current_Model_Text (Frontend) = "test/model-a"
-              and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
-              "selecting root restores its typed snapshot and context");
+              and then Context_Text (Frontend) = "1k of 100k tokens (1%)"
+              and then Cache_Reuse_Text (Frontend)
+                = "300 of 500 input tokens (60%)",
+              "selecting root restores its typed snapshot, context, and "
+              & "cache rate");
       Assert
         (Status_Value (Frontend).Get_Text = "Another root",
          "selecting root restores only its latest status message");
+
+      --  A measured zero is a real rate, distinct from unavailable.  The
+      --  RPC nested payload carries both counts as nonnegative integers.
+      Apply_Event
+        (Frontend, "root", 5, Status,
+         "{""text"":""measured zero"",""snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """cacheRead"":0,"
+         & """lastCallInput"":500}}");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "0 of 500 input tokens (0%)"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse rate: 0 of 500 input tokens in the last "
+           & "model call"
+         and then Cache_Reuse_Progress (Frontend).Get_Fraction = 0.0
+         and then Context_Text (Frontend) = "1k of 100k tokens (1%)",
+         "a measured zero cache rate stays available and exact, while the "
+         & "context meter remains independent");
+
+      --  Omitting cacheRead means the RPC peer cannot report a measurement.
+      Apply_Event
+        (Frontend, "root", 6, Status,
+         "{""text"":""no cache data"",""snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """lastCallInput"":500}}");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse data unavailable"
+         and then Cache_Reuse_Progress (Frontend).Get_Fraction = 0.0,
+         "a snapshot without cacheRead reports an unavailable cache rate");
+
+      --  Negative or non-integer counts are not measurements.
+      Apply_Event
+        (Frontend, "root", 7, Status,
+         "{""text"":""negative cache"",""snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """cacheRead"":-1,"
+         & """lastCallInput"":500}}");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse data unavailable",
+         "a negative cacheRead is not treated as a measurement");
+      Apply_Event
+        (Frontend, "root", 8, Status,
+         "{""text"":""text cache"",""snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """cacheRead"":""300"","
+         & """lastCallInput"":500}}");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse data unavailable",
+         "a non-integer cacheRead is not treated as a measurement");
+
+      --  A zero input count cannot define a rate even for a known count.
+      Apply_Event
+        (Frontend, "root", 9, Status,
+         "{""text"":""no input"",""snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """cacheRead"":0,"
+         & """lastCallInput"":0}}");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse data unavailable",
+         "zero last-call input reports an unavailable cache rate");
+
+      --  A present cacheRead without lastCallInput cannot define a rate.
+      Apply_Event
+        (Frontend, "root", 10, Status,
+         "{""text"":""no input field"",""snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """cacheRead"":300}}");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "Unavailable"
+         and then Cache_Reuse_Tooltip_Text (Frontend)
+           = "Cache reuse data unavailable",
+         "a snapshot without lastCallInput reports an unavailable "
+         & "cache rate");
+
+      --  Inconsistent upstream counts remain visible, but cannot overfill.
+      Apply_Event
+        (Frontend, "root", 11, Status,
+         "{""text"":""overreported cache"",""snapshot"":{"
+         & """cacheRead"":900,""lastCallInput"":500}}");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "900 of 500 input tokens (180%)"
+         and then Cache_Reuse_Progress (Frontend).Get_Fraction = 1.0,
+         "the readout matches the reported counts while the fill clamps");
 
       --  The coordinator's subagent default is a global readout: an
       --  override is marked, a plain default is not, and clearing it
@@ -855,10 +1003,21 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Frontend, RPC_Generation (Frontend), "worker", Completed);
       Assert (Status_Text (Frontend) = "completed"
               and then Tool_Counts_Text (Frontend) = "3 completed, 0 running"
-              and then Context_Text (Frontend) = "5k of 200k tokens (2%)",
+              and then Context_Text (Frontend) = "5k of 200k tokens (2%)"
+              and then Cache_Reuse_Text (Frontend)
+                = "150 of 1k input tokens (15%)",
               "terminal status stops showing live tools but keeps readouts");
 
+      Apply_Event
+        (Frontend, "root", 12, Status,
+         "{""text"":""root before reset"",""snapshot"":{"
+         & """currentModel"":""test/model-a"","
+         & """cacheRead"":300,"
+         & """lastCallInput"":500}}");
       Select_Agent (Frontend, "root");
+      Assert
+        (Cache_Reuse_Text (Frontend) = "300 of 500 input tokens (60%)",
+         "the selected root exposes its measured cache rate before reset");
       Reset_Agents_From_Task (Frontend);
       Drain_Events;
       Assert (Status_Text (Frontend) = "ready",
@@ -868,8 +1027,12 @@ package body Coyote_App_Frontend_GUI_Tests is
               and then Registry_Count (Frontend) = 1,
               "reset clears the Status field and reselects the root");
       Assert (Current_Model_Text (Frontend) = "Unavailable"
-              and then Context_Text (Frontend) = "Unavailable",
-              "reset clears the typed snapshot and context readouts");
+              and then Context_Text (Frontend) = "Unavailable"
+              and then Cache_Reuse_Text (Frontend) = "Unavailable"
+              and then Cache_Reuse_Tooltip_Text (Frontend)
+                = "Cache reuse data unavailable"
+              and then Cache_Reuse_Progress (Frontend).Get_Fraction = 0.0,
+              "reset clears the typed snapshot, context, and cache readouts");
 
       Frontend.Request_Shutdown;
       Main_Window (Frontend).Destroy;

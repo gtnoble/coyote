@@ -7,6 +7,7 @@
 --  For revision history, see the project version-control log.
 
 with Ada.Strings.Unbounded;
+with GNATCOLL.JSON;
 with LLM.Types;
 
 package LLM.Session_Store is
@@ -91,6 +92,12 @@ package LLM.Session_Store is
    --  Return the sandbox profile recorded in the session header.
    --  Returns "" when the session or field is absent or malformed.
    function Session_Sandbox_Profile (Session_Id : String) return String;
+
+   --  Decode an assistant's recorded usage for both resume and replay.
+   --  Missing or invalid counts are zero. A valid cache-read count is known
+   --  when its marker is true, or when positive and no marker was recorded.
+   function Parse_Usage (Usage : GNATCOLL.JSON.JSON_Value)
+      return LLM.Types.Usage;
 
    --  Load all messages from the session file for Session_Id.
    --

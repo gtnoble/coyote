@@ -68,6 +68,17 @@ package Coyote_App_Tests is
    procedure Test_State_Pending_Stats_Gated_By_Stop_Reason (T : in out Test);
    procedure Test_Dispatch_Agent_End_Completion (T : in out Test);
 
+   --  Last_Call_Usage retains provider usage from the latest completed
+   --  stop/length/tool-use message.  A later context refresh must not
+   --  replace it, aborted/error messages must not overwrite it, and a
+   --  successful message without usage replaces it with unavailable.
+   procedure Test_Dispatch_Last_Call_Usage (T : in out Test);
+
+   --  The live final footer freezes cache provenance from the final model
+   --  call; an earlier tool-use call must not leak its pair, and a final
+   --  call without usage must not inherit the previous measurement.
+   procedure Test_Dispatch_Final_Footer_Cache_Reuse (T : in out Test);
+
    --  Model in stats summary line
    --  Verify the App_State accessor that gates the model part in the
    --  get_session_stats summary appended at the end of each agentic turn.

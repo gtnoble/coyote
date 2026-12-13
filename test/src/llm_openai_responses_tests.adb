@@ -36,7 +36,7 @@ package body LLM_OpenAI_Responses_Tests is
    type Event_Collector is record
       Sequence   : String_Vectors.Vector;
       Last_Stop  : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
-      Usage      : LLM.Types.Usage       := (others => 0);
+      Usage      : LLM.Types.Usage       := (others => <>);
       Last_Error : Unbounded_String;
    end record;
 
@@ -80,7 +80,7 @@ package body LLM_OpenAI_Responses_Tests is
    begin
       Current_Collector.Sequence.Clear;
       Current_Collector.Last_Stop  := LLM.Types.Unknown_Stop;
-      Current_Collector.Usage      := (others => 0);
+      Current_Collector.Usage      := (others => <>);
       Current_Collector.Last_Error := Null_Unbounded_String;
    end Reset_Collector;
 
@@ -107,9 +107,10 @@ package body LLM_OpenAI_Responses_Tests is
    function Usage_Object
      (Input_Tokens       : Natural;
       Output_Tokens      : Natural;
-      Cached_Tokens      : Natural := 0;
-      Cache_Write_Tokens : Natural := 0;
-      Reasoning_Tokens   : Natural := 0)
+      Cached_Tokens      : Natural   := 0;
+      Cache_Write_Tokens : Natural   := 0;
+      Reasoning_Tokens   : Natural   := 0;
+      Include_Cache      : Boolean   := True)
       return GNATCOLL.JSON.JSON_Value
    is
       use GNATCOLL.JSON;
@@ -120,10 +121,13 @@ package body LLM_OpenAI_Responses_Tests is
       Usage.Set_Field ("input_tokens", Integer (Input_Tokens));
       Usage.Set_Field ("output_tokens", Integer (Output_Tokens));
       Usage.Set_Field ("total_tokens", Integer (Input_Tokens + Output_Tokens));
-      Input_Det.Set_Field ("cached_tokens", Integer (Cached_Tokens));
-      Input_Det.Set_Field ("cache_write_tokens", Integer (Cache_Write_Tokens));
+      if Include_Cache then
+         Input_Det.Set_Field ("cached_tokens", Integer (Cached_Tokens));
+         Input_Det.Set_Field
+           ("cache_write_tokens", Integer (Cache_Write_Tokens));
+         Usage.Set_Field ("input_tokens_details", Input_Det);
+      end if;
       Output_Det.Set_Field ("reasoning_tokens", Integer (Reasoning_Tokens));
-      Usage.Set_Field ("input_tokens_details", Input_Det);
       Usage.Set_Field ("output_tokens_details", Output_Det);
       return Usage;
    end Usage_Object;
@@ -134,7 +138,8 @@ package body LLM_OpenAI_Responses_Tests is
       Output_Tokens : Natural;
       Cached        : Natural := 0;
       Cache_Write   : Natural := 0;
-      Reasoning     : Natural := 0)
+      Reasoning     : Natural := 0;
+      Include_Cache : Boolean := True)
       return GNATCOLL.JSON.JSON_Value
    is
       use GNATCOLL.JSON;
@@ -160,7 +165,8 @@ package body LLM_OpenAI_Responses_Tests is
       Response.Set_Field
         ("usage",
          Usage_Object
-           (Input_Tokens, Output_Tokens, Cached, Cache_Write, Reasoning));
+           (Input_Tokens, Output_Tokens, Cached, Cache_Write, Reasoning,
+            Include_Cache));
       return Response;
    end Completed_Response;
 
@@ -169,7 +175,8 @@ package body LLM_OpenAI_Responses_Tests is
       Input_Tokens  : Natural;
       Output_Tokens : Natural;
       Cached        : Natural := 0;
-      Cache_Write   : Natural := 0)
+      Cache_Write   : Natural := 0;
+      Include_Cache : Boolean := True)
       return String
    is
       use GNATCOLL.JSON;
@@ -220,7 +227,8 @@ package body LLM_OpenAI_Responses_Tests is
       Completed.Set_Field
         ("response",
          Completed_Response
-           (Text, Input_Tokens, Output_Tokens, Cached, Cache_Write));
+           (Text, Input_Tokens, Output_Tokens, Cached, Cache_Write,
+            Include_Cache => Include_Cache));
       return
         SSE_Event ("response.created", Created)
         & SSE_Event ("response.output_item.added", Added)
@@ -448,7 +456,7 @@ package body LLM_OpenAI_Responses_Tests is
         ((Role      => LLM.Types.User,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       return Messages;
@@ -549,6 +557,12 @@ package body LLM_OpenAI_Responses_Tests is
          "Stop reason should map to Stop");
       Assert (Current_Collector.Usage.Input = 10, "Usage.Input should be 10");
       Assert (Current_Collector.Usage.Output = 5, "Usage.Output should be 5");
+      Assert
+        (Current_Collector.Usage.Cache_Read = 0,
+         "An explicit zero cached_tokens value should parse as zero");
+      Assert
+        (Current_Collector.Usage.Cache_Read_Known,
+         "A reported zero cached_tokens value should be known");
    exception
       when others =>
          if not Server_Stopped then
@@ -733,7 +747,7 @@ package body LLM_OpenAI_Responses_Tests is
         ((Role      => LLM.Types.Compaction_Summary,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       Srv.Bind (Port);
@@ -1102,6 +1116,9 @@ package body LLM_OpenAI_Responses_Tests is
       Srv.Stop;
       Server_Stopped := True;
       Assert (Current_Collector.Usage.Cache_Read = 40, "cached_tokens");
+      Assert
+        (Current_Collector.Usage.Cache_Read_Known,
+         "A reported cached_tokens value should be known");
       Assert (Current_Collector.Usage.Cache_Write = 12, "cache_write_tokens");
       Assert
         (Current_Collector.Usage.Context_Tokens = 100,
@@ -1113,6 +1130,62 @@ package body LLM_OpenAI_Responses_Tests is
          end if;
          raise;
    end Test_Usage_Includes_Cache_Write;
+
+   procedure Test_Cache_Read_Absent_Unknown (T : in out Test) is
+      pragma Unreferenced (T);
+
+      Port     : constant Positive                       := 19_220;
+      Provider : LLM.Providers.OpenAI_Responses.Provider :=
+        LLM.Providers.OpenAI_Responses.Create
+          (Base_Url => "http://127.0.0.1:19220", Api_Key => "test-key");
+      Messages : constant LLM.Types.Message_Vectors.Vector := User_Hello;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+         pragma Unreferenced (Req);
+      begin
+         Res.Status := 200;
+         Append
+           (Res.Body_Data,
+            Build_Text_SSE
+              ("ok", 100, 10, Include_Cache => False));
+      end Handle_Request;
+
+      Server_Stopped : Boolean := False;
+      Srv            :
+        Test_HTTP_Server.Server
+          (Handler => Handle_Request'Unrestricted_Access);
+   begin
+      Reset_Collector;
+      Srv.Bind (Port);
+      Send_With_Retry
+        (P             => Provider,
+         Model_Id      => "test-model",
+         System_Prompt => "",
+         Messages      => Messages,
+         Tools_Json    => "[]",
+         Max_Tokens    => 32,
+         Handler       => On_Event'Access);
+      Srv.Stop;
+      Server_Stopped := True;
+      Assert
+        (Current_Collector.Usage.Input = 100,
+         "input_tokens should still parse without cache metadata");
+      Assert
+        (Current_Collector.Usage.Cache_Read = 0,
+         "An absent cache-read count should remain zero-valued");
+      Assert
+        (not Current_Collector.Usage.Cache_Read_Known,
+         "An absent cache-read count must remain unknown even with positive "
+         & "input tokens");
+   exception
+      when others =>
+         if not Server_Stopped then
+            Srv.Stop;
+         end if;
+         raise;
+   end Test_Cache_Read_Absent_Unknown;
 
    procedure Test_Tool_Result_Image_Serialised (T : in out Test) is
       pragma Unreferenced (T);
@@ -1184,7 +1257,7 @@ package body LLM_OpenAI_Responses_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       Asst_Content.Append
@@ -1196,7 +1269,7 @@ package body LLM_OpenAI_Responses_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Asst_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Tool_Use,
           Timestamp => Null_Unbounded_String));
       Result_Content.Append
@@ -1211,7 +1284,7 @@ package body LLM_OpenAI_Responses_Tests is
         ((Role      => LLM.Types.Tool_Result,
           Content   => Result_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       Srv.Bind (Port);
@@ -1305,7 +1378,7 @@ package body LLM_OpenAI_Responses_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_C,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
       Asst_C.Append
@@ -1329,7 +1402,7 @@ package body LLM_OpenAI_Responses_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Asst_C,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Stop,
           Timestamp => Null_Unbounded_String));
       Srv.Bind (Port);
@@ -1824,6 +1897,11 @@ package body LLM_OpenAI_Responses_Tests is
         (LLM_OpenAI_Responses_Caller.Create
            ("LLM.OpenAI_Responses parses cache_write_tokens",
             LLM_OpenAI_Responses_Tests.Test_Usage_Includes_Cache_Write'
+              Access));
+      Result.Add_Test
+        (LLM_OpenAI_Responses_Caller.Create
+           ("LLM.OpenAI_Responses absent cached_tokens remains unknown",
+            LLM_OpenAI_Responses_Tests.Test_Cache_Read_Absent_Unknown'
               Access));
       Result.Add_Test
         (LLM_OpenAI_Responses_Caller.Create

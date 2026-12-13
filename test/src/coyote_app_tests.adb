@@ -8,7 +8,9 @@ with Coyote_App.Utils;      use Coyote_App.Utils;
 with Coyote_App.Dispatch;   use Coyote_App.Dispatch;
 with Coyote_App.Frontend;
 with Coyote_App.Frontend.Plain;
+with Coyote_Turn_Summaries;
 with LLM.Events;
+with LLM.Types;
 with Ada.Strings.Fixed;
 with Coyote_Cmark;
 with Interfaces.C;
@@ -19,6 +21,7 @@ package body Coyote_App_Tests is
 
    use AUnit.Assertions;
    use type Coyote_App.Frontend.Completion_Status;
+   use type Coyote_App.Frontend.Footer_Kind;
 
    type Tracking_Frontend is new Coyote_App.Frontend.Plain.Instance with
       record
@@ -39,6 +42,42 @@ package body Coyote_App_Tests is
       F.Completion_Count := F.Completion_Count + 1;
       F.Last_Completion := Status;
    end Complete_Request;
+
+   --  A Plain frontend that retains the typed data of the latest footer so
+   --  dispatcher tests can assert the frozen final-call cache provenance.
+   type Footer_Capture_Frontend is new
+     Coyote_App.Frontend.Plain.Instance with
+      record
+         Footer_Count : Natural := 0;
+         Last_Kind    : Coyote_App.Frontend.Footer_Kind :=
+           Coyote_App.Frontend.Final_Footer;
+         Last_Data    : Coyote_Turn_Summaries.Snapshot;
+      end record;
+
+   overriding procedure Append_Turn_Footer
+     (F       : in out Footer_Capture_Frontend;
+      Text    :        String;
+      Kind    :        Coyote_App.Frontend.Footer_Kind :=
+        Coyote_App.Frontend.Final_Footer;
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>));
+
+   overriding procedure Append_Turn_Footer
+     (F       : in out Footer_Capture_Frontend;
+      Text    :        String;
+      Kind    :        Coyote_App.Frontend.Footer_Kind :=
+        Coyote_App.Frontend.Final_Footer;
+      Summary :        String                          := "";
+      Data    :        Coyote_Turn_Summaries.Snapshot :=
+        (others => <>))
+   is
+      pragma Unreferenced (Text, Summary);
+   begin
+      F.Footer_Count := F.Footer_Count + 1;
+      F.Last_Kind := Kind;
+      F.Last_Data := Data;
+   end Append_Turn_Footer;
 
    --  ── Model ─────────────────────────────────────────────────────────────
 
@@ -536,6 +575,210 @@ package body Coyote_App_Tests is
            Coyote_App.Frontend.Aborted,
          "aborted end must complete once as Aborted");
    end Test_Dispatch_Agent_End_Completion;
+
+   procedure Test_Dispatch_Last_Call_Usage (T : in out Test) is
+      pragma Unreferenced (T);
+      Frontend : Coyote_App.Frontend.Plain.Instance;
+      State    : App_State;
+      Section  : Section_Kind := No_Section;
+
+      procedure Send
+        (Stop : LLM.Types.Stop_Reason;
+         U    : LLM.Types.Usage)
+      is
+         Ev : constant LLM.Events.Message_End_Event :=
+           (LLM.Events.Agent_Event with
+              Stop      => Stop,
+              Err_Msg   => Null_Unbounded_String,
+              Tok_Usage => U,
+              Cost_Dmil => 0);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end Send;
+
+      procedure Check
+        (Input, Output, Cached, Written, Context : Natural;
+         Known                                   : Boolean;
+         Where                                   : String)
+      is
+         U : constant LLM.Types.Usage := State.Last_Call_Usage;
+      begin
+         Assert (U.Input = Input, Where & ": input");
+         Assert (U.Output = Output, Where & ": output");
+         Assert (U.Cache_Read = Cached, Where & ": cache read");
+         Assert
+           (U.Cache_Read_Known = Known, Where & ": cache-read known");
+         Assert (U.Cache_Write = Written, Where & ": cache write");
+         Assert (U.Context_Tokens = Context, Where & ": context tokens");
+      end Check;
+
+   begin
+      Coyote_App.Frontend.Plain.Create (Frontend);
+
+      Assert
+        (not State.Last_Call_Usage.Cache_Read_Known,
+         "initial last-call usage should be unavailable");
+
+      --  A completed stop message is recorded even when cache-read is a
+      --  measured zero rather than a positive count.
+      Send
+        (LLM.Types.Stop,
+         (Input => 10, Output => 5, Cache_Read => 0,
+          Cache_Read_Known => True, Cache_Write => 2,
+          Thinking => 0, Context_Tokens => 12));
+      Check (10, 5, 0, 2, 12, True, "stop");
+
+      --  A context refresh changes occupancy only.
+      declare
+         Ev : constant LLM.Events.Context_Update_Event :=
+           (LLM.Events.Agent_Event with
+              Context_Window => 10_000,
+              Context_Tokens => 999);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end;
+      Check (10, 5, 0, 2, 12, True, "after context update");
+      Assert
+        (State.Context_Tokens = 999,
+         "context update should still refresh occupancy");
+
+      Send
+        (LLM.Types.Length,
+         (Input => 20, Output => 6, Cache_Read => 7,
+          Cache_Read_Known => True, Cache_Write => 1,
+          Thinking => 0, Context_Tokens => 26));
+      Check (20, 6, 7, 1, 26, True, "length");
+
+      Send
+        (LLM.Types.Tool_Use,
+         (Input => 30, Output => 7, Cache_Read => 9,
+          Cache_Read_Known => True, Cache_Write => 3,
+          Thinking => 0, Context_Tokens => 42));
+      Check (30, 7, 9, 3, 42, True, "tool use");
+
+      --  Aborted and error terminal messages do not describe a completed
+      --  model call, so they leave the previous usage intact.
+      Send
+        (LLM.Types.Aborted,
+         (Input => 40, Output => 8, Cache_Read => 11,
+          Cache_Read_Known => True, Cache_Write => 0,
+          Thinking => 0, Context_Tokens => 48));
+      Check (30, 7, 9, 3, 42, True, "aborted");
+
+      Send
+        (LLM.Types.Error_Stop,
+         (Input => 50, Output => 9, Cache_Read => 13,
+          Cache_Read_Known => True, Cache_Write => 0,
+          Thinking => 0, Context_Tokens => 59));
+      Check (30, 7, 9, 3, 42, True, "error");
+
+      --  An explicitly measured all-zero call is still a completed call
+      --  and remains distinguishable from missing usage below.
+      Send
+        (LLM.Types.Stop,
+         (Input => 0, Output => 0, Cache_Read => 0,
+          Cache_Read_Known => True, Cache_Write => 0,
+          Thinking => 0, Context_Tokens => 0));
+      Check (0, 0, 0, 0, 0, True, "measured zero");
+
+      --  A later successful call with no reported usage replaces the
+      --  known value with an unavailable one.
+      Send (LLM.Types.Stop, (others => <>));
+      Check (0, 0, 0, 0, 0, False, "missing usage");
+   end Test_Dispatch_Last_Call_Usage;
+
+   --  The live final footer freezes cache provenance from the same final
+   --  model call.  A preceding tool-use call must not leak its pair, and a
+   --  final call without usage must not inherit the previous measurement.
+   procedure Test_Dispatch_Final_Footer_Cache_Reuse (T : in out Test) is
+      pragma Unreferenced (T);
+      Frontend : Footer_Capture_Frontend;
+      State    : App_State;
+      Section  : Section_Kind := No_Section;
+
+      Start : constant LLM.Events.Agent_Start_Event :=
+        (LLM.Events.Agent_Event with null record);
+      End_Run : constant LLM.Events.Agent_End_Event :=
+        (LLM.Events.Agent_Event with
+         Was_Aborted => False,
+         Error_Msg   => Null_Unbounded_String);
+      Stats : constant LLM.Events.Session_Stats_Event :=
+        (LLM.Events.Agent_Event with
+         Cost_Dmil      => 0,
+         Input          => 0,
+         Output         => 0,
+         Cache_Read     => 0,
+         Cache_Write    => 0,
+         Total          => 0,
+         Context_Tokens => 0);
+
+      procedure Send
+        (Stop : LLM.Types.Stop_Reason;
+         U    : LLM.Types.Usage)
+      is
+         Ev : constant LLM.Events.Message_End_Event :=
+           (LLM.Events.Agent_Event with
+              Stop      => Stop,
+              Err_Msg   => Null_Unbounded_String,
+              Tok_Usage => U,
+              Cost_Dmil => 0);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end Send;
+
+      procedure Finish_And_Read_Footer (Where : String) is
+      begin
+         Dispatch_Event (End_Run, Frontend, State, Section);
+         Dispatch_Event (Stats, Frontend, State, Section);
+         Assert
+           (Frontend.Footer_Count = 1
+            and then Frontend.Last_Kind =
+              Coyote_App.Frontend.Final_Footer,
+            Where & ": final footer must be appended once");
+      end Finish_And_Read_Footer;
+   begin
+      Coyote_App.Frontend.Plain.Create
+        (Coyote_App.Frontend.Plain.Instance (Frontend));
+      Dispatch_Event (Start, Frontend, State, Section);
+      State.Set_Text_Emitted (True);
+
+      --  A tool-use call records a cache hit, but the final call owns the
+      --  footer.  Its pair must equal the final call, not the earlier step.
+      Send
+        (LLM.Types.Tool_Use,
+         (Input => 100, Output => 20, Cache_Read => 80,
+          Cache_Read_Known => True, Cache_Write => 20,
+          Thinking => 0, Context_Tokens => 200));
+      Send
+        (LLM.Types.Stop,
+         (Input => 50, Output => 10, Cache_Read => 25,
+          Cache_Read_Known => True, Cache_Write => 5,
+          Thinking => 0, Context_Tokens => 80));
+      Finish_And_Read_Footer ("final after tool use");
+      Assert
+        (Frontend.Last_Data.Cache_Read.Known
+         and then Frontend.Last_Data.Cache_Read.Value = 25,
+         "final footer must use the final call's cache read");
+      Assert
+        (Frontend.Last_Data.Cache_Input_Tokens.Known
+         and then Frontend.Last_Data.Cache_Input_Tokens.Value = 80,
+         "final footer must use the final call's input denominator");
+
+      --  A later final call with no reported usage replaces the known pair;
+      --  the previous final call's measurement must not survive.
+      Frontend.Footer_Count := 0;
+      Send
+        (LLM.Types.Tool_Use,
+         (Input => 100, Output => 20, Cache_Read => 70,
+          Cache_Read_Known => True, Cache_Write => 10,
+          Thinking => 0, Context_Tokens => 180));
+      Send (LLM.Types.Stop, (others => <>));
+      Finish_And_Read_Footer ("final with missing usage");
+      Assert
+        (not Frontend.Last_Data.Cache_Read.Known
+         and then not Frontend.Last_Data.Cache_Input_Tokens.Known,
+         "missing final usage must not inherit the prior cache pair");
+   end Test_Dispatch_Final_Footer_Cache_Reuse;
 
    --  ── App_State Last_Stop_Reason ────────────────────────────────────────
    procedure Test_State_Last_Stop_Reason_Initial (T : in out Test) is
@@ -1801,6 +2044,14 @@ package body Coyote_App_Tests is
         (App_State_Caller.Create
            ("Dispatch Agent_End: exceptional failure completes once",
             Coyote_App_Tests.Test_Dispatch_Agent_End_Completion'Access));
+      Result.Add_Test
+        (App_State_Caller.Create
+           ("Dispatch Last_Call_Usage: completed calls and context updates",
+            Coyote_App_Tests.Test_Dispatch_Last_Call_Usage'Access));
+      Result.Add_Test
+        (App_State_Caller.Create
+           ("Dispatch final footer: cache pair from the final model call",
+            Coyote_App_Tests.Test_Dispatch_Final_Footer_Cache_Reuse'Access));
       Result.Add_Test
         (App_State_Caller.Create
            ("Stats model part: non-empty when model is set",

@@ -388,6 +388,10 @@ package body Coyote_App.Frontend.RPC is
       Nested.Set_Field ("sessionId", To_String (Snapshot.Session_Id));
       Nested.Set_Field ("toolsRunning", Integer (Snapshot.Tools_Running));
       Nested.Set_Field ("toolsDone", Integer (Snapshot.Tools_Done));
+      if Snapshot.Cache_Read.Known then
+         Nested.Set_Field ("cacheRead", Integer (Snapshot.Cache_Read.Value));
+         Nested.Set_Field ("lastCallInput", Integer (Snapshot.Last_Call_Input));
+      end if;
       Data.Set_Field ("text", Text);
       Data.Set_Field ("snapshot", Nested);
       Emit (F, Status, Data);
@@ -604,6 +608,15 @@ package body Coyote_App.Frontend.RPC is
                Metrics.Set_Field
                  ("sessionCostDmil",
                   Long_Integer (Data.Session_Cost_Dmil.Value));
+            end if;
+            if Kind = Coyote_App.Frontend.Final_Footer
+              and then Coyote_Turn_Summaries.Has_Cache_Reuse (Data)
+            then
+               Metrics.Set_Field
+                 ("cacheRead", Long_Integer (Data.Cache_Read.Value));
+               Metrics.Set_Field
+                 ("cacheInputTokens",
+                  Long_Integer (Data.Cache_Input_Tokens.Value));
             end if;
             Metrics.Set_Field ("modelText", To_String (Data.Model_Text));
             Metrics.Set_Field

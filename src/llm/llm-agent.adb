@@ -283,7 +283,7 @@ package body LLM.Agent is
       Origin_Provider : Unbounded_String;
       Origin_Model    : Unbounded_String;
       Stop            : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
-      Tok_Usage       : LLM.Types.Usage       := (others => 0);
+      Tok_Usage       : LLM.Types.Usage       := (others => <>);
       Error_Text      : Unbounded_String;
       Saw_Content     : Boolean               := False;
       Saw_Msg_End     : Boolean               := False;
@@ -750,7 +750,7 @@ package body LLM.Agent is
         (Role      => LLM.Types.User,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end User_Message;
@@ -779,7 +779,7 @@ package body LLM.Agent is
         (Role      => LLM.Types.Tool_Result,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Tool_Result_Message;
@@ -810,7 +810,7 @@ package body LLM.Agent is
         (Role      => LLM.Types.Compaction_Summary,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Null_Unbounded_String);
    end Compaction_Summary_Message;
@@ -1081,11 +1081,27 @@ package body LLM.Agent is
       Rates     : LLM.Types.Model_Cost)
       return Long_Float
    is
+      Cache_Total : constant Long_Long_Integer :=
+        Long_Long_Integer (Tok_Usage.Cache_Read)
+        + Long_Long_Integer (Tok_Usage.Cache_Write);
+      Uncached    : Long_Long_Integer;
    begin
+      --  Context_Tokens is the provider-normalised prompt size.  Subtract
+      --  cache traffic from it to bill the uncached remainder once.  Older
+      --  usage records lack Context_Tokens; retain the legacy Input-based
+      --  estimate for those, saturating at zero when cache traffic exceeds it.
+      if Tok_Usage.Context_Tokens > 0 then
+         Uncached :=
+           Long_Long_Integer (Tok_Usage.Context_Tokens) - Cache_Total;
+      else
+         Uncached := Long_Long_Integer (Tok_Usage.Input) - Cache_Total;
+      end if;
+      if Uncached < 0 then
+         Uncached := 0;
+      end if;
+
       return
-        Long_Float
-          (Tok_Usage.Input - Tok_Usage.Cache_Read - Tok_Usage.Cache_Write)
-        * Rates.Input / 1_000_000.0
+        Long_Float (Uncached) * Rates.Input / 1_000_000.0
         + Long_Float (Tok_Usage.Output) * Rates.Output / 1_000_000.0
         + Long_Float (Tok_Usage.Cache_Read) * Rates.Cache_Read / 1_000_000.0
         + Long_Float (Tok_Usage.Cache_Write) * Rates.Cache_Write / 1_000_000.0;
@@ -1166,7 +1182,7 @@ package body LLM.Agent is
 
    function Session_Stats (S : Session) return LLM.Events.Session_Stats_Event
    is
-      Totals     : LLM.Types.Usage := (others => 0);
+      Totals     : LLM.Types.Usage := (others => <>);
       Total_Cost : Long_Float      := 0.0;
    begin
       for Msg of S.History loop
@@ -1402,7 +1418,7 @@ package body LLM.Agent is
             Origin_Model    => S.Model_Info.Model_Id,
             Stop            => LLM.Types.Unknown_Stop,
             Tok_Usage       =>
-              (others => 0),
+              (others => <>),
             Error_Text      => Null_Unbounded_String,
             Saw_Content     => False,
             Saw_Msg_End     => False);
@@ -2400,7 +2416,7 @@ package body LLM.Agent is
                Origin_Model    => S.Model_Info.Model_Id,
                Stop            => LLM.Types.Unknown_Stop,
                Tok_Usage       =>
-                 (others => 0),
+                 (others => <>),
                Error_Text      => Null_Unbounded_String,
                Saw_Content     => False,
                Saw_Msg_End     => False);

@@ -1,8 +1,8 @@
 # coyote Requirements Specification (SRS-CORE)
 
 **Component:** coyote (core agent executable and shared libraries)
-**Version:** 1.43
-**Date:** 2026-12-06
+**Version:** 1.45
+**Date:** 2026-12-13
 **Status:** PCR-130/131 Canvas and CLI design accepted; PCR-133 revision display/edit behavior, PCR-134 finger Pencil/Eraser behavior, and PCR-135 live Eraser implemented and developer-tested. Formal and physical-device/performance qualification remain pending. The existing PCR-116 automated qualification remains complete; DEM-060 desktop qualification remains pending.
 
 PCR-101, PCR-103, and PCR-104 closure text below remains historical. This
@@ -29,6 +29,24 @@ field, REQ-CORE-132 removes the former thinking-level accelerators, and
 REQ-CORE-117 persists `defaultSubagentThinkingLevel`. These are documentation
 amendments; no source build, test run, qualification, or acceptance claim is
 made here.
+
+**Cache reuse meter amendment (2026-12-13):** REQ-CORE-110 retains the
+status group scope, and REQ-CORE-110a specifies the status-bar
+`Cache reuse rate` meter beside `Context used`. The status meter reports the
+selected agent's latest qualifying completed call as cached prefix reads over
+its normalized prompt total, excluding cache writes as reuse; it shows
+`Unavailable` for unknown counts, zero prompt totals, new sessions, and
+legacy records without a recoverable normalized total, and restores on
+resume. Optional status-snapshot fields `cacheRead` and `lastCallInput` carry
+the pair. New REQ-CORE-110b specifies an additional `Cache reuse rate` meter
+in the GTK final `Turn summary`; it reports the frozen fraction of cached
+prefix reads over the final model call's normalized recorded input, needs no
+model context-window limit, shows a measured zero, and omits an absent or
+invalid pair. Optional footer `metrics` fields `cacheRead` and
+`cacheInputTokens` carry that pair, and new and legacy replay render the meter
+when valid. Step summaries, Plain output, and the session schema are
+unchanged. This is a documentation amendment; no build, test run,
+qualification, or acceptance claim is made.
 
 **Project Plan:** `plan/project-plan.md`
 **Approved native-math target amendment (2026-10-24, PCR-125):**
@@ -843,13 +861,17 @@ read-only, selectable, and copyable: (a) status and context — a single-line
 count reporting tools completed and tools running, and a context-window fill
 indicator captioned `Context used` that displays prompt tokens used against
 the active model context limit and the used percentage inside the meter, or
-`Unavailable` when the limit is unknown; (b) model and
-settings — the current model and the selected agent's own thinking level;
-the coordinator-global subagent model and subagent thinking level that a
-newly launched subagent without an explicit `--model` would resolve to, each
+`Unavailable` when the limit is unknown, and a cache reuse indicator
+captioned `Cache reuse rate` that compares the latest qualifying call's
+cached prefix reads with its normalized prompt token total, or `Unavailable`
+when that call's values are not known, as detailed in REQ-CORE-110a; (b)
+model and settings — the current model and the selected agent's own thinking
+level; the coordinator-global subagent model and subagent thinking level that
+a newly launched subagent without an explicit `--model` would resolve to, each
 marked `(Override)` independently only while its corresponding ephemeral
-runtime override is active; the sandbox profile; and (c) session — the
-working directory and the full session identifier.
+runtime override is
+active; the sandbox profile; and (c) session — the working directory and the
+full session identifier.
 Fields shall remain present when their value is
 unavailable; they shall report `Unavailable`, or the applicable empty state
 such as `None` or `Default`, rather than being omitted.  At narrower window
@@ -861,18 +883,65 @@ occupancy; provider-reported cache components shall not be double-counted.
 The indicator shall clamp its displayed fraction to [0, 1], display an empty
 fraction when the context window is unavailable, and refresh after
 completed model messages, tool-result batches, compaction, and session
-replay.  Status text, tool counts, and context occupancy
+replay.  Status text, tool counts, context occupancy, and cache reuse data
 shall reflect the selected agent and shall be carried outside the replayable
-transcript: replaying or clearing a conversation shall not overwrite them
-from historical updates.  Session resume may seed the restored session's
-context occupancy, and selecting an agent shall present that agent's own
+transcript: replaying or clearing a conversation shall not overwrite them from
+historical
+updates.  Session resume may seed the restored session's context occupancy
+and cache reuse data, and selecting an agent shall present that agent's own
 live status.  The status bar and its fields shall remain contextual Help
-targets for the Status Area topic, and the overview Help topic shall be
-retained.  The main menu bar shall use the top-level order `File`, `Edit`,
-`View`, custom agent controls, `Options`, and `Help`; `Help` shall be the
-rightmost menu.  The window title shall identify the application and
-optional instance label, shall use spaces around the colon separator, and
-shall not contain transient lifecycle status.
+targets for the Status
+Area topic, and the overview Help topic shall be retained.  The main menu bar
+shall use the top-level order `File`, `Edit`, `View`, custom agent controls,
+`Options`, and `Help`; `Help` shall be the rightmost menu.  The window title
+shall identify the application and optional instance label, shall use spaces
+around the colon separator, and shall not contain transient lifecycle status.
+
+**REQ-CORE-110a** (D)
+The status bar shall place a `Cache reuse rate` meter next to the `Context
+used` meter in the status and context group.  The meter shall report the
+selected agent's latest completed model call whose stop reason is normal
+(`stop`), length (`length`), or tool use (`toolUse`); an aborted, failed, or
+otherwise incomplete call shall not replace it.  The numerator shall be the
+provider-reported cached prefix-read token count for that call, and the
+denominator shall be the provider-normalized prompt token total reported for
+the same call.  Cache writes shall not be counted as reuse; they remain part
+of the prompt total when the provider includes them.
+The readout shall show SI-abbreviated cached and prompt token counts and the
+truncated reuse percentage, and the tooltip shall expose the exact counts.
+The meter fill shall use `min(cached, normalized) / normalized`.  The meter
+shall show `Unavailable` with an empty fraction when that call lacks an
+explicitly reported cache-read count or its normalized prompt total is zero;
+an explicitly reported zero read with a positive prompt total is a measurable
+zero.  A legacy saved session without the explicit cache-read-known marker
+shall treat a positive recorded cache read as known only when a normalized
+prompt total is also recorded; otherwise the meter shall show `Unavailable`.
+A resumed saved session shall restore the meter from the latest qualifying
+assistant message when the needed values are available, and a new or reset
+session shall show `Unavailable` until a qualifying call completes.  The
+meter shall follow the selected agent and be retained per runtime agent
+independently of transcript replay.
+
+**REQ-CORE-110b** (D)
+In addition to the status bar meter, the GTK final `Turn summary` shall place
+a `Cache reuse rate` meter beside `Context used`; a Step summary shall not
+show it.  The meter shall report the final model call of that turn as the
+frozen fraction of provider-reported cached prefix-read tokens over that
+call's normalized recorded input token total.  The normalized recorded input
+shall be the prompt
+total used for that call, with cache reads and writes included where the
+provider reports them separately; cache writes shall not count as reuse.  The
+meter shall use the recorded input total as its denominator and shall neither
+require nor substitute a model context-window limit.  It shall show the
+cached and input token counts and the truncated percentage inside the meter.
+It shall show a measured zero when a zero cached-read count is recorded with
+a positive input total, and shall omit the field when the cached-read count
+or the input total is absent or invalid, or when the input total is zero.
+The optional footer `metrics` fields `cacheRead` and `cacheInputTokens` shall
+carry the pair.  A live final turn and a replayed final turn, including a
+legacy session record, shall render the meter when their recorded values are
+valid.  The summary shall use the existing saved usage fields without
+adding a session field. Step summaries and Plain output shall be unchanged.
 
 **REQ-CORE-111** (D)
 Completed assistant response blocks in the GTK conversation shall be rendered
@@ -2463,7 +2532,7 @@ STP §4.6.
 | REQ-CORE-100..107 | Retired Acme frontend commands (historical) | D | TC-100..107 |
 | REQ-CORE-108..108b | Retired Acme fork-token interface (historical) | D | TC-108..108b |
 | REQ-CORE-109 | Retired Acme SetDefault command (historical) | D | TC-109 |
-| REQ-CORE-110..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences with shared-picker model and thinking defaults, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, and the organized per-agent status footer with a single-line Status field, tool counts, `Context used` meter, coordinator-global subagent fields, and session fields | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; DEM-033, DEM-042..044 |
+| REQ-CORE-110, 110a, 110b, 111..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences with shared-picker model and thinking defaults, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, the organized per-agent status footer with a single-line Status field, tool counts, `Context used` and `Cache reuse rate` meters, coordinator-global subagent fields, session fields, and the final-Turn-summary `Cache reuse rate` meter | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; status cache-reuse and legacy cache-read inference tests; final-turn-summary cache-reuse and legacy replay tests; DEM-033, DEM-042..044 |
 | REQ-CORE-117 | Persistent HTTP low-speed timeout, new-session application, retry and cancellation policy | D/T/I | Settings/queue/HTTP tests; PCR-126 agent wiring, timeout and cancellation cases; offline Plain/RPC lifecycle harness; `plan/evidence/http-timeout-2026-11-07/`; DEM-033 remains interactive qualification |
 | REQ-CORE-115, 115a, 115c | Virtual-agent tree, selected-agent routing, headless subagent RPC, and session-scoped reset/review semantics | D/T/I | DEM-050..053; frontend GUI and RPC service/transport reset tests; source inspection |
 | REQ-CORE-113a..113c | GUI Help menu, Yelp topics, Edit menu, Product Information dialog, menu taxonomy, title, dialog, support-window, lifecycle-status, and desktop interaction conventions | D/T/I | DEM-036..039; Coyote_Help tests; Mallard validation; source inspection |

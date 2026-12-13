@@ -116,6 +116,7 @@ package body Coyote_App.Dispatch is
       State    : App_State;
       Extra    : String := "ready")
    is
+      Usage : constant LLM.Types.Usage := State.Last_Call_Usage;
       Snapshot : constant Coyote_GUI.Status_Snapshot :=
         (Current_Model     => To_Unbounded_String (State.Current_Model),
          Thinking          => To_Unbounded_String (State.Current_Thinking),
@@ -123,7 +124,10 @@ package body Coyote_App.Dispatch is
          Working_Directory => To_Unbounded_String (State.Working_Directory),
          Session_Id        => To_Unbounded_String (State.Session_Id),
          Tools_Running     => State.Tools_Running,
-         Tools_Done        => State.Tools_Done);
+         Tools_Done        => State.Tools_Done,
+         Cache_Read        =>
+           (Known => Usage.Cache_Read_Known, Value => Usage.Cache_Read),
+         Last_Call_Input   => Usage.Context_Tokens);
    begin
       Frontend.Set_Status_Snapshot
         (Text       => Extra,
@@ -143,6 +147,9 @@ package body Coyote_App.Dispatch is
       Turn_Cost_Dmil    : constant Natural := State.Turn_Cost_Dmil;
       Session_Cost_Dmil : constant Natural := State.Session_Cost_Dmil;
       Stop_Reason_Text  : constant String  := State.Last_Stop_Reason;
+      Usage             : constant LLM.Types.Usage := State.Last_Call_Usage;
+      Cache_Known       : constant Boolean :=
+        Usage.Cache_Read_Known and then Usage.Context_Tokens > 0;
       Footer_Summary    : constant String  :=
         Format_Turn_Summary
           (Context_Tokens    => Context_Tokens,
@@ -159,6 +166,12 @@ package body Coyote_App.Dispatch is
          Output_Tokens     => Measured_If_Positive (Output_Tokens),
          Turn_Cost_Dmil    => Measured_If_Positive (Turn_Cost_Dmil),
          Session_Cost_Dmil => Measured_If_Positive (Session_Cost_Dmil),
+         Cache_Read         =>
+           (if Cache_Known then Coyote_Turn_Summaries.Measured
+              (Usage.Cache_Read) else (others => <>)),
+         Cache_Input_Tokens =>
+           (if Cache_Known then Coyote_Turn_Summaries.Measured
+              (Usage.Context_Tokens) else (others => <>)),
          Model_Text        => To_Unbounded_String (Model_Text),
          Stop_Reason_Text  => To_Unbounded_String (Stop_Reason_Text),
          others            => <>);
@@ -453,6 +466,11 @@ package body Coyote_App.Dispatch is
             end if;
             if Ev.Cost_Dmil > 0 then
                State.Set_Turn_Cost (Ev.Cost_Dmil);
+            end if;
+            if Ev.Stop in LLM.Types.Stop | LLM.Types.Length | LLM.Types.Tool_Use
+            then
+               --  The next context, tool, or lifecycle event publishes it.
+               State.Set_Last_Call_Usage (Ev.Tok_Usage);
             end if;
          end;
          Frontend.End_Response;

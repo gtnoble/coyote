@@ -132,6 +132,38 @@ package body Coyote_App.Frontend.GUI.Testing is
       return F.Context_Progress.Get_Tooltip_Text;
    end Context_Tooltip_Text;
 
+   function Cache_Reuse_Progress
+     (F : Coyote_App.Frontend.GUI.Instance)
+     return Gtk.Progress_Bar.Gtk_Progress_Bar
+   is
+   begin
+      return F.Cache_Reuse_Progress;
+   end Cache_Reuse_Progress;
+
+   function Cache_Reuse_Readout
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label is
+   begin
+      return F.Cache_Reuse_Readout;
+   end Cache_Reuse_Readout;
+
+   function Cache_Reuse_Caption
+     (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Label.Gtk_Label is
+   begin
+      return F.Cache_Reuse_Caption;
+   end Cache_Reuse_Caption;
+
+   function Cache_Reuse_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return F.Cache_Reuse_Readout.Get_Text;
+   end Cache_Reuse_Text;
+
+   function Cache_Reuse_Tooltip_Text
+     (F : Coyote_App.Frontend.GUI.Instance) return String is
+   begin
+      return F.Cache_Reuse_Progress.Get_Tooltip_Text;
+   end Cache_Reuse_Tooltip_Text;
+
    function Main_Window
      (F : Coyote_App.Frontend.GUI.Instance) return Gtk.Window.Gtk_Window
    is

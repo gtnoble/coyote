@@ -54,7 +54,7 @@ package body LLM.Providers.OpenAI_Responses is
       Thinking_Started        : Boolean               := False;
       Stop : LLM.Types.Stop_Reason := LLM.Types.Unknown_Stop;
       Saw_Function_Call       : Boolean               := False;
-      Tok_Usage               : LLM.Types.Usage       := (others => 0);
+      Tok_Usage               : LLM.Types.Usage       := (others => <>);
       Tool_Calls              : Tool_Call_State_Vectors.Vector;
       Done                    : Boolean               := False;
       Saw_Stream_Event        : Boolean               := False;
@@ -317,6 +317,15 @@ package body LLM.Providers.OpenAI_Responses is
       return Default;
    end Get_Natural_Field;
 
+   function Has_Nonnegative_Int_Field
+     (Value : GNATCOLL.JSON.JSON_Value; Field : String) return Boolean
+   is
+   begin
+      return
+        Has_Int_Field (Value, Field)
+        and then Long_Integer'(Value.Get (Field).Get) >= 0;
+   end Has_Nonnegative_Int_Field;
+
    function Parse_Usage
      (Value : GNATCOLL.JSON.JSON_Value) return LLM.Types.Usage
    is
@@ -328,7 +337,10 @@ package body LLM.Providers.OpenAI_Responses is
       return
         (Input       => Get_Natural_Field (Value, "input_tokens"),
          Output      => Get_Natural_Field (Value, "output_tokens"),
-         Cache_Read  => Get_Natural_Field (Input_Det, "cached_tokens"),
+         Cache_Read       =>
+           Get_Natural_Field (Input_Det, "cached_tokens"),
+         Cache_Read_Known =>
+           Has_Nonnegative_Int_Field (Input_Det, "cached_tokens"),
          Cache_Write    => Get_Natural_Field (Input_Det, "cache_write_tokens"),
          Thinking       => Get_Natural_Field (Output_Det, "reasoning_tokens"),
          Context_Tokens => Get_Natural_Field (Value, "input_tokens"));

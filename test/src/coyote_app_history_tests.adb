@@ -9,6 +9,7 @@ with Coyote_App.Frontend;
 with Coyote_App.History;
 with Coyote_Turn_Summaries;
 with LLM.Session_Store;
+with LLM.Types;
 with Session_Fixture;
 
 package body Coyote_App_History_Tests is
@@ -667,6 +668,10 @@ package body Coyote_App_History_Tests is
               and then
                 not Frontend.Footer_Data (1).Session_Cost_Dmil.Known,
               "replay should not borrow live cost counters");
+      Assert (not Frontend.Footer_Data (1).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (1).Cache_Input_Tokens.Known,
+              "step footers should not carry turn cache provenance");
 
       Assert (Frontend.Footer_Kinds (2) =
                 Coyote_App.Frontend.Final_Footer
@@ -680,6 +685,10 @@ package body Coyote_App_History_Tests is
               "typed footer should retain the final stop reason");
       Assert (not Frontend.Footer_Data (2).Context_Tokens.Known,
               "partial usage should not manufacture a context count");
+      Assert (not Frontend.Footer_Data (2).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (2).Cache_Input_Tokens.Known,
+              "a partial final call should not inherit the step cache hit");
       Assert (Frontend.Footer_Data (2).Output_Tokens.Known
               and then Frontend.Footer_Data (2).Output_Tokens.Value = 40,
               "recorded output should survive partial usage");
@@ -693,6 +702,10 @@ package body Coyote_App_History_Tests is
       Assert (Frontend.Footer_Data (4).Output_Tokens.Known
               and then Frontend.Footer_Data (4).Output_Tokens.Value = 0,
               "a recorded zero output count should stay measured");
+      Assert (not Frontend.Footer_Data (4).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (4).Cache_Input_Tokens.Known,
+              "legacy zero cache and zero context should remain unknown");
 
       if Ada.Directories.Exists (Root) then
          Ada.Directories.Delete_Tree (Root);
@@ -714,6 +727,293 @@ package body Coyote_App_History_Tests is
          end if;
          raise;
    end Test_Replay_Footer_Typed_Provenance;
+
+   procedure Test_Replay_Final_Cache_Provenance (T : in out Test) is
+      pragma Unreferenced (T);
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Root         : constant String :=
+        "/tmp/coyote_history_cache_reuse_test";
+      Cwd_Slug     : constant String := "--tmp--";
+      Session_Id   : Unbounded_String;
+      Frontend     : Recorder;
+      State        : Coyote_App.App_State;
+   begin
+      if Ada.Directories.Exists (Root) then
+         Ada.Directories.Delete_Tree (Root);
+      end if;
+      Ada.Directories.Create_Path (Root);
+      Ada.Environment_Variables.Set ("HOME", Root);
+
+      Session_Id := To_Unbounded_String
+        (Session_Fixture.Create_Native_Session
+           (Home => Root, Cwd_Slug => Cwd_Slug,
+            Name => "final cache provenance"));
+
+      --  The step records a cache hit.  The final call in the same turn
+      --  records an explicit zero cache-read but no context denominator.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "cache prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "cache step", Stop_Reason => "toolUse",
+         Usage_Json => "{""input"":100,""output"":20,"
+           & """cacheRead"":5,""cacheReadKnown"":true,"
+           & """cacheWrite"":7,""contextTokens"":112}");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "zero final", Stop_Reason => "length",
+         Usage_Json => "{""input"":200,""output"":30,"
+           & """cacheRead"":0,""cacheReadKnown"":true,"
+           & """cacheWrite"":0,""contextTokens"":0}");
+
+      --  A measured zero cache-read with a recorded denominator.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "zero denominator prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "measured zero", Stop_Reason => "stop",
+         Usage_Json => "{""input"":300,""output"":40,"
+           & """cacheRead"":0,""cacheReadKnown"":true,"
+           & """cacheWrite"":0,""contextTokens"":300}");
+
+      --  Legacy session without the marker can prove a positive count.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "legacy prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "legacy cache", Stop_Reason => "stop",
+         Usage_Json => "{""input"":400,""output"":50,"
+           & """cacheRead"":9,""cacheWrite"":0,"
+           & """contextTokens"":350}");
+
+      --  An explicit false marker overrides a positive recorded count.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "false marker prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "false marker", Stop_Reason => "stop",
+         Usage_Json => "{""input"":500,""output"":60,"
+           & """cacheRead"":11,""cacheReadKnown"":false,"
+           & """cacheWrite"":0,""contextTokens"":400}");
+
+      --  A non-boolean marker is malformed and must not become legacy.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "malformed marker prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "malformed marker", Stop_Reason => "stop",
+         Usage_Json => "{""input"":600,""output"":70,"
+           & """cacheRead"":13,""cacheReadKnown"":""true"","
+           & """cacheWrite"":0,""contextTokens"":450}");
+
+      --  An aborted final call is not a completed live-footer call.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "aborted prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "aborted final", Stop_Reason => "aborted",
+         Usage_Json => "{""input"":700,""output"":80,"
+           & """cacheRead"":17,""cacheReadKnown"":true,"
+           & """cacheWrite"":0,""contextTokens"":500}");
+
+      Coyote_App.History.Render_Session_History
+        (UUID => To_String (Session_Id), Frontend => Frontend,
+         State => State);
+
+      Assert (Frontend.Footer_Count = 7,
+              "cache replay should emit one step and six final footers");
+      Assert (Frontend.Footer_Kinds (1) =
+                Coyote_App.Frontend.Step_Footer,
+              "first cache footer should be a step");
+      for I in 2 .. Frontend.Footer_Count loop
+         Assert (Frontend.Footer_Kinds (I) =
+                   Coyote_App.Frontend.Final_Footer,
+                 "cache footer" & Natural'Image (I)
+                 & " should be final");
+      end loop;
+
+      Assert (not Frontend.Footer_Data (1).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (1).Cache_Input_Tokens.Known,
+              "step footer should not expose cache provenance");
+
+      Assert (Frontend.Footer_Data (2).Cache_Read.Known
+              and then Frontend.Footer_Data (2).Cache_Read.Value = 0,
+              "final zero cache-read should override the earlier step hit");
+      Assert (not Frontend.Footer_Data (2).Cache_Input_Tokens.Known,
+              "cache denominator should not fall back to turn context");
+      Assert (Frontend.Footer_Data (2).Context_Tokens.Known
+              and then Frontend.Footer_Data (2).Context_Tokens.Value = 200,
+              "turn context fallback should remain separate");
+
+      Assert (Frontend.Footer_Data (3).Cache_Read.Known
+              and then Frontend.Footer_Data (3).Cache_Read.Value = 0
+              and then Frontend.Footer_Data (3).Cache_Input_Tokens.Known
+              and then
+                Frontend.Footer_Data (3).Cache_Input_Tokens.Value = 300,
+              "measured zero cache-read should retain its denominator");
+
+      Assert (Frontend.Footer_Data (4).Cache_Read.Known
+              and then Frontend.Footer_Data (4).Cache_Read.Value = 9
+              and then Frontend.Footer_Data (4).Cache_Input_Tokens.Known
+              and then
+                Frontend.Footer_Data (4).Cache_Input_Tokens.Value = 350,
+              "legacy positive cache-read should stay measurable");
+
+      Assert (not Frontend.Footer_Data (5).Cache_Read.Known
+              and then Frontend.Footer_Data (5).Cache_Input_Tokens.Known
+              and then
+                Frontend.Footer_Data (5).Cache_Input_Tokens.Value = 400,
+              "explicit false marker should hide only the cache-read count");
+
+      Assert (not Frontend.Footer_Data (6).Cache_Read.Known
+              and then Frontend.Footer_Data (6).Cache_Input_Tokens.Known
+              and then
+                Frontend.Footer_Data (6).Cache_Input_Tokens.Value = 450,
+              "malformed marker should not fall back to legacy");
+
+      Assert (not Frontend.Footer_Data (7).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (7).Cache_Input_Tokens.Known,
+              "non-qualifying final stop should hide cache provenance");
+
+      if Ada.Directories.Exists (Root) then
+         Ada.Directories.Delete_Tree (Root);
+      end if;
+      if Home_Was_Set then
+         Ada.Environment_Variables.Set ("HOME", Old_Home);
+      else
+         Ada.Environment_Variables.Clear ("HOME");
+      end if;
+   exception
+      when others =>
+         if Ada.Directories.Exists (Root) then
+            Ada.Directories.Delete_Tree (Root);
+         end if;
+         if Home_Was_Set then
+            Ada.Environment_Variables.Set ("HOME", Old_Home);
+         else
+            Ada.Environment_Variables.Clear ("HOME");
+         end if;
+         raise;
+   end Test_Replay_Final_Cache_Provenance;
+
+   procedure Test_Replay_Last_Call_Usage (T : in out Test) is
+      pragma Unreferenced (T);
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home     : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Root         : constant String :=
+        "/tmp/coyote_history_last_usage_test";
+      Cwd_Slug     : constant String := "--tmp--";
+      Session_Id   : Unbounded_String;
+      Frontend     : Recorder;
+      State        : Coyote_App.App_State;
+   begin
+      if Ada.Directories.Exists (Root) then
+         Ada.Directories.Delete_Tree (Root);
+      end if;
+      Ada.Directories.Create_Path (Root);
+      Ada.Environment_Variables.Set ("HOME", Root);
+
+      Session_Id := To_Unbounded_String
+        (Session_Fixture.Create_Native_Session
+           (Home => Root, Cwd_Slug => Cwd_Slug,
+            Name => "last call usage"));
+
+      --  The first completed call is superseded by the second.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "first prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "first response", Stop_Reason => "stop",
+         Usage_Json => "{""input"":100,""output"":20,"
+           & """cacheRead"":5,""cacheReadKnown"":true,"
+           & """cacheWrite"":7,""contextTokens"":112}");
+
+      --  The latest qualifying call reports a measured zero cache-read.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "second prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "second response", Stop_Reason => "toolUse",
+         Usage_Json => "{""input"":200,""output"":30,"
+           & """cacheRead"":0,""cacheReadKnown"":true,"
+           & """cacheWrite"":4,""contextTokens"":230}");
+
+      --  An aborted call is not a completed model call and must be skipped.
+      Session_Fixture.Append_User_Message
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id), Text => "third prompt");
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "aborted response", Stop_Reason => "aborted",
+         Usage_Json => "{""input"":300,""output"":40,"
+           & """cacheRead"":11,""cacheReadKnown"":true,"
+           & """cacheWrite"":0,""contextTokens"":340}");
+
+      Coyote_App.History.Render_Session_History
+        (UUID => To_String (Session_Id), Frontend => Frontend,
+         State => State);
+
+      declare
+         U : constant LLM.Types.Usage := State.Last_Call_Usage;
+      begin
+         Assert (U.Input = 200,
+                 "replay should restore the latest qualifying input count");
+         Assert (U.Output = 30,
+                 "replay should restore the latest qualifying output count");
+         Assert
+           (U.Cache_Read = 0 and then U.Cache_Read_Known,
+            "replay should preserve a measured zero cache-read");
+         Assert (U.Cache_Write = 4,
+                 "replay should restore the latest cache-write count");
+         Assert (U.Context_Tokens = 230,
+                 "replay should restore the latest context count");
+      end;
+
+      if Ada.Directories.Exists (Root) then
+         Ada.Directories.Delete_Tree (Root);
+      end if;
+      if Home_Was_Set then
+         Ada.Environment_Variables.Set ("HOME", Old_Home);
+      else
+         Ada.Environment_Variables.Clear ("HOME");
+      end if;
+   exception
+      when others =>
+         if Ada.Directories.Exists (Root) then
+            Ada.Directories.Delete_Tree (Root);
+         end if;
+         if Home_Was_Set then
+            Ada.Environment_Variables.Set ("HOME", Old_Home);
+         else
+            Ada.Environment_Variables.Clear ("HOME");
+         end if;
+         raise;
+   end Test_Replay_Last_Call_Usage;
 
    procedure Append_Result_Status
      (Home     : String;
@@ -754,6 +1054,14 @@ package body Coyote_App_History_Tests is
         (Caller.Create
            ("Coyote_App.History preserves typed footer provenance",
             Test_Replay_Footer_Typed_Provenance'Access));
+      Result.Add_Test
+        (Caller.Create
+           ("Coyote_App.History freezes final cache provenance",
+            Test_Replay_Final_Cache_Provenance'Access));
+      Result.Add_Test
+        (Caller.Create
+           ("Coyote_App.History restores latest call usage",
+            Test_Replay_Last_Call_Usage'Access));
       return Result;
    end Suite;
 

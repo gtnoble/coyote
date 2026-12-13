@@ -99,7 +99,7 @@ package body LLM.Session_Store is
         and then Value.Get (Field).Kind = GNATCOLL.JSON.JSON_Int_Type
       then
          Raw := Value.Get (Field).Get;
-         if Raw >= 0 then
+         if Raw in 0 .. Long_Integer (Natural'Last) then
             return Natural (Raw);
          end if;
       end if;
@@ -445,7 +445,7 @@ package body LLM.Session_Store is
         (Role      => LLM.Types.Compaction_Summary,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => To_Unbounded_String (""));
    end Compaction_Summary_Message;
@@ -703,6 +703,8 @@ package body LLM.Session_Store is
             Usage.Set_Field ("output", Integer (Msg.Tok_Usage.Output));
             Usage.Set_Field ("cacheRead", Integer (Msg.Tok_Usage.Cache_Read));
             Usage.Set_Field
+              ("cacheReadKnown", Msg.Tok_Usage.Cache_Read_Known);
+            Usage.Set_Field
               ("cacheWrite", Integer (Msg.Tok_Usage.Cache_Write));
             Usage.Set_Field ("thinking", Integer (Msg.Tok_Usage.Thinking));
             Usage.Set_Field
@@ -778,10 +780,40 @@ package body LLM.Session_Store is
         (Role      => LLM.Types.User,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Message_Timestamp (Envelope, Msg));
    end Parse_User_Message;
+
+   function Parse_Usage (Usage : GNATCOLL.JSON.JSON_Value)
+      return LLM.Types.Usage
+   is
+      --  Read the raw value with a sentinel so a missing or malformed count
+      --  cannot become a measured zero through the defaulting accessor.
+      Cache_Read : constant Long_Integer :=
+        (if Usage.Kind = GNATCOLL.JSON.JSON_Object_Type
+           and then Usage.Has_Field ("cacheRead")
+           and then Usage.Get ("cacheRead").Kind = GNATCOLL.JSON.JSON_Int_Type
+         then Long_Integer'(Usage.Get ("cacheRead").Get)
+         else -1);
+      Valid_Cache_Read : constant Boolean :=
+        Cache_Read in 0 .. Long_Integer (Natural'Last);
+      Known : constant Boolean :=
+        Valid_Cache_Read
+        and then (if Usage.Has_Field ("cacheReadKnown")
+                  then Get_Boolean_Field (Usage, "cacheReadKnown")
+                  else Cache_Read > 0);
+   begin
+      return
+        (Input            => Get_Natural_Field (Usage, "input"),
+         Output           => Get_Natural_Field (Usage, "output"),
+         Cache_Read       => (if Valid_Cache_Read then Natural (Cache_Read)
+                              else 0),
+         Cache_Read_Known => Known,
+         Cache_Write      => Get_Natural_Field (Usage, "cacheWrite"),
+         Thinking         => Get_Natural_Field (Usage, "thinking"),
+         Context_Tokens   => Get_Natural_Field (Usage, "contextTokens"));
+   end Parse_Usage;
 
    function Parse_Assistant_Message
      (Envelope         : GNATCOLL.JSON.JSON_Value;
@@ -873,13 +905,7 @@ package body LLM.Session_Store is
       return
         (Role      => LLM.Types.Assistant,
          Content   => Content,
-         Tok_Usage =>
-           (Input       => Get_Natural_Field (Usage, "input"),
-            Output      => Get_Natural_Field (Usage, "output"),
-            Cache_Read  => Get_Natural_Field (Usage, "cacheRead"),
-            Cache_Write    => Get_Natural_Field (Usage, "cacheWrite"),
-            Thinking       => Get_Natural_Field (Usage, "thinking"),
-            Context_Tokens => Get_Natural_Field (Usage, "contextTokens")),
+         Tok_Usage => Parse_Usage (Usage),
          Stop      => To_Stop_Reason (Get_String_Field (Msg, "stopReason")),
          Timestamp => Message_Timestamp (Envelope, Msg));
    end Parse_Assistant_Message;
@@ -932,7 +958,7 @@ package body LLM.Session_Store is
         (Role      => LLM.Types.Tool_Result,
          Content   => Content,
          Tok_Usage =>
-           (others => 0),
+           (others => <>),
          Stop      => LLM.Types.Unknown_Stop,
          Timestamp => Message_Timestamp (Envelope, Msg));
    end Parse_Tool_Result_Message;
@@ -1425,7 +1451,7 @@ package body LLM.Session_Store is
                                       LLM.Types.Content_Block_Vectors
                                         .Empty_Vector,
                                     Tok_Usage =>
-                                      (others => 0),
+                                      (others => <>),
                                     Stop      => LLM.Types.Unknown_Stop,
                                     Timestamp => Null_Unbounded_String));
                            begin

@@ -80,13 +80,19 @@ package LLM.Types is
       Input          : Natural := 0;
       Output         : Natural := 0;
       Cache_Read     : Natural := 0;
+      --  True only when the provider explicitly reported a cache-read count.
+      --  An explicitly reported zero is known; an absent or invalid count is
+      --  unknown and Cache_Read must not be treated as a measured value.
+      Cache_Read_Known : Boolean := False;
       Cache_Write    : Natural := 0;
       Thinking       : Natural :=
         0;  --  Thinking/reasoning tokens (estimated for Anthropic)
       Context_Tokens : Natural := 0;
    end record;
 
-   --  Add two usage values field-by-field.
+   --  Add two usage values field-by-field.  Cache_Read_Known is the logical
+   --  conjunction of both operands: an aggregate is known only when every
+   --  contributing usage value explicitly reported its cache-read count.
    function "+" (Left : Usage; Right : Usage) return Usage;
 
    --  Provider stop reason for a message or turn.
@@ -119,7 +125,7 @@ package LLM.Types is
    type Message is record
       Role      : LLM.Types.Role := User;
       Content   : Content_Block_Vectors.Vector;
-      Tok_Usage : Usage          := (others => 0);
+      Tok_Usage : Usage          := (others => <>);
       Stop      : Stop_Reason    := Unknown_Stop;
       Timestamp : Ada.Strings.Unbounded.Unbounded_String;
    end record;

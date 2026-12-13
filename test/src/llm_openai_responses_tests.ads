@@ -19,6 +19,7 @@ package LLM_OpenAI_Responses_Tests is
    procedure Test_401_Recovery_Exception_Propagates (T : in out Test);
    procedure Test_Non_401_Does_Not_Recover (T : in out Test);
    procedure Test_Usage_Includes_Cache_Write (T : in out Test);
+   procedure Test_Cache_Read_Absent_Unknown (T : in out Test);
    procedure Test_Tool_Result_Image_Serialised (T : in out Test);
    procedure Test_Reasoning_Item_Replayed (T : in out Test);
    procedure Test_Omits_Store_And_Previous_Response (T : in out Test);

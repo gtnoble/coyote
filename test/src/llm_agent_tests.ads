@@ -46,6 +46,9 @@ package LLM_Agent_Tests is
    procedure Test_Multi_Turn_Same_Session_Carries_History (T : in out Test);
    procedure Test_Event_Sequence_Agent_Start_Through_Session_Stats
      (T : in out Test);
+   --  A cache-heavy Anthropic turn bills the normalized uncached input
+   --  (Context_Tokens minus cache traffic), not Input minus cache traffic.
+   procedure Test_Anthropic_Cache_Heavy_Usage_Billing (T : in out Test);
    procedure Test_Unknown_Tool_Becomes_Error_And_Agent_Continues
      (T : in out Test);
    procedure Test_Auto_Retry_On_HTTP_500_Then_Success (T : in out Test);

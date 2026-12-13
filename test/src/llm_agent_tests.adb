@@ -300,6 +300,31 @@ package body LLM_Agent_Tests is
          & """supported_parameters"":[""max_tokens"",""tools""]}]}");
    end Write_Minimal_OpenRouter_Cache;
 
+   --  Write fresh OpenCode Go and OpenRouter catalogues.  The OpenCode Go
+   --  entry selects the Anthropic Messages wire; the matching OpenRouter
+   --  entry supplies nonzero per-million token prices for cost assertions.
+   procedure Write_Cache_Heavy_OpenCode_Go_Caches (Home : String) is
+   begin
+      Write_File
+        (Home & "/.coyote/opencode_go_models_cache.json",
+         "{""fetched_at"":9999999999,""data"":"
+         & "[{""id"":""minimax-m2.7"",""object"":""model""}]}");
+      Write_File
+        (Home & "/.coyote/openrouter_models_cache.json",
+         "{""fetched_at"":9999999999,""data"":"
+         & "[{""id"":""minimax-m2.7"",""name"":""MiniMax M2.7"","
+         & """context_length"":200000,"
+         & """architecture"":{""input_modalities"":[""text""],"
+         & """output_modalities"":[""text""]},"
+         & """pricing"":{""prompt"":""0.000003"","
+         & """completion"":""0.000015"","
+         & """input_cache_read"":""0.0000003"","
+         & """input_cache_write"":""0.00000375""},"
+         & """top_provider"":{""context_length"":200000,"
+         & """max_completion_tokens"":4096},"
+         & """supported_parameters"":[""max_tokens"",""tools""]}]}");
+   end Write_Cache_Heavy_OpenCode_Go_Caches;
+
    --  Build a two-event SSE payload that streams Text then closes with stop.
    --  The payload matches the OpenAI Responses streaming format:
    --    data: <delta-content event>\n\n
@@ -567,7 +592,7 @@ package body LLM_Agent_Tests is
         (Role       => Role,
           Content   => Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      =>
             (if Role = LLM.Types.Assistant then LLM.Types.Stop
              else LLM.Types.Unknown_Stop),
@@ -1272,7 +1297,7 @@ package body LLM_Agent_Tests is
          (Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -1287,6 +1312,7 @@ package body LLM_Agent_Tests is
             (Input       => 3,
              Output      => 2,
              Cache_Read     => 0,
+             Cache_Read_Known => False,
              Cache_Write    => 0,
              Thinking       => 0,
              Context_Tokens => 3),
@@ -4453,6 +4479,178 @@ package body LLM_Agent_Tests is
          raise;
    end Test_Event_Sequence_Agent_Start_Through_Session_Stats;
 
+   --  Anthropic reports Input excluding cache traffic while Context_Tokens
+   --  includes it.  A cache-heavy turn must therefore bill the normalized
+   --  uncached remainder without a negative intermediate cost.
+   procedure Test_Anthropic_Cache_Heavy_Usage_Billing
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+
+      Home                  : constant String   :=
+        "/tmp/coyote_llm_agent_cache_billing";
+      Port                  : constant Positive := 19_140;
+      Agent_Session         : LLM.Agent.Session;
+      End_Usage             : LLM.Types.Usage   := (others => <>);
+      End_Cost_Dmil         : Natural           := 0;
+      Saw_Message_End       : Boolean           := False;
+      Saw_Anthropic_Request : Boolean           := False;
+      Request_Count         : Natural           := 0;
+      Server_Stopped        : Boolean           := False;
+      Home_Was_Set          : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home              : constant String   :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Key_Was_Set           : constant Boolean  :=
+        Ada.Environment_Variables.Exists ("OPENCODE_API_KEY");
+      Old_Key               : constant String   :=
+        Ada.Environment_Variables.Value ("OPENCODE_API_KEY", "");
+      Url_Was_Set           : constant Boolean  :=
+        Ada.Environment_Variables.Exists
+          ("COYOTE_OPENCODE_GO_BASE_URL");
+      Old_Url               : constant String   :=
+        Ada.Environment_Variables.Value
+          ("COYOTE_OPENCODE_GO_BASE_URL", "");
+
+      procedure On_Event (E : LLM.Events.Agent_Event'Class) is
+      begin
+         if E in LLM.Events.Message_End_Event then
+            declare
+               Msg : constant LLM.Events.Message_End_Event :=
+                 LLM.Events.Message_End_Event (E);
+            begin
+               End_Usage       := Msg.Tok_Usage;
+               End_Cost_Dmil   := Msg.Cost_Dmil;
+               Saw_Message_End := True;
+            end;
+         end if;
+      end On_Event;
+
+      function Cache_Heavy_SSE return String is
+         Lf : constant Character := ASCII.LF;
+      begin
+         return
+           "event: message_start" & Lf
+           & "data: {""type"":""message_start"",""message"":{"
+           & """id"":""msg_cache_billing"",""type"":""message"","
+           & """role"":""assistant"",""content"":[ ],"
+           & """usage"":{""input_tokens"":100,""output_tokens"":0,"
+           & """cache_read_input_tokens"":900,"
+           & """cache_creation_input_tokens"":100}}}"
+           & Lf & Lf
+           & "event: content_block_start" & Lf
+           & "data: {""type"":""content_block_start"",""index"":0,"
+           & """content_block"":{""type"":""text"",""text"":""""}}"
+           & Lf & Lf
+           & "event: content_block_delta" & Lf
+           & "data: {""type"":""content_block_delta"",""index"":0,"
+           & """delta"":{""type"":""text_delta"","
+           & """text"":""cached reply""}}"
+           & Lf & Lf
+           & "event: content_block_stop" & Lf
+           & "data: {""type"":""content_block_stop"",""index"":0}"
+           & Lf & Lf
+           & "event: message_delta" & Lf
+           & "data: {""type"":""message_delta"","
+           & """delta"":{""stop_reason"":""end_turn""},"
+           & """usage"":{""output_tokens"":50}}"
+           & Lf & Lf
+           & "event: message_stop" & Lf
+           & "data: {""type"":""message_stop""}"
+           & Lf & Lf;
+      end Cache_Heavy_SSE;
+
+      procedure Handle_Request
+        (Req : Test_HTTP_Server.Request; Res : out Test_HTTP_Server.Response)
+      is
+      begin
+         Request_Count := Request_Count + 1;
+         if To_String (Req.Path) = "/v1/messages" then
+            Saw_Anthropic_Request := True;
+         end if;
+         Res.Status := 200;
+         Add_SSE_Header (Res);
+         Append (Res.Body_Data, Cache_Heavy_SSE);
+      end Handle_Request;
+
+      Srv : Test_HTTP_Server.Server (Handle_Request'Unrestricted_Access);
+   begin
+      Prepare_Test_Home (Home);
+      Write_Cache_Heavy_OpenCode_Go_Caches (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Ada.Environment_Variables.Set ("OPENCODE_API_KEY", "test-key");
+      Ada.Environment_Variables.Set
+        ("COYOTE_OPENCODE_GO_BASE_URL",
+         "http://127.0.0.1:" & Natural_Image (Port));
+      --  The suite disables automatic refresh during Agent.Create.
+      LLM.Model_Registry.Refresh_OpenCode_Go;
+
+      LLM.Agent.Create        (S          => Agent_Session,
+         Model_Spec => "opencode-go/minimax-m2.7",
+         No_Tools   => True);
+
+      Srv.Bind (Port);
+
+      LLM.Agent.Run_Prompt
+        (S        => Agent_Session,
+         Prompt   => "Bill a cache-heavy turn",
+         On_Event => On_Event'Access);
+
+      Srv.Stop;
+      Server_Stopped := True;
+
+      Assert
+        (Request_Count = 1,
+         "Cache-heavy turn should make exactly one provider request");
+      Assert
+        (Saw_Anthropic_Request,
+         "OpenCode Go should dispatch minimax-m2.7 through /v1/messages");
+      Assert
+        (Saw_Message_End,
+         "Message_End_Event should be emitted for the cache-heavy turn");
+      Assert
+        (End_Usage.Input = 100,
+         "Anthropic input_tokens should remain the uncached count");
+      Assert
+        (End_Usage.Cache_Read = 900,
+         "Anthropic cache-read tokens should be preserved");
+      Assert
+        (End_Usage.Cache_Write = 100,
+         "Anthropic cache-creation tokens should be preserved");
+      Assert
+        (End_Usage.Context_Tokens = 1_100,
+         "Anthropic Context_Tokens should include cache traffic");
+      Assert
+        (End_Usage.Output = 50,
+         "Anthropic output tokens should be preserved");
+      Assert
+        (End_Cost_Dmil = 17,
+         "Normalized uncached billing should cost 17 dmil, got "
+         & Natural_Image (End_Cost_Dmil));
+
+      Restore_Env
+        ("COYOTE_OPENCODE_GO_BASE_URL", Url_Was_Set, Old_Url);
+      Restore_Env ("OPENCODE_API_KEY", Key_Was_Set, Old_Key);
+      Restore_Env ("HOME", Home_Was_Set, Old_Home);
+      Cleanup_Test_Home (Home);
+   exception
+      when others =>
+         if not Server_Stopped then
+            begin
+               Srv.Stop;
+            exception
+               when Tasking_Error =>
+                  null;
+            end;
+         end if;
+         Restore_Env
+           ("COYOTE_OPENCODE_GO_BASE_URL", Url_Was_Set, Old_Url);
+         Restore_Env ("OPENCODE_API_KEY", Key_Was_Set, Old_Key);
+         Restore_Env ("HOME", Home_Was_Set, Old_Home);
+         Cleanup_Test_Home (Home);
+         raise;
+   end Test_Anthropic_Cache_Heavy_Usage_Billing;
+
    procedure Test_Unknown_Tool_Becomes_Error_And_Agent_Continues
      (T : in out Test)
    is
@@ -5697,7 +5895,7 @@ package body LLM_Agent_Tests is
         ((Role      => LLM.Types.User,
           Content   => User_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Unknown_Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -5714,7 +5912,7 @@ package body LLM_Agent_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Grok_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -5731,7 +5929,7 @@ package body LLM_Agent_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Luna_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -5745,7 +5943,7 @@ package body LLM_Agent_Tests is
         ((Role      => LLM.Types.Assistant,
           Content   => Unknown_Content,
           Tok_Usage =>
-            (others => 0),
+            (others => <>),
           Stop      => LLM.Types.Stop,
           Timestamp => Null_Unbounded_String));
 
@@ -10151,6 +10349,11 @@ package body LLM_Agent_Tests is
            ("LLM.Agent emits model/start/update/end/stats in order",
             LLM_Agent_Tests
               .Test_Event_Sequence_Agent_Start_Through_Session_Stats'
+              Access));
+      Result.Add_Test
+        (LLM_Agent_Caller.Create
+           ("LLM.Agent bills cache-heavy Anthropic usage without negative cost",
+            LLM_Agent_Tests.Test_Anthropic_Cache_Heavy_Usage_Billing'
               Access));
       Result.Add_Test
         (LLM_Agent_Caller.Create
