@@ -18,7 +18,7 @@ package Coyote_Turn_Summaries is
       Context_Tokens    : Count;
       Context_Window    : Count;
       Output_Tokens     : Count;
-      --  Same-call cache reads and normalized input for the final footer.
+      --  Same-call cache reads and normalized input for this footer.
       --  The input count is independent of any context-window estimate.
       Cache_Read         : Count;
       Cache_Input_Tokens : Count;

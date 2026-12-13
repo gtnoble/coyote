@@ -609,9 +609,7 @@ package body Coyote_App.Frontend.RPC is
                  ("sessionCostDmil",
                   Long_Integer (Data.Session_Cost_Dmil.Value));
             end if;
-            if Kind = Coyote_App.Frontend.Final_Footer
-              and then Coyote_Turn_Summaries.Has_Cache_Reuse (Data)
-            then
+            if Coyote_Turn_Summaries.Has_Cache_Reuse (Data) then
                Metrics.Set_Field
                  ("cacheRead", Long_Integer (Data.Cache_Read.Value));
                Metrics.Set_Field

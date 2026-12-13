@@ -20,8 +20,9 @@ package Coyote_App_History_Tests is
      (T : in out Test);
 
    --  Final footers freeze cache reuse from the last assistant call of the
-   --  turn, while step footers leave both counts unknown.  Replay must not
-   --  inherit an earlier call's hit or reconstruct a missing denominator.
+   --  turn, while step footers report the current call's recorded counts.
+   --  Replay must not inherit an earlier call's usage or reconstruct a
+   --  missing denominator.
    procedure Test_Replay_Final_Cache_Provenance
      (T : in out Test);
 

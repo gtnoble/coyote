@@ -103,9 +103,12 @@ package body Coyote_App.History is
       In_Turn        : Boolean          := False;
       Saw_Asst_Text  : Boolean          := False;
       Turn_Stop      : Unbounded_String := Null_Unbounded_String;
-      Final_Cache_Read  : Coyote_Turn_Summaries.Count :=
+      --  Cache provenance from the assistant call currently being replayed.
+      --  Step and final footers share these captured values, while every new
+      --  call replaces them so absent usage cannot inherit earlier records.
+      Call_Cache_Read  : Coyote_Turn_Summaries.Count :=
         (Known => False, Value => 0);
-      Final_Cache_Input : Coyote_Turn_Summaries.Count :=
+      Call_Cache_Input : Coyote_Turn_Summaries.Count :=
         (Known => False, Value => 0);
 
       --  Return the Tool_Result_Entry whose Id matches, or a blank entry.
@@ -164,6 +167,8 @@ package body Coyote_App.History is
       --  Final footers freeze cache reuse from the last assistant call of the
       --  turn.  Matching live output requires a completed stop/length call;
       --  aborted, error, and unknown stops report both counts as unavailable.
+      --  Step footers bypass this qualification and pass the current call's
+      --  captured values straight to Replay_Data.
       function Final_Replay_Data return Coyote_Turn_Summaries.Snapshot is
          No_Count  : constant Coyote_Turn_Summaries.Count :=
            (Known => False, Value => 0);
@@ -173,9 +178,9 @@ package body Coyote_App.History is
       begin
          return Replay_Data
            (Cache_Read         =>
-              (if Qualifies then Final_Cache_Read else No_Count),
+              (if Qualifies then Call_Cache_Read else No_Count),
             Cache_Input_Tokens =>
-              (if Qualifies then Final_Cache_Input else No_Count));
+              (if Qualifies then Call_Cache_Input else No_Count));
       end Final_Replay_Data;
 
       --  Return the direct message object for either supported session
@@ -465,9 +470,9 @@ package body Coyote_App.History is
                               Turn_Output  := 0;
                               Turn_Context_Known := False;
                               Turn_Output_Known  := False;
-                              Final_Cache_Read :=
+                              Call_Cache_Read  :=
                                 (Known => False, Value => 0);
-                              Final_Cache_Input :=
+                              Call_Cache_Input :=
                                 (Known => False, Value => 0);
                               Call_In_Turn  := 0;
                               Turn_Step     := 0;
@@ -553,12 +558,12 @@ package body Coyote_App.History is
                                    To_Unbounded_String
                                      (Provider & "/" & Model_Id);
                               end if;
-                              --  Every assistant call replaces the final
+                              --  Every assistant call replaces the shared
                               --  cache provenance; absent usage must not
                               --  inherit an earlier step's records.
-                              Final_Cache_Read :=
+                              Call_Cache_Read  :=
                                 (Known => False, Value => 0);
-                              Final_Cache_Input :=
+                              Call_Cache_Input :=
                                 (Known => False, Value => 0);
                               --  Capture token usage for context restore.
                               if Usage.Kind /= JSON_Null_Type then
@@ -596,10 +601,13 @@ package body Coyote_App.History is
                                     Output_Recorded  : constant Boolean :=
                                       Usage.Has_Field ("output");
                                  begin
-                                    Final_Cache_Read := Recorded_Count
+                                    Call_Cache_Read  := Recorded_Count
                                       (Recorded.Cache_Read_Known,
                                        Recorded.Cache_Read);
-                                    Final_Cache_Input := Recorded_Count
+                                    --  Only the normalized contextTokens
+                                    --  value feeds cache-input provenance;
+                                    --  never the turn-context fallback.
+                                    Call_Cache_Input := Recorded_Count
                                       (Context_Count > 0, Context_Count);
                                     Turn_Context :=
                                       (if Context_Count > 0 then Context_Count
@@ -748,7 +756,10 @@ package body Coyote_App.History is
                                       Model_Text => To_String (Cur_Model),
                                       Stop_Reason_Text =>
                                         To_String (Turn_Stop)),
-                                 Data    => Replay_Data);
+                                 Data    =>
+                                   Replay_Data
+                                     (Cache_Read         => Call_Cache_Read,
+                                      Cache_Input_Tokens => Call_Cache_Input));
                               Frontend.Append_Fork_Action
                                 (UUID   => UUID,
                                  Turn_N => Turns_Rendered + 1,

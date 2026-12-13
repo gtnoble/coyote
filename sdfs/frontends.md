@@ -3536,3 +3536,15 @@ unchanged.
 
 Development builds, full Xvfb AUnit (1,254/1,254), GTK interactions (9/9),
 runner containment, and Help checks passed.
+
+## 2026-12-13 — Step summary cache meter (PCR-171)
+
+Step summaries show the same cache reuse meter as final Turn summaries,
+using the cache reads and normalized input from the call that launched
+that step's tool batch. The existing typed footer and worker RPC carry
+these counts. Replayed summaries use the same assistant record; a measured
+zero renders and a missing pair is omitted. Final Turn summary and live
+status behavior, footer timing, Plain output, and saved format do not change.
+
+Development builds, full Xvfb AUnit (1,259/1,259), GTK interactions (9/9),
+runner containment, and Help checks passed.

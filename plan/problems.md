@@ -5626,3 +5626,16 @@ are historical, not current-source qualification.
   GTK interactions (9/9), runner containment, and Help checks passed.
 - **Status:** Implemented and developer-verified; no release, installation,
   or live-provider qualification.
+
+## PCR-171 — Cache reuse in Step summaries (2026-12-13)
+
+- **Category:** Requirements, Design, Code, Test.
+- **Priority:** 3 — Routine GUI enhancement.
+- **Change:** Show cache reuse in each GTK Step summary using the usage of
+  the assistant call that launched the step's tool batch. Reuse the typed
+  footer, worker RPC fields, and saved usage without changing footer timing,
+  the status bar, the final Turn summary, Plain output, or JSONL format.
+- **Verification:** Both development builds, full Xvfb AUnit (1,259/1,259),
+  GTK interactions (9/9), runner containment, and Help checks passed.
+- **Status:** Implemented and developer-verified; no release, installation,
+  or live-provider qualification.

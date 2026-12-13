@@ -370,8 +370,8 @@ package body Coyote_App_Frontend_RPC_Tests is
             "stop reason text must be serialized in metrics");
       end;
 
-      --  The optional cache pair is emitted only for a final footer when
-      --  both counts are known and the recorded input denominator is
+      --  The optional cache pair is emitted for a step or final footer
+      --  when both counts are known and the recorded input denominator is
       --  positive.  A measured zero cache read remains representable.
       Send_Footer
         ("cache final nonzero", Coyote_App.Frontend.Final_Footer,
@@ -385,12 +385,13 @@ package body Coyote_App_Frontend_RPC_Tests is
                       Coyote_Turn_Summaries.Measured (500)));
       Assert_Cache_Pair (0, 500, "measured zero cache pair");
 
-      --  Step footers never expose the pair even when both values are known.
+      --  Step footers carry the same pair and non-cache metrics as final
+      --  footers when both values are known.
       Send_Footer
         ("cache step", Coyote_App.Frontend.Step_Footer,
          Footer_Data (Coyote_Turn_Summaries.Measured (300),
                       Coyote_Turn_Summaries.Measured (1_200)));
-      Assert_No_Cache_Pair ("step footer");
+      Assert_Cache_Pair (300, 1_200, "step cache pair");
       Assert
         (Coyote_App.Utils.Get_String (Payload, "kind") = "step",
          "step footer kind must be unchanged");
@@ -418,6 +419,24 @@ package body Coyote_App_Frontend_RPC_Tests is
          Footer_Data (Coyote_Turn_Summaries.Measured (7),
                       Coyote_Turn_Summaries.Measured (0)));
       Assert_No_Cache_Pair ("zero denominator");
+
+      --  Step footers apply the same omission rules as final footers.
+      Send_Footer
+        ("cache step missing input", Coyote_App.Frontend.Step_Footer,
+         Footer_Data (Coyote_Turn_Summaries.Measured (7), Unknown));
+      Assert_No_Cache_Pair ("step missing denominator");
+
+      Send_Footer
+        ("cache step missing read", Coyote_App.Frontend.Step_Footer,
+         Footer_Data (Unknown,
+                      Coyote_Turn_Summaries.Measured (500)));
+      Assert_No_Cache_Pair ("step missing cache read");
+
+      Send_Footer
+        ("cache step zero input", Coyote_App.Frontend.Step_Footer,
+         Footer_Data (Coyote_Turn_Summaries.Measured (7),
+                      Coyote_Turn_Summaries.Measured (0)));
+      Assert_No_Cache_Pair ("step zero denominator");
 
       --  Legacy producers omit the optional object; no metrics field may
       --  appear and the text/summary/kind payload stays unchanged.

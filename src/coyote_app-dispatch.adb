@@ -135,6 +135,18 @@ package body Coyote_App.Dispatch is
          Plain_Text => Format_Status (State, Extra));
    end Publish_Status;
 
+   procedure Set_Footer_Cache_Reuse
+     (Data : in out Coyote_Turn_Summaries.Snapshot;
+      Usage : LLM.Types.Usage)
+   is
+   begin
+      if Usage.Cache_Read_Known and then Usage.Context_Tokens > 0 then
+         Data.Cache_Read := Coyote_Turn_Summaries.Measured (Usage.Cache_Read);
+         Data.Cache_Input_Tokens :=
+           Coyote_Turn_Summaries.Measured (Usage.Context_Tokens);
+      end if;
+   end Set_Footer_Cache_Reuse;
+
    --  Append a live turn footer and advance the turn counter.
    procedure Append_Live_Turn_Footer
      (Frontend : in out Coyote_App.Frontend.Instance'Class;
@@ -147,9 +159,6 @@ package body Coyote_App.Dispatch is
       Turn_Cost_Dmil    : constant Natural := State.Turn_Cost_Dmil;
       Session_Cost_Dmil : constant Natural := State.Session_Cost_Dmil;
       Stop_Reason_Text  : constant String  := State.Last_Stop_Reason;
-      Usage             : constant LLM.Types.Usage := State.Last_Call_Usage;
-      Cache_Known       : constant Boolean :=
-        Usage.Cache_Read_Known and then Usage.Context_Tokens > 0;
       Footer_Summary    : constant String  :=
         Format_Turn_Summary
           (Context_Tokens    => Context_Tokens,
@@ -159,23 +168,18 @@ package body Coyote_App.Dispatch is
            Turn_Cost_Dmil    => Turn_Cost_Dmil,
            Session_Cost_Dmil => Session_Cost_Dmil,
            Stop_Reason_Text  => Stop_Reason_Text);
-      Data              : constant Coyote_Turn_Summaries.Snapshot :=
+      Data              : Coyote_Turn_Summaries.Snapshot :=
         (Available         => True,
          Context_Tokens    => Measured_If_Positive (Context_Tokens),
          Context_Window    => Measured_If_Positive (Ctx_Window),
          Output_Tokens     => Measured_If_Positive (Output_Tokens),
          Turn_Cost_Dmil    => Measured_If_Positive (Turn_Cost_Dmil),
          Session_Cost_Dmil => Measured_If_Positive (Session_Cost_Dmil),
-         Cache_Read         =>
-           (if Cache_Known then Coyote_Turn_Summaries.Measured
-              (Usage.Cache_Read) else (others => <>)),
-         Cache_Input_Tokens =>
-           (if Cache_Known then Coyote_Turn_Summaries.Measured
-              (Usage.Context_Tokens) else (others => <>)),
          Model_Text        => To_Unbounded_String (Model_Text),
          Stop_Reason_Text  => To_Unbounded_String (Stop_Reason_Text),
          others            => <>);
    begin
+      Set_Footer_Cache_Reuse (Data, State.Last_Call_Usage);
       State.Increment_Turn_Count;
       Frontend.Append_Turn_Footer
         (Format_Turn_Footer_Display
@@ -212,7 +216,7 @@ package body Coyote_App.Dispatch is
            Model_Text       => Model_Text,
            Turn_Cost_Dmil   => Turn_Cost_Dmil,
            Stop_Reason_Text => Stop_Reason_Text);
-      Data             : constant Coyote_Turn_Summaries.Snapshot :=
+      Data             : Coyote_Turn_Summaries.Snapshot :=
         (Available         => True,
          Context_Tokens    => Measured_If_Positive (Context_Tokens),
          Context_Window    => Measured_If_Positive (Ctx_Window),
@@ -226,6 +230,8 @@ package body Coyote_App.Dispatch is
          Stop_Reason_Text  => To_Unbounded_String (Stop_Reason_Text),
          others            => <>);
    begin
+      --  The initiating call's usage is still current at tool-batch end.
+      Set_Footer_Cache_Reuse (Data, State.Last_Call_Usage);
       Frontend.Append_Turn_Footer
         (Format_Turn_Footer_Display
            (Context_Tokens    => Context_Tokens,

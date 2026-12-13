@@ -262,9 +262,8 @@ package Coyote_GUI.Conversation_Stack.Testing is
      (C : Coyote_GUI.Conversation_Stack.Instance)
       return Gtk.Label.Gtk_Label;
 
-   --  Final Turn summary cache reuse meter and its overlaid readout.  Null
-   --  when the footer omitted the field (Step summary, missing pair, or a
-   --  zero normalized input total).
+   --  Turn or Step summary cache reuse meter and its overlaid readout. Null
+   --  when the footer omitted the field (missing pair or zero input).
    function Footer_Cache_Meter
      (C : Coyote_GUI.Conversation_Stack.Instance)
       return Gtk.Progress_Bar.Gtk_Progress_Bar;

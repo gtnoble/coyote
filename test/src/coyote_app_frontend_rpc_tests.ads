@@ -14,8 +14,8 @@ package Coyote_App_Frontend_RPC_Tests is
      (T : in out Test);
    procedure Test_Source_Directory_Is_Forwarded (T : in out Test);
    --  Footer.metrics carries the optional cacheRead/cacheInputTokens pair
-   --  only for a final footer when both counts are known and the recorded
-   --  input denominator is positive.  Step, legacy, and incomplete
+   --  for a step or final footer when both counts are known and the
+   --  recorded input denominator is positive.  Legacy and incomplete
    --  payloads omit the pair.
    procedure Test_Turn_Footer_Metrics_Serialization (T : in out Test);
 

@@ -320,8 +320,9 @@ package body Coyote_App_History_Tests is
          & ",""model"":""m1"","
          & """content"":[{""type"":""text"",""text"":"""
          & Text
-         & """}],""usage"":"
-         & Usage_Json
+         & """}]"
+         & (if Usage_Json'Length > 0 then ",""usage"":" & Usage_Json
+            else "")
          & ",""stopReason"":"""
          & Stop_Reason
          & """}");
@@ -597,6 +598,34 @@ package body Coyote_App_History_Tests is
            & """cacheRead"":5,""cacheWrite"":7,"
            & """contextTokens"":112}");
 
+      --  A second step records an explicit zero cache-read with its own
+      --  positive normalized context count.
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "zero step response", Stop_Reason => "toolUse",
+         Usage_Json => "{""input"":120,""output"":10,"
+           & """cacheRead"":0,""cacheReadKnown"":true,"
+           & """cacheWrite"":0,""contextTokens"":120}");
+
+      --  An assistant message without usage must not inherit the previous
+      --  step's cache measurement.
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "missing step response", Stop_Reason => "toolUse",
+         Usage_Json => "");
+
+      --  The final call of turn one carries distinct values so isolation
+      --  from each step is observable.
+      Append_Assistant_Record
+        (Home => Root, Cwd_Slug => Cwd_Slug,
+         UUID => To_String (Session_Id),
+         Text => "final response", Stop_Reason => "stop",
+         Usage_Json => "{""input"":140,""output"":15,"
+           & """cacheRead"":9,""cacheReadKnown"":true,"
+           & """cacheWrite"":1,""contextTokens"":200}");
+
       --  Turn two records input and output but omits the cache counters
       --  that the context fallback would otherwise sum as zeroes.
       Session_Fixture.Append_User_Message
@@ -637,7 +666,7 @@ package body Coyote_App_History_Tests is
         (UUID => To_String (Session_Id), Frontend => Frontend,
          State => State);
 
-      Assert (Frontend.Footer_Count = 4,
+      Assert (Frontend.Footer_Count = 7,
               "replay should preserve every step and final footer");
 
       for I in 1 .. Frontend.Footer_Count loop
@@ -650,8 +679,12 @@ package body Coyote_App_History_Tests is
       end loop;
 
       Assert (Frontend.Footer_Kinds (1) =
+                Coyote_App.Frontend.Step_Footer
+              and then Frontend.Footer_Kinds (2) =
+                Coyote_App.Frontend.Step_Footer
+              and then Frontend.Footer_Kinds (3) =
                 Coyote_App.Frontend.Step_Footer,
-              "tool-use replay should emit a step footer");
+              "tool-use replay should emit one step footer per call");
       Assert (Frontend.Footer_Data (1).Context_Tokens.Known
               and then Frontend.Footer_Data (1).Context_Tokens.Value = 112,
               "recorded context count should survive replay");
@@ -668,43 +701,81 @@ package body Coyote_App_History_Tests is
               and then
                 not Frontend.Footer_Data (1).Session_Cost_Dmil.Known,
               "replay should not borrow live cost counters");
-      Assert (not Frontend.Footer_Data (1).Cache_Read.Known
+      Assert (Frontend.Footer_Data (1).Cache_Read.Known
+              and then Frontend.Footer_Data (1).Cache_Read.Value = 5
+              and then Frontend.Footer_Data (1).Cache_Input_Tokens.Known
               and then
-                not Frontend.Footer_Data (1).Cache_Input_Tokens.Known,
-              "step footers should not carry turn cache provenance");
+                Frontend.Footer_Data (1).Cache_Input_Tokens.Value = 112,
+              "a positive step should report its call's cache provenance");
 
-      Assert (Frontend.Footer_Kinds (2) =
+      --  A zero cache-read stays measurable at step scope, and its
+      --  denominator is that call's normalized contextTokens value.
+      Assert (Frontend.Footer_Data (2).Cache_Read.Known
+              and then Frontend.Footer_Data (2).Cache_Read.Value = 0
+              and then Frontend.Footer_Data (2).Cache_Input_Tokens.Known
+              and then
+                Frontend.Footer_Data (2).Cache_Input_Tokens.Value = 120,
+              "a zero step should report its measured cache provenance");
+      Assert (Frontend.Footer_Data (2).Context_Tokens.Known
+              and then Frontend.Footer_Data (2).Context_Tokens.Value = 120,
+              "a zero step should retain its own context count");
+
+      --  An absent usage object leaves the cache measurement unavailable.
+      Assert (not Frontend.Footer_Data (3).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (3).Cache_Input_Tokens.Known,
+              "a missing step should not inherit cache provenance");
+
+      Assert (Frontend.Footer_Kinds (4) =
                 Coyote_App.Frontend.Final_Footer
-              and then Frontend.Footer_Kinds (3) =
+              and then Frontend.Footer_Kinds (5) =
                 Coyote_App.Frontend.Final_Footer
-              and then Frontend.Footer_Kinds (4) =
+              and then Frontend.Footer_Kinds (6) =
+                Coyote_App.Frontend.Final_Footer
+              and then Frontend.Footer_Kinds (7) =
                 Coyote_App.Frontend.Final_Footer,
               "completed replay should preserve final footers");
-      Assert (To_String (Frontend.Footer_Data (2).Stop_Reason_Text) =
+
+      --  The final call's values are its own, not any step's.
+      Assert (To_String (Frontend.Footer_Data (4).Stop_Reason_Text) =
                 "stop",
               "typed footer should retain the final stop reason");
-      Assert (not Frontend.Footer_Data (2).Context_Tokens.Known,
-              "partial usage should not manufacture a context count");
-      Assert (not Frontend.Footer_Data (2).Cache_Read.Known
-              and then
-                not Frontend.Footer_Data (2).Cache_Input_Tokens.Known,
-              "a partial final call should not inherit the step cache hit");
-      Assert (Frontend.Footer_Data (2).Output_Tokens.Known
-              and then Frontend.Footer_Data (2).Output_Tokens.Value = 40,
-              "recorded output should survive partial usage");
-      Assert (not Frontend.Footer_Data (3).Context_Tokens.Known
-              and then
-                not Frontend.Footer_Data (3).Output_Tokens.Known,
-              "absent usage should remain unknown");
       Assert (Frontend.Footer_Data (4).Context_Tokens.Known
-              and then Frontend.Footer_Data (4).Context_Tokens.Value = 0,
-              "a recorded zero context count should stay measured");
-      Assert (Frontend.Footer_Data (4).Output_Tokens.Known
-              and then Frontend.Footer_Data (4).Output_Tokens.Value = 0,
-              "a recorded zero output count should stay measured");
-      Assert (not Frontend.Footer_Data (4).Cache_Read.Known
+              and then Frontend.Footer_Data (4).Context_Tokens.Value = 200,
+              "a final call should report its own context count");
+      Assert (Frontend.Footer_Data (4).Cache_Read.Known
+              and then Frontend.Footer_Data (4).Cache_Read.Value = 9
+              and then Frontend.Footer_Data (4).Cache_Input_Tokens.Known
               and then
-                not Frontend.Footer_Data (4).Cache_Input_Tokens.Known,
+                Frontend.Footer_Data (4).Cache_Input_Tokens.Value = 200,
+              "a final call should report only its own cache provenance");
+
+      Assert (not Frontend.Footer_Data (5).Context_Tokens.Known,
+              "partial usage should not manufacture a context count");
+      Assert (not Frontend.Footer_Data (5).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (5).Cache_Input_Tokens.Known,
+              "a partial final call should not inherit the step cache hit");
+      Assert (Frontend.Footer_Data (5).Output_Tokens.Known
+              and then Frontend.Footer_Data (5).Output_Tokens.Value = 40,
+              "recorded output should survive partial usage");
+      Assert (not Frontend.Footer_Data (6).Context_Tokens.Known
+              and then
+                not Frontend.Footer_Data (6).Output_Tokens.Known,
+              "absent usage should remain unknown");
+      Assert (not Frontend.Footer_Data (6).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (6).Cache_Input_Tokens.Known,
+              "absent usage should not inherit cache provenance");
+      Assert (Frontend.Footer_Data (7).Context_Tokens.Known
+              and then Frontend.Footer_Data (7).Context_Tokens.Value = 0,
+              "a recorded zero context count should stay measured");
+      Assert (Frontend.Footer_Data (7).Output_Tokens.Known
+              and then Frontend.Footer_Data (7).Output_Tokens.Value = 0,
+              "a recorded zero output count should stay measured");
+      Assert (not Frontend.Footer_Data (7).Cache_Read.Known
+              and then
+                not Frontend.Footer_Data (7).Cache_Input_Tokens.Known,
               "legacy zero cache and zero context should remain unknown");
 
       if Ada.Directories.Exists (Root) then
@@ -848,10 +919,12 @@ package body Coyote_App_History_Tests is
                  & " should be final");
       end loop;
 
-      Assert (not Frontend.Footer_Data (1).Cache_Read.Known
+      Assert (Frontend.Footer_Data (1).Cache_Read.Known
+              and then Frontend.Footer_Data (1).Cache_Read.Value = 5
+              and then Frontend.Footer_Data (1).Cache_Input_Tokens.Known
               and then
-                not Frontend.Footer_Data (1).Cache_Input_Tokens.Known,
-              "step footer should not expose cache provenance");
+                Frontend.Footer_Data (1).Cache_Input_Tokens.Value = 112,
+              "step footer should expose its call's cache provenance");
 
       Assert (Frontend.Footer_Data (2).Cache_Read.Known
               and then Frontend.Footer_Data (2).Cache_Read.Value = 0,

@@ -44,9 +44,24 @@ prefix reads over the final model call's normalized recorded input, needs no
 model context-window limit, shows a measured zero, and omits an absent or
 invalid pair. Optional footer `metrics` fields `cacheRead` and
 `cacheInputTokens` carry that pair, and new and legacy replay render the meter
-when valid. Step summaries, Plain output, and the session schema are
-unchanged. This is a documentation amendment; no build, test run,
-qualification, or acceptance claim is made.
+when valid. Step summaries were unchanged at that revision, as were Plain
+output and the session schema. This is a documentation amendment; no build,
+test run, qualification, or acceptance claim is made.
+
+**Cache reuse Step-summary amendment (2026-12-13):** REQ-CORE-110b is
+extended from the final `Turn summary` to both the final `Turn summary` and
+the GTK `Step summary`. A Step summary reports the same-call snapshot for the
+model call that initiated its tool batch, that is, the assistant call whose
+tool-use stop produced the tools summarized by that step. It uses the same
+optional footer `metrics` fields `cacheRead` and `cacheInputTokens`, shows a
+measured zero, and omits the meter when either value is absent or invalid or
+the recorded input total is zero. Step-footer timing, Plain output, and
+the JSONL schema are unchanged; the values come from the existing saved usage
+fields of that assistant call. The earlier `Cache reuse meter` and `Cache
+reuse Turn-summary` amendments remain historical records of their revisions
+and are superseded only where they state that Step summaries do not show the
+meter. This is a documentation amendment; no build, test run, qualification,
+or acceptance claim is made.
 
 **Project Plan:** `plan/project-plan.md`
 **Approved native-math target amendment (2026-10-24, PCR-125):**
@@ -923,25 +938,28 @@ meter shall follow the selected agent and be retained per runtime agent
 independently of transcript replay.
 
 **REQ-CORE-110b** (D)
-In addition to the status bar meter, the GTK final `Turn summary` shall place
-a `Cache reuse rate` meter beside `Context used`; a Step summary shall not
-show it.  The meter shall report the final model call of that turn as the
-frozen fraction of provider-reported cached prefix-read tokens over that
-call's normalized recorded input token total.  The normalized recorded input
-shall be the prompt
-total used for that call, with cache reads and writes included where the
-provider reports them separately; cache writes shall not count as reuse.  The
-meter shall use the recorded input total as its denominator and shall neither
-require nor substitute a model context-window limit.  It shall show the
-cached and input token counts and the truncated percentage inside the meter.
-It shall show a measured zero when a zero cached-read count is recorded with
-a positive input total, and shall omit the field when the cached-read count
-or the input total is absent or invalid, or when the input total is zero.
-The optional footer `metrics` fields `cacheRead` and `cacheInputTokens` shall
-carry the pair.  A live final turn and a replayed final turn, including a
-legacy session record, shall render the meter when their recorded values are
-valid.  The summary shall use the existing saved usage fields without
-adding a session field. Step summaries and Plain output shall be unchanged.
+In addition to the status bar meter, the GTK final `Turn summary` and each
+GTK `Step summary` shall place a `Cache reuse rate` meter beside `Context
+used` when that summary's recorded cache pair is valid.  A Step summary shall
+report the same-call snapshot for the model call that initiated its tool
+batch: the assistant call whose tool-use stop produced the tools summarized
+by that step.  Each meter shall report that call as the frozen fraction of
+provider-reported cached prefix-read tokens over the call's normalized
+recorded input token total.  The normalized recorded input shall be the
+prompt total used for that call, with cache reads and writes included where
+the provider reports them separately; cache writes shall not count as reuse.
+The meter shall use the recorded input total as its denominator and shall
+neither require nor substitute a model context-window limit.  It shall show
+the cached and input token counts and the truncated percentage inside the
+meter.  It shall show a measured zero when a zero cached-read count is
+recorded with a positive input total, and shall omit the field when the
+cached-read count or the input total is absent or invalid, or when the input
+total is zero.  The optional footer `metrics` fields `cacheRead` and
+`cacheInputTokens` shall carry the pair for final and Step summaries.  A live
+summary and a replayed summary, including a legacy session record, shall
+render the meter when its recorded values are valid.  The summary shall use
+the existing saved usage fields without adding a session field. Step-footer
+timing, Plain output, and the JSONL schema shall be unchanged.
 
 **REQ-CORE-111** (D)
 Completed assistant response blocks in the GTK conversation shall be rendered
@@ -2532,7 +2550,7 @@ STP §4.6.
 | REQ-CORE-100..107 | Retired Acme frontend commands (historical) | D | TC-100..107 |
 | REQ-CORE-108..108b | Retired Acme fork-token interface (historical) | D | TC-108..108b |
 | REQ-CORE-109 | Retired Acme SetDefault command (historical) | D | TC-109 |
-| REQ-CORE-110, 110a, 110b, 111..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences with shared-picker model and thinking defaults, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, the organized per-agent status footer with a single-line Status field, tool counts, `Context used` and `Cache reuse rate` meters, coordinator-global subagent fields, session fields, and the final-Turn-summary `Cache reuse rate` meter | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; status cache-reuse and legacy cache-read inference tests; final-turn-summary cache-reuse and legacy replay tests; DEM-033, DEM-042..044 |
+| REQ-CORE-110, 110a, 110b, 111..119, 124..129, 133..139 | GUI frontend capabilities, including Preferences with shared-picker model and thinking defaults, ordered skill-directory editing, display math, zoom, component-stack conversation presentation, completion notifications, Change Model search, the organized per-agent status footer with a single-line Status field, tool counts, `Context used` and `Cache reuse rate` meters, coordinator-global subagent fields, session fields, and the final-Turn- and Step-summary `Cache reuse rate` meters | D/T/I | TC-110..119, TC-124..129, TC-133..139; GUI regression tests including `Coyote.GUI layout and shutdown lifecycle`; status cache-reuse and legacy cache-read inference tests; final-Turn- and Step-summary cache-reuse and legacy replay tests; DEM-033, DEM-042..044 |
 | REQ-CORE-117 | Persistent HTTP low-speed timeout, new-session application, retry and cancellation policy | D/T/I | Settings/queue/HTTP tests; PCR-126 agent wiring, timeout and cancellation cases; offline Plain/RPC lifecycle harness; `plan/evidence/http-timeout-2026-11-07/`; DEM-033 remains interactive qualification |
 | REQ-CORE-115, 115a, 115c | Virtual-agent tree, selected-agent routing, headless subagent RPC, and session-scoped reset/review semantics | D/T/I | DEM-050..053; frontend GUI and RPC service/transport reset tests; source inspection |
 | REQ-CORE-113a..113c | GUI Help menu, Yelp topics, Edit menu, Product Information dialog, menu taxonomy, title, dialog, support-window, lifecycle-status, and desktop interaction conventions | D/T/I | DEM-036..039; Coyote_Help tests; Mallard validation; source inspection |

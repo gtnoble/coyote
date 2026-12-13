@@ -48,10 +48,13 @@ package body Coyote_App_Tests is
    type Footer_Capture_Frontend is new
      Coyote_App.Frontend.Plain.Instance with
       record
-         Footer_Count : Natural := 0;
-         Last_Kind    : Coyote_App.Frontend.Footer_Kind :=
+         Footer_Count   : Natural := 0;
+         Step_Count     : Natural := 0;
+         Final_Count    : Natural := 0;
+         Last_Kind      : Coyote_App.Frontend.Footer_Kind :=
            Coyote_App.Frontend.Final_Footer;
-         Last_Data    : Coyote_Turn_Summaries.Snapshot;
+         Last_Data      : Coyote_Turn_Summaries.Snapshot;
+         Last_Step_Data : Coyote_Turn_Summaries.Snapshot;
       end record;
 
    overriding procedure Append_Turn_Footer
@@ -77,6 +80,12 @@ package body Coyote_App_Tests is
       F.Footer_Count := F.Footer_Count + 1;
       F.Last_Kind := Kind;
       F.Last_Data := Data;
+      if Kind = Coyote_App.Frontend.Step_Footer then
+         F.Step_Count := F.Step_Count + 1;
+         F.Last_Step_Data := Data;
+      else
+         F.Final_Count := F.Final_Count + 1;
+      end if;
    end Append_Turn_Footer;
 
    --  ── Model ─────────────────────────────────────────────────────────────
@@ -779,6 +788,311 @@ package body Coyote_App_Tests is
          and then not Frontend.Last_Data.Cache_Input_Tokens.Known,
          "missing final usage must not inherit the prior cache pair");
    end Test_Dispatch_Final_Footer_Cache_Reuse;
+
+   --  Live step footers capture the tool-use call that preceded each batch.
+   --  Every step reports that call's cache provenance and the turn's token
+   --  samples; absent usage must not inherit an earlier step's counts.  The
+   --  final footer remains isolated to the final model call.
+   procedure Test_Dispatch_Step_Footer_Capture (T : in out Test) is
+      pragma Unreferenced (T);
+      Frontend : Footer_Capture_Frontend;
+      State    : App_State;
+      Section  : Section_Kind := No_Section;
+
+      Start : constant LLM.Events.Agent_Start_Event :=
+        (LLM.Events.Agent_Event with null record);
+      End_Run : constant LLM.Events.Agent_End_Event :=
+        (LLM.Events.Agent_Event with
+         Was_Aborted => False,
+         Error_Msg   => Null_Unbounded_String);
+      Stats : constant LLM.Events.Session_Stats_Event :=
+        (LLM.Events.Agent_Event with
+         Cost_Dmil      => 0,
+         Input          => 0,
+         Output         => 0,
+         Cache_Read     => 0,
+         Cache_Write    => 0,
+         Total          => 0,
+         Context_Tokens => 0);
+
+      procedure Send
+        (Stop : LLM.Types.Stop_Reason;
+         U    : LLM.Types.Usage)
+      is
+         Ev : constant LLM.Events.Message_End_Event :=
+           (LLM.Events.Agent_Event with
+              Stop      => Stop,
+              Err_Msg   => Null_Unbounded_String,
+              Tok_Usage => U,
+              Cost_Dmil => 0);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end Send;
+
+      procedure Start_Tool (Id : String) is
+         Ev : constant LLM.Events.Tool_Execution_Start_Event :=
+           (LLM.Events.Agent_Event with
+              Tool_Call_Id => To_Unbounded_String (Id),
+              Tool_Name    => To_Unbounded_String ("bash"),
+              Args_Json    => Null_Unbounded_String);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end Start_Tool;
+
+      procedure End_Tool (Id : String) is
+         Ev : constant LLM.Events.Tool_Execution_End_Event :=
+           (LLM.Events.Agent_Event with
+              Tool_Call_Id => To_Unbounded_String (Id),
+              Tool_Name    => To_Unbounded_String ("bash"),
+              Result_Text  => Null_Unbounded_String,
+              others       => <>);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end End_Tool;
+
+      procedure Assert_Step
+        (Where             : String;
+         Step_Total        : Natural;
+         Context_Tokens    : Natural;
+         Output_Tokens     : Natural;
+         Cache_Read_Known  : Boolean;
+         Cache_Read        : Natural;
+         Cache_Input_Known : Boolean;
+         Cache_Input       : Natural)
+      is
+         D : constant Coyote_Turn_Summaries.Snapshot :=
+           Frontend.Last_Step_Data;
+      begin
+         Assert
+           (Frontend.Step_Count = Step_Total,
+            Where & ": exactly one step footer per completed batch");
+         Assert
+           (Frontend.Last_Kind = Coyote_App.Frontend.Step_Footer,
+            Where & ": latest footer must be a step");
+         Assert (D.Available, Where & ": typed step data must be available");
+         Assert
+           (D.Context_Tokens.Known
+            and then D.Context_Tokens.Value = Context_Tokens,
+            Where & ": step context tokens");
+         Assert
+           (D.Output_Tokens.Known
+            and then D.Output_Tokens.Value = Output_Tokens,
+            Where & ": step output tokens");
+         Assert
+           (D.Context_Window.Known
+            and then D.Context_Window.Value = 200_000,
+            Where & ": step context window");
+         Assert
+           (To_String (D.Model_Text) = "anthropic/m1",
+            Where & ": step model");
+         Assert
+           (To_String (D.Stop_Reason_Text) = "toolUse",
+            Where & ": step stop reason");
+         Assert
+           (not D.Session_Cost_Dmil.Known,
+            Where & ": step session cost must stay unknown");
+         Assert
+           (D.Cache_Read.Known = Cache_Read_Known,
+            Where & ": step cache-read known");
+         if Cache_Read_Known then
+            Assert
+              (D.Cache_Read.Value = Cache_Read,
+               Where & ": step cache-read value");
+         end if;
+         Assert
+           (D.Cache_Input_Tokens.Known = Cache_Input_Known,
+            Where & ": step cache-input known");
+         if Cache_Input_Known then
+            Assert
+              (D.Cache_Input_Tokens.Value = Cache_Input,
+               Where & ": step cache-input value");
+         end if;
+      end Assert_Step;
+
+   begin
+      Coyote_App.Frontend.Plain.Create
+        (Coyote_App.Frontend.Plain.Instance (Frontend));
+      Dispatch_Event (Start, Frontend, State, Section);
+      State.Set_Model ("anthropic/m1");
+      State.Set_Context_Window (200_000);
+      State.Set_Text_Emitted (True);
+
+      --  Step one: a cache hit on the tool-use call.
+      Send
+        (LLM.Types.Tool_Use,
+         (Input => 100, Output => 20, Cache_Read => 80,
+          Cache_Read_Known => True, Cache_Write => 20,
+          Thinking => 0, Context_Tokens => 200));
+      Start_Tool ("step-1");
+      End_Tool ("step-1");
+      Assert_Step
+        (Where             => "cache hit",
+         Step_Total        => 1,
+         Context_Tokens    => 200,
+         Output_Tokens     => 20,
+         Cache_Read_Known  => True,
+         Cache_Read        => 80,
+         Cache_Input_Known => True,
+         Cache_Input       => 200);
+
+      --  Step two: an explicitly measured zero read with a positive input
+      --  total remains measurable rather than being treated as absent.
+      Send
+        (LLM.Types.Tool_Use,
+         (Input => 300, Output => 5, Cache_Read => 0,
+          Cache_Read_Known => True, Cache_Write => 0,
+          Thinking => 0, Context_Tokens => 300));
+      Start_Tool ("step-2");
+      End_Tool ("step-2");
+      Assert_Step
+        (Where             => "measured zero",
+         Step_Total        => 2,
+         Context_Tokens    => 300,
+         Output_Tokens     => 5,
+         Cache_Read_Known  => True,
+         Cache_Read        => 0,
+         Cache_Input_Known => True,
+         Cache_Input       => 300);
+
+      --  Step three: absent usage replaces the call provenance with
+      --  unavailable counts and must not inherit the zero sample above.
+      Send (LLM.Types.Tool_Use, (others => <>));
+      Start_Tool ("step-3");
+      End_Tool ("step-3");
+      Assert_Step
+        (Where             => "missing usage",
+         Step_Total        => 3,
+         Context_Tokens    => 300,
+         Output_Tokens     => 5,
+         Cache_Read_Known  => False,
+         Cache_Read        => 0,
+         Cache_Input_Known => False,
+         Cache_Input       => 0);
+
+      --  The final call owns the final footer's cache pair; the preceding
+      --  step samples must neither leak into it nor be rewritten by it.
+      Send
+        (LLM.Types.Stop,
+         (Input => 50, Output => 10, Cache_Read => 25,
+          Cache_Read_Known => True, Cache_Write => 5,
+          Thinking => 0, Context_Tokens => 80));
+      Dispatch_Event (End_Run, Frontend, State, Section);
+      Dispatch_Event (Stats, Frontend, State, Section);
+      Assert
+        (Frontend.Final_Count = 1
+         and then Frontend.Last_Kind = Coyote_App.Frontend.Final_Footer,
+         "final footer must be appended once");
+      Assert
+        (Frontend.Last_Data.Cache_Read.Known
+         and then Frontend.Last_Data.Cache_Read.Value = 25,
+         "final footer must use the final call's cache read");
+      Assert
+        (Frontend.Last_Data.Cache_Input_Tokens.Known
+         and then Frontend.Last_Data.Cache_Input_Tokens.Value = 80,
+         "final footer must use the final call's cache input");
+      Assert
+        (Frontend.Last_Data.Context_Tokens.Known
+         and then Frontend.Last_Data.Context_Tokens.Value = 80,
+         "final footer must use the final call's context tokens");
+      Assert
+        (not Frontend.Last_Step_Data.Cache_Read.Known
+         and then not Frontend.Last_Step_Data.Cache_Input_Tokens.Known,
+         "final call must not rewrite the last step's cache provenance");
+      Assert
+        (Frontend.Footer_Count = 4,
+         "three step footers and one final footer must be appended");
+   end Test_Dispatch_Step_Footer_Capture;
+
+   --  A parallel tool batch emits one step footer only when its last tool
+   --  completes, regardless of the order in which the tools finish.
+   procedure Test_Dispatch_Step_Footer_Parallel_Batch
+     (T : in out Test) is
+      pragma Unreferenced (T);
+      Frontend : Footer_Capture_Frontend;
+      State    : App_State;
+      Section  : Section_Kind := No_Section;
+
+      Start : constant LLM.Events.Agent_Start_Event :=
+        (LLM.Events.Agent_Event with null record);
+
+      procedure Send
+        (Stop : LLM.Types.Stop_Reason;
+         U    : LLM.Types.Usage)
+      is
+         Ev : constant LLM.Events.Message_End_Event :=
+           (LLM.Events.Agent_Event with
+              Stop      => Stop,
+              Err_Msg   => Null_Unbounded_String,
+              Tok_Usage => U,
+              Cost_Dmil => 0);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end Send;
+
+      procedure Start_Tool (Id : String) is
+         Ev : constant LLM.Events.Tool_Execution_Start_Event :=
+           (LLM.Events.Agent_Event with
+              Tool_Call_Id => To_Unbounded_String (Id),
+              Tool_Name    => To_Unbounded_String ("bash"),
+              Args_Json    => Null_Unbounded_String);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end Start_Tool;
+
+      procedure End_Tool (Id : String) is
+         Ev : constant LLM.Events.Tool_Execution_End_Event :=
+           (LLM.Events.Agent_Event with
+              Tool_Call_Id => To_Unbounded_String (Id),
+              Tool_Name    => To_Unbounded_String ("bash"),
+              Result_Text  => Null_Unbounded_String,
+              others       => <>);
+      begin
+         Dispatch_Event (Ev, Frontend, State, Section);
+      end End_Tool;
+
+   begin
+      Coyote_App.Frontend.Plain.Create
+        (Coyote_App.Frontend.Plain.Instance (Frontend));
+      Dispatch_Event (Start, Frontend, State, Section);
+      State.Set_Model ("anthropic/m1");
+      State.Set_Context_Window (200_000);
+      State.Set_Text_Emitted (True);
+
+      Send
+        (LLM.Types.Tool_Use,
+         (Input => 40, Output => 8, Cache_Read => 30,
+          Cache_Read_Known => True, Cache_Write => 10,
+          Thinking => 0, Context_Tokens => 80));
+      Start_Tool ("parallel-1");
+      Start_Tool ("parallel-2");
+      Assert
+        (State.Tools_Running = 2,
+         "both parallel tools must be running");
+
+      --  Finish the second tool first; the batch is still open.
+      End_Tool ("parallel-2");
+      Assert
+        (Frontend.Step_Count = 0 and then Frontend.Footer_Count = 0,
+         "first completion in a parallel batch must not emit a step");
+      Assert
+        (State.Tools_Running = 1 and then State.Turn_Step = 0,
+         "running count must decrement without advancing the step");
+
+      --  The last completion closes the batch and emits exactly one step.
+      End_Tool ("parallel-1");
+      Assert
+        (Frontend.Step_Count = 1 and then Frontend.Footer_Count = 1,
+         "last completion in a parallel batch must emit one step");
+      Assert
+        (State.Tools_Running = 0 and then State.Turn_Step = 1,
+         "completed batch must advance the step once");
+      Assert
+        (Frontend.Last_Data.Cache_Read.Known
+         and then Frontend.Last_Data.Cache_Read.Value = 30
+         and then Frontend.Last_Data.Cache_Input_Tokens.Known
+         and then Frontend.Last_Data.Cache_Input_Tokens.Value = 80,
+         "the single step must carry the batch call's cache pair");
+   end Test_Dispatch_Step_Footer_Parallel_Batch;
 
    --  ── App_State Last_Stop_Reason ────────────────────────────────────────
    procedure Test_State_Last_Stop_Reason_Initial (T : in out Test) is
@@ -2052,6 +2366,14 @@ package body Coyote_App_Tests is
         (App_State_Caller.Create
            ("Dispatch final footer: cache pair from the final model call",
             Coyote_App_Tests.Test_Dispatch_Final_Footer_Cache_Reuse'Access));
+      Result.Add_Test
+        (App_State_Caller.Create
+           ("Dispatch step footer: per-step cache samples and final isolation",
+            Coyote_App_Tests.Test_Dispatch_Step_Footer_Capture'Access));
+      Result.Add_Test
+        (App_State_Caller.Create
+           ("Dispatch step footer: parallel batch emits one step",
+            Coyote_App_Tests.Test_Dispatch_Step_Footer_Parallel_Batch'Access));
       Result.Add_Test
         (App_State_Caller.Create
            ("Stats model part: non-empty when model is set",

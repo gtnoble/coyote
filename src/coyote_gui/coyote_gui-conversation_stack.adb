@@ -2354,7 +2354,10 @@ package body Coyote_GUI.Conversation_Stack is
          Coyote_GUI.Footer_Fields.Set_Cache_Reuse
            (Meter, Readout, Data.Cache_Read.Value,
             Data.Cache_Input_Tokens.Value, Known => True,
-            Call_Description => "the final model call of this turn");
+            Call_Description =>
+              (if Kind = Coyote_GUI.Step_Footer
+               then "the model call for this step"
+               else "the final model call of this turn"));
          Apply_Style (Caption);
          Apply_Style (Meter);
          Apply_Style (Readout);
@@ -2401,9 +2404,7 @@ package body Coyote_GUI.Conversation_Stack is
                   Format_SI_Count (Data.Context_Tokens.Value) & " tokens");
             end if;
          end if;
-         if Kind = Coyote_GUI.Final_Footer
-           and then Coyote_Turn_Summaries.Has_Cache_Reuse (Data)
-         then
+         if Coyote_Turn_Summaries.Has_Cache_Reuse (Data) then
             Add_Cache_Meter;
          end if;
          if Data.Output_Tokens.Known then
