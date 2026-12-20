@@ -10,6 +10,7 @@ with Coyote_App.Utils;
 with Coyote_Turn_Summaries;
 with GNAT.OS_Lib;
 with GNATCOLL.JSON;
+with LLM.Steering;
 
 package body Coyote_App_Frontend_RPC_Tests is
 
@@ -136,6 +137,44 @@ package body Coyote_App_Frontend_RPC_Tests is
          Coyote_App.Agent_RPC.Service.Stop (Service);
          raise;
    end Test_Source_Directory_Is_Forwarded;
+
+   procedure Test_Reader_Does_Not_Replay_Idle_Command
+     (T : in out Test)
+   is
+      pragma Unreferenced (T);
+      Service  : Coyote_App.Agent_RPC.Service.Service;
+      Frontend : Coyote_App.Frontend.RPC.Instance;
+      Path     : constant String := Test_Endpoint;
+      Inbox    : access LLM.Steering.Inbox;
+      Messages : LLM.Steering.Message_List;
+   begin
+      Remove_Path (Path);
+      Coyote_App.Agent_RPC.Service.Start (Service, Path, On_Frame'Access);
+      Frontend.Create (Path, "worker", "root");
+      delay 0.1;
+      Inbox := Frontend.Steering_Inbox;
+      Assert (Inbox /= null, "the RPC frontend exposes its steering inbox");
+      Inbox.Open_Run;
+      Coyote_App.Agent_RPC.Service.Send_Command
+        (Service, "worker", "steer-1", Steer,
+         "{""text"":""look in private""}");
+      --  Allow several idle reader timeouts after the single frame.
+      delay 0.25;
+      Inbox.Drain (Messages);
+      Assert
+        (Natural (Messages.Length) = 1,
+         "an idle reader timeout must not replay the previous command");
+      Assert
+        (To_String (Messages.First_Element.Text) = "look in private",
+         "the queued steering text must survive intact");
+      Frontend.Shutdown;
+      Coyote_App.Agent_RPC.Service.Stop (Service);
+   exception
+      when others =>
+         Frontend.Shutdown;
+         Coyote_App.Agent_RPC.Service.Stop (Service);
+         raise;
+   end Test_Reader_Does_Not_Replay_Idle_Command;
 
    procedure Test_Turn_Footer_Metrics_Serialization
      (T : in out Test)
@@ -497,6 +536,10 @@ package body Coyote_App_Frontend_RPC_Tests is
         (Caller.Create
            ("RPC frontend forwards source directory",
             Test_Source_Directory_Is_Forwarded'Access));
+      Result.Add_Test
+        (Caller.Create
+           ("RPC frontend does not replay commands on idle timeout",
+            Test_Reader_Does_Not_Replay_Idle_Command'Access));
       Result.Add_Test
         (Caller.Create
            ("RPC frontend serializes typed footer metrics and cache pair",

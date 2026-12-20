@@ -239,10 +239,11 @@ package body Coyote_App.Frontend.RPC is
    end Accept_Steering;
 
    task body Reader_Task is
-      Value  : Frame;
-      Status : Receive_Status;
-      Error  : Unbounded_String;
-      Ready  : Boolean;
+      Value    : Frame;
+      Status   : Receive_Status;
+      Error    : Unbounded_String;
+      Ready    : Boolean;
+      Received : Boolean := False;
       Stop_Now : Boolean := False;
    begin
       accept Start;
@@ -257,20 +258,20 @@ package body Coyote_App.Frontend.RPC is
             exit Reader_Loop when Stop_Now;
             State.all.Channel_Guard.Acquire;
             begin
-               if not Receive_Frame
-                   (State.all.Channel, Value, Status, Error,
-                    Timeout => 0.01, Ready => Ready)
-               then
-                  State.all.Channel_Guard.Release;
-                  exit Reader_Loop when Ready;
-               end if;
+               Received := Receive_Frame
+                 (State.all.Channel, Value, Status, Error,
+                  Timeout => 0.01, Ready => Ready);
                State.all.Channel_Guard.Release;
             exception
                when others =>
                   State.all.Channel_Guard.Release;
                   exit Reader_Loop;
             end;
-            if Value.Kind = Command then
+            if not Received then
+               --  An idle timeout leaves Value unchanged; never dispatch the
+               --  previous frame again.  Exit on peer close or receive error.
+               exit Reader_Loop when Ready or else Length (Error) > 0;
+            elsif Value.Kind = Command then
                if Value.Command_Name = Steer then
                   Accept_Steering (Value, State);
                elsif Value.Command_Name = Prompt then
