@@ -17,3 +17,6 @@ gtkada = "^26.0.0"
 
 [[depends-on]]
 sha2 = "^2.0.0"
+
+[[depends-on]]
+libsdl2 = "^2.24.0"

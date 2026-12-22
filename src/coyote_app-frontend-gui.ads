@@ -1,3 +1,4 @@
+with Ada.Real_Time;
 --  Coyote_App.Frontend.GUI — GTK3 graphical frontend.
 --
 --  Implements Coyote_App.Frontend.Instance by:
@@ -38,6 +39,7 @@ with Coyote_GUI.Providers_Window;
 with Coyote_GUI.Updates;
 with Coyote_App.Agent_Registry;
 with Coyote_App.Agent_RPC.Service;
+with Glib.Main;
 with Gtk.Accel_Group;
 with Gtk.Combo_Box_Text;
 with Gtk.Box;
@@ -292,6 +294,8 @@ private
    --  selection closes the visible stream sections and reports "stopping"
    --  immediately on the GTK task before requesting the agent abort.
    procedure Request_Stop (F : in out Instance);
+   function Poll_Dictation return Boolean;
+   procedure Ensure_Dictation_Timer (F : in out Instance);
 
    protected type Session_Reference is
       procedure Set (Value : access LLM.Agent.Session);
@@ -399,6 +403,15 @@ private
       Menu_Bar                : Gtk.Menu_Bar.Gtk_Menu_Bar;
       Prompt_View             : Gtk.Text_View.Gtk_Text_View;
       Prompt_Buf              : Gtk.Text_Buffer.Gtk_Text_Buffer;
+      Dictate_Btn             : Gtk.Button.Gtk_Button;
+      Dictation_Stop          : Gtk.Button.Gtk_Button;
+      Dictation_Cancel        : Gtk.Button.Gtk_Button;
+      Dictation_Label         : Gtk.Label.Gtk_Label;
+      Dictation_Timer         : Glib.Main.G_Source_Id := 0;
+      Dictation_Model         : Unbounded_String;
+      Dictation_Require_ZDR   : Boolean := True;
+      Dictation_Started       : Ada.Real_Time.Time :=
+        Ada.Real_Time.Time_First;
       Send_Btn                : Gtk.Button.Gtk_Button;
       Stop_Btn                : Gtk.Button.Gtk_Button;
       Displayed_Status        : Unbounded_String;

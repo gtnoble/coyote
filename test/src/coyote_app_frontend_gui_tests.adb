@@ -30,7 +30,9 @@ with LLM.Tools.Shell;
 with LLM.Types;
 with Coyote_App.Agent_RPC.Transport;
 with Coyote_App.Frontend.GUI.Testing;
+with Coyote_Dictation_Jobs;
 with Coyote_GUI;
+with Coyote_GUI.Dictation_Settings;
 with Coyote_GUI.Prompt_Queue;
 with Coyote_GUI.Canvas_Import_Jobs;
 with Coyote_Image_Jobs;
@@ -7519,6 +7521,106 @@ package body Coyote_App_Frontend_GUI_Tests is
       Main_Window (Frontend).Destroy;
    end Test_Auto_Scroll_Adopts_User_Gestures;
 
+   procedure Test_Dictation_Insert_Only (T : in out Test) is
+      use Ada.Strings.Unbounded;
+      use Coyote_App.Frontend.GUI.Testing;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+      It : Coyote_GUI.Prompt_Queue.Item;
+      Received : Boolean;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote dictation insert test", Pop_Under => True);
+      Set_Prompt (Frontend, "draft: ");
+      Set_Prompt_Caret (Frontend, 7);
+      Deliver_Dictation_Result (Frontend, "hello world");
+      for Attempt in 1 .. 30 loop
+         Drain_Events;
+         exit when Prompt_Text (Frontend) = "draft: hello world";
+         delay 0.02;
+      end loop;
+      Assert (Prompt_Text (Frontend) = "draft: hello world",
+              "dictation inserts text at the caret without replacing the draft");
+      Next_Prompt_Item (Frontend, It, Received, 0.2);
+      Assert (not Received,
+              "inserting dictation must not automatically send the prompt");
+   end Test_Dictation_Insert_Only;
+
+   procedure Test_Dictation_Cancel_Preserves_Draft (T : in out Test) is
+      use Coyote_App.Frontend.GUI.Testing;
+      Frontend : Coyote_App.Frontend.GUI.Instance;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      Coyote_App.Frontend.GUI.Create
+        (Frontend, "coyote dictation cancel test", Pop_Under => True);
+      Set_Prompt (Frontend, "keep this draft");
+      Deliver_Dictation_Result (Frontend, "must not appear");
+      Coyote_Dictation_Jobs.Cancel;
+      for Attempt in 1 .. 5 loop
+         Drain_Events;
+         delay 0.03;
+      end loop;
+      Assert (Prompt_Text (Frontend) = "keep this draft",
+              "cancelled dictation leaves the draft unchanged");
+      Coyote_App.Frontend.GUI.Request_Shutdown (Frontend);
+   end Test_Dictation_Cancel_Preserves_Draft;
+
+   procedure Test_Dictation_Preference_Persistence (T : in out Test) is
+      pragma Unreferenced (T);
+      Home : constant String := "/tmp/coyote_dictation_pref_test";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      File : Ada.Text_IO.File_Type;
+      Path : constant String := Home & "/.coyote/dictation-model";
+   begin
+      if Ada.Directories.Exists (Home) then
+         Ada.Directories.Delete_Tree (Home);
+      end if;
+      Ada.Directories.Create_Path (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Assert (Coyote_GUI.Dictation_Settings.Load_Model = "",
+              "new HOME has no saved model");
+      Assert (Coyote_GUI.Dictation_Settings.Load_Require_ZDR,
+              "missing preference defaults to strict ZDR");
+      Coyote_GUI.Dictation_Settings.Save_Preference ("safe/model", False);
+      Assert (Coyote_GUI.Dictation_Settings.Load_Model = "safe/model",
+              "model preference persists");
+      Assert (not Coyote_GUI.Dictation_Settings.Load_Require_ZDR,
+              "ZDR policy persists");
+      --  Legacy one-line preferences remain valid and require ZDR.
+      Ada.Directories.Create_Path (Home & "/.coyote");
+      Ada.Text_IO.Create (File, Ada.Text_IO.Out_File, Path);
+      Ada.Text_IO.Put_Line (File, "legacy/model");
+      Ada.Text_IO.Close (File);
+      Assert (Coyote_GUI.Dictation_Settings.Load_Model = "legacy/model",
+              "legacy model line loads");
+      Assert (Coyote_GUI.Dictation_Settings.Load_Require_ZDR,
+              "legacy preference defaults to strict ZDR");
+      if Home_Was_Set then
+         Ada.Environment_Variables.Set ("HOME", Old_Home);
+      else
+         Ada.Environment_Variables.Clear ("HOME");
+      end if;
+      Ada.Directories.Delete_Tree (Home);
+   exception
+      when others =>
+         if Home_Was_Set then
+            Ada.Environment_Variables.Set ("HOME", Old_Home);
+         else
+            Ada.Environment_Variables.Clear ("HOME");
+         end if;
+         if Ada.Directories.Exists (Home) then
+            Ada.Directories.Delete_Tree (Home);
+         end if;
+         raise;
+   end Test_Dictation_Preference_Persistence;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
@@ -7673,6 +7775,18 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI sends steering to a live subagent",
             Test_Live_Subagent_Steering'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI dictation inserts at caret without sending",
+            Test_Dictation_Insert_Only'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI cancelling dictation preserves draft",
+            Test_Dictation_Cancel_Preserves_Draft'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI dictation preference persists ZDR policy",
+            Test_Dictation_Preference_Persistence'Access));
       return Result;
    end Suite;
 

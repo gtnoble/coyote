@@ -12,6 +12,9 @@ shared between coyote and pi.
 
 - **GTK frontend** — graphical conversation view with Markdown, tool cards,
   session management, status, preferences, keyboard navigation, and Help
+- **Linux GTK dictation** — opt-in SDL2 microphone capture with a separately
+  selectable OpenRouter transcription model; transcripts insert at the prompt
+  cursor without sending. Live microphone/provider qualification remains open.
 - **Markdown responses** — assistant output uses direct libcmark-gfm rendering.
   GitHub Flavored Markdown tables are native tables. Inline `$...$` and
   `\(...\)` and display `$$...$$` and `\[...\]` math use the native Ada
@@ -66,6 +69,11 @@ shared between coyote and pi.
 - libpng and libjpeg development headers and libraries (for example
   `libpng-dev` and `libjpeg-dev`)
 - GTK3 and GtkAda development packages
+- SDL2 ≥ 2.24 development files (`libsdl2-dev` on Debian/Ubuntu). Alire
+  declares `libsdl2` as a system dependency. The Coyote executable links
+  SDL2 directly, so the SDL2 shared library must also be present at runtime.
+  Linking SDL2 does not enable dictation or initialize audio. Dictation
+  additionally requires an explicitly saved model and an OpenRouter API key.
 - librsvg ≥ 2.52 and libxml2 development headers (`librsvg2-dev` and
   `libxml2-dev` on Debian/Ubuntu)
 - Bundled KaTeX 0.16.22 math fonts under `share/coyote/math/fonts/` and their
@@ -86,6 +94,34 @@ Binaries are placed in `bin/`:
 - `bin/coyote` — the main agent executable
 - `bin/coyote_list_sessions` — lists sessions for the current directory
 - `bin/coyote_sqc` — Statistical Quality Control application
+
+### Linux GTK dictation
+
+Dictation is available in the Linux GTK frontend. Set an OpenRouter API key
+under `Options → Providers...`, choose a transcription model under
+`Options → Dictation Model...`, then use `Dictate` and `Stop & Transcribe` in
+the composer. The model dialog is a searchable table showing model IDs,
+upstream providers, eligibility, and provider prices. `Cancel Dictation`
+discards the recording or result. A transcript is inserted at the cursor; it
+does not send the prompt. The selected speech model and routing policy are
+saved separately in `~/.coyote/dictation-model`; no model is enabled by default.
+
+Audio stays local until `Stop & Transcribe`. That action uploads a completed
+clip to OpenRouter and its upstream provider. By default, **Require strict ZDR
+routes** is enabled and only publicly listed routes with explicit
+non-Safety-Retention ZDR evidence are allowed; verify that your OpenRouter
+account or guardrail is set to **ZDR only** because public catalog evidence
+does not prove your account policy. Clearing that option selects standard
+OpenRouter routing: providers may retain or use audio for training, and
+account or guardrail settings still apply. OpenRouter credit charges may apply.
+Prices are shown with explicit per-hour or token units; a new model whose unit
+has not been verified displays “price unit unavailable.” Capture uses SDL2's
+PulseAudio backend, including PipeWire with `pipewire-pulse`; native PipeWire
+without that service is not supported. No microphone is required at startup or
+for ordinary typing. Automated tests use fake capture and loopback HTTP; live
+microphone and OpenRouter qualification remain open. See the
+[dictation plan](plan/openrouter-dictation-plan.md) and
+[offline test instructions](plan/integration-test-guide.md#offline-sdl2-capture-adapter).
 
 ## Usage
 

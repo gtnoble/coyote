@@ -17,6 +17,37 @@ by the existing manual procedures; existing live-provider Plain subprocess
 tests use the `COYOTE_TEST_SUBAGENT=1` guard. Display-backed GUI tests need a
 display; use Xvfb for the complete suite as shown below.
 
+### Offline SDL2 capture adapter
+
+From the repository root, run:
+
+```sh
+sh test/tools/check-dictation-capture.sh
+```
+
+This standalone check needs GNAT (`gnatmake`), a C11 compiler, SDL2 development
+headers (2.24 or later), and `timeout`. It links the production Ada/C adapter to
+fake SDL functions and injects PCM and clock ticks. It checks default-input
+rejection paths, single ownership, cleanup, the byte/time caps, stalls,
+disconnect, discarding on cancel, and exact WAV bytes on a valid stop. It is
+not part of the AUnit run and needs no display, audio server, microphone, API
+credential, or network. After building the test project, the offline GTK and loopback tests can be run
+individually:
+
+```sh
+cd test
+./bin/coyote_test LLM.Transcription
+xvfb-run -a ./bin/coyote_test 'Coyote.GUI dictation inserts'
+xvfb-run -a ./bin/coyote_test 'Coyote.GUI cancelling dictation'
+```
+
+These cover strict and standard routing, endpoint pricing and optional-ZDR
+discovery, no upload for unsafe routes or a veto, sanitized errors,
+cancellation, caret insertion, draft preservation, and atomic preference
+persistence including legacy ZDR-on migration. They do not qualify the real
+sound backend or live OpenRouter requests. See the
+[dictation plan](openrouter-dictation-plan.md) for the separate live gates.
+
 ### Offline HTTP timeout lifecycle (PCR-126)
 
 After `alr build --development` from the repository root, run:

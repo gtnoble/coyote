@@ -315,11 +315,13 @@ package body LLM.HTTP is
    end Post_With_Status;
 
    procedure Get
-     (URL         :     String;
-      Headers     :     Header_List;
-      On_Chunk    :     not null access procedure (Data : String);
-      Status      : out Natural;
-      Abort_Check :     LLM.Tools.Abort_Flag_Access := null)
+     (URL                     :     String;
+      Headers                 :     Header_List;
+      On_Chunk                :     not null access procedure (Data : String);
+      Status                  : out Natural;
+      Abort_Check             :     LLM.Tools.Abort_Flag_Access := null;
+      Connect_Timeout_Seconds :     Natural := 0;
+      Total_Timeout_Seconds   :     Natural := 0)
    is
    begin
       Perform_Request
@@ -331,8 +333,8 @@ package body LLM.HTTP is
          On_Chunk_With_Status   => null,
          Status                 => Status,
          Abort_Check            => Abort_Check,
-         Connect_Timeout_Seconds => 0,
-         Total_Timeout_Seconds   => 0);
+         Connect_Timeout_Seconds => Connect_Timeout_Seconds,
+         Total_Timeout_Seconds   => Total_Timeout_Seconds);
    end Get;
 
 begin

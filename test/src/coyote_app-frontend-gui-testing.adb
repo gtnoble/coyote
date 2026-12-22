@@ -8,6 +8,7 @@ with Ada.Strings;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Coyote_App.Agent_RPC;
+with Coyote_Dictation_Jobs;
 with Coyote_App.Agent_Registry;
 with Coyote_App.Agent_RPC.Service;
 with Coyote_GUI;
@@ -851,5 +852,19 @@ package body Coyote_App.Frontend.GUI.Testing is
       F.Prompt_Buf.Get_End_Iter (End_Iter);
       return F.Prompt_Buf.Get_Text (Start_Iter, End_Iter);
    end Prompt_Text;
+
+   procedure Set_Prompt_Caret (F : in out Instance; Offset : Natural) is
+      It : Gtk.Text_Iter.Gtk_Text_Iter;
+   begin
+      F.Prompt_Buf.Get_Iter_At_Offset (It, Glib.Gint (Offset));
+      F.Prompt_Buf.Place_Cursor (It);
+   end Set_Prompt_Caret;
+
+   procedure Deliver_Dictation_Result
+     (F : in out Instance; Text : String) is
+   begin
+      Coyote_Dictation_Jobs.Deliver_For_Testing (Text);
+      Coyote_App.Frontend.GUI.Ensure_Dictation_Timer (F);
+   end Deliver_Dictation_Result;
 
 end Coyote_App.Frontend.GUI.Testing;

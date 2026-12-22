@@ -1,10 +1,10 @@
 # coyote Design Description (SDD-CORE)
 
 **Component:** coyote (core agent executable and shared libraries)
-**Version:** 1.72
-**Date:** 2026-12-13
+**Version:** 1.74
+**Date:** 2026-12-22
 
-**Status:** PCR-114 former-C evidence retained; PCR-116 and PCR-117 qualification results historical; PCR-118 ownership verified; PCR-119 native qualification verified; PCR-120/121 development builds and recorded tests verified; DEM-060 desktop qualification pending; PCR-133 direct Canvas editing and PCR-134 finger editing developer-tested; PCR-135 live Eraser developer-tested; physical-device and performance qualification pending.
+**Status:** PCR-114 former-C evidence retained; PCR-116 and PCR-117 qualification results historical; PCR-118 ownership verified; PCR-119 native qualification verified; PCR-120/121 development builds and recorded tests verified; DEM-060 desktop qualification pending; PCR-133 direct Canvas editing and PCR-134 finger editing developer-tested; PCR-135 live Eraser developer-tested; Linux GTK dictation implemented and developer-tested with fake capture, loopback HTTP, optional ZDR and provider/price picker, live microphone/provider qualification pending; physical-device and performance qualification pending.
 **Requirements:** `requirements/coyote-requirements.md` (SRS-CORE)
 **Project Plan:** `plan/project-plan.md`
 
@@ -416,6 +416,50 @@ windows, `Coyote_App.Frontend.GUI.Create` registers the executable-relative
 tracked `coyote` SVG available to both the main window and in-process dialogs
 without requiring an externally configured `XDG_DATA_DIRS`.
 
+**SDL2 capture adapter and GTK dictation:** The application and test projects
+link SDL2 directly; Alire resolves the `libsdl2` system dependency (2.24 or
+later). Linking does not initialize audio. The GTK composer offers `Dictate`,
+`Stop & Transcribe`, and `Cancel Dictation`; `Options > Dictation Model...`
+loads public speech models on the worker and opens a searchable model table
+with model ID, upstream providers, eligibility, and pricing. No model is
+enabled by default. The persisted model and ZDR policy live separately from
+agent preferences in `~/.coyote/dictation-model`; a legacy one-line file means
+ZDR required, and the default policy is strict ZDR. `Start` explicitly
+initializes SDL's PulseAudio backend (also usable through `pipewire-pulse`),
+requires monitor filtering, and opens the system default by name only if
+exactly one enumerated input matches. Native PipeWire without that service
+is not implemented, and this check does not establish a physical device ID.
+
+A single worker owns `Start`, `Status`, `Finish`, and `Cancel` and must clean
+up abandoned recordings. Ada imports SDL's device lifecycle operations and
+serializes ownership. The C shim holds `SDL_AudioSpec` and preallocated PCM
+storage; the SDL callback copies frames into that buffer without calling Ada,
+GTK, or the network. It rejects invalid frames and clips that hit the 60-second
+or 1,920,000-byte limit. `Status` polls device state and callback progress;
+no GTK or SDL event-loop integration is needed by the adapter. `Finish`
+disarms capture, takes a final status under SDL's device lock, releases the
+lock, and closes the device before copying accepted 16 kHz mono signed
+16-bit little-endian PCM into an in-memory WAV. `Cancel` closes and discards
+without returning audio. Opening and closing are potentially blocking; the
+adapter does not provide a hard native-call timeout.
+
+`Coyote_Dictation_Jobs` owns the single worker, polls capture, and performs a
+fresh public speech-catalog lookup before one HTTPS POST. In the default strict
+ZDR mode it also joins public ZDR route metadata and sends `provider.zdr: true`,
+`data_collection: deny`, and a guarded `provider.only` list; ambiguous provider
+prefixes are rejected. With the explicit standard-routing opt-out, no provider
+restrictions are sent and OpenRouter applies standard routing; account and
+guardrail policy still apply. Endpoint pricing is fetched for models missing
+it in the ZDR response, without caching, and explicit model unit metadata
+formats prices with an unknown-unit fallback. A synchronized authorization gate
+commits the upload only if the job is still active. Results are polled by the
+GTK task and inserted with `Insert_At_Cursor`; sending, steering, agent
+selection, session changes, cancellation and shutdown clear or invalidate the
+job so a late result cannot reach a different draft. No automatic retries or
+model fallback occur. Automated tests use fake capture, deterministic GUI
+result injection, and loopback HTTP; live sound-backend and OpenRouter
+qualification remains open.
+
 **Markdown rendering:** The default GUI path renders completed assistant text
 blocks using libcmark-gfm (via the `Coyote_Cmark` Ada binding and the
 `coyote_cmark_c.c` C shim). Enum constants are resolved once at package
@@ -653,6 +697,11 @@ not wait for the complete user turn.
 | `Coyote_Renderer.Tables` | GTK-independent GFM table extraction and metadata model | `src/coyote_renderer/coyote_renderer-tables.ads/.adb` |
 | `Coyote_Renderer.Session_View` | Read-only session replay renderer | `src/coyote_renderer/coyote_renderer-session_view.ads/.adb` |
 | `Coyote_Notify` | Ada binding to libnotify desktop notifications; private Ada imports own notification lifecycle and resource policy | `src/coyote_notify.ads/.adb` |
+| `Coyote_Dictation_Capture` | Worker-owned SDL2 input lifecycle and bounded in-memory WAV; C owns SDL capture structs and the audio callback | `src/coyote_dictation_capture.ads/.adb`, `src/coyote_dictation_capture_c.c` |
+| Native dictation capture harness | Fake SDL device, clock, callback and teardown checks; no microphone or network | `test/native/dictation_capture_test.adb`, `test/native/dictation_capture_fake_sdl.c`, `test/tools/check-dictation-capture.sh` |
+| `LLM.Transcription` | Public OpenRouter speech catalog, optional ZDR-route eligibility, provider display names and explicit-unit pricing; bounded one-shot WAV transcription client | `src/llm/llm-transcription.ads/.adb` |
+| `Coyote_Dictation_Jobs` | Single background capture/transcription worker, synchronized upload authorization and cancellation | `src/coyote_dictation_jobs.ads/.adb` |
+| `Coyote_GUI.Dictation_Settings` | Opt-in searchable speech-model/provider/price table, default-on ZDR policy, and atomic per-user preference persistence | `src/coyote_gui/coyote_gui-dictation_settings.ads/.adb` |
 | `Coyote_GUI.Notification_Policy` | Completion-notification eligibility and update-routing policy | `src/coyote_gui/coyote_gui-notification_policy.ads/.adb` |
 | `Coyote_GUI.Markdown_Links` | Link-tagged GTK text ranges and validated xdg-open activation | `src/coyote_gui/coyote_gui-markdown_links.ads/.adb` |
 | `Session_Lister` | Session listing for coyote_list_sessions | `src/session_lister.ads/.adb` |
@@ -774,6 +823,11 @@ three layers:
                                       Coyote_GUI.Math_Element,
                                       Coyote_GUI.Updates,
                                       Coyote_GUI.Prompt_Queue
+  LLM.Transcription ──► LLM.HTTP, LLM.Settings, GNATCOLL.JSON
+  Coyote_Dictation_Jobs ──► Coyote_Dictation_Capture, LLM.Transcription
+  Coyote_App.Frontend.GUI ──► Coyote_Dictation_Jobs,
+                                Coyote_GUI.Dictation_Settings
+  Coyote_Dictation_Capture ──► SDL2 (direct Ada imports; native callback/PCM shim)
   Coyote_Notify ──► libnotify (private Ada imports; lifecycle/resource policy in Ada)
   Coyote_Process_Control ──► Coyote_Process_Trees (Ada process snapshot/parser/BFS/signalling; native pid_t kill/getpgid adapters)
   LLM.HTTP ──► LLM.HTTP.Curl_Binding ──► fixed-signature timeout wrappers in thin_curl.c
@@ -4063,6 +4117,8 @@ session-header rules synchronously.
 | REQ-CORE-149 | `LLM.Credential_Locks`, `LLM.Auth`, `LLM.Auth.Codex`, `LLM.Auth.Codex.Login` |
 | REQ-CORE-210–212 | Historical retired Acme 9P VFS requirements; see PCR-090 |
 | REQ-CORE-220–221, 133–139 | `Coyote_App.Frontend.GUI`, `Coyote_GUI.Conversation_Stack`, `Coyote_GUI.Exchange_View`, `Coyote_GUI.*` |
+| REQ-CORE-503b | `Coyote_App.Frontend.GUI`, `Coyote_Dictation_Jobs`, `Coyote_GUI.Dictation_Settings`, `LLM.Transcription` |
+| REQ-CORE-503a | `alire.toml`, `coyote.gpr`, `test/coyote_test.gpr`, `Coyote_Dictation_Capture` |
 | REQ-CORE-504a | `Coyote_Help`, `share/help/C/coyote/` Mallard documentation |
 | REQ-CORE-025, 230–234 | `Coyote`, `LLM.Settings`, `LLM.Auth`, `LLM.Auth.GitHub_Copilot` |
 | REQ-CORE-240–241 | `LLM.Session_Store` |

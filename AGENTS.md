@@ -60,9 +60,18 @@ factual and are superseded by the 2026-08-30 removal entry.
 The generated configuration must select the `development` profile. Object
 files are under `obj/<profile>/`; executables are under `bin/`.
 
-Dependencies include GNATCOLL, GtkAda/GTK3, libcurl, libcmark-gfm, and Yelp
-for the GUI Help menu. Bundled KaTeX 0.16.22 math fonts and MIT notices are
-under `share/coyote/math/fonts/`; Lasem is not a runtime dependency.
+Build dependencies include GNATCOLL, GtkAda/GTK3, libcurl, libcmark-gfm, and
+SDL2 ≥ 2.24 (`libsdl2-dev` on Debian/Ubuntu). The linked binaries require the
+SDL2 shared library at runtime but do not initialize audio at startup. Run
+`sh test/tools/check-dictation-capture.sh` for the standalone fake-device check.
+GTK dictation uses `Coyote_Dictation_Jobs`, `Coyote_GUI.Dictation_Settings`
+and `LLM.Transcription`; it requires explicit model opt-in and an OpenRouter
+key. Strict ZDR is the default; an explicit opt-out permits standard OpenRouter
+routing. The model picker shows providers and explicit-unit prices. Automated
+checks use fake capture, loopback HTTP, and endpoint-pricing fixtures. Live
+microphone and provider qualification remain open.
+The GUI Help menu uses Yelp. Bundled KaTeX 0.16.22 math fonts and MIT notices
+are under `share/coyote/math/fonts/`; Lasem is not a runtime dependency.
 There is no plan9port dependency.
 
 ## Source layout
@@ -147,6 +156,16 @@ grace period before escalation.
   `/home/gtnoble/.alire/share/agents/skills/aged/SKILL.md` before invoking it.
 
 ## Testing
+
+Linux GTK dictation developer checkpoint (2026-12-22): both development builds
+passed; the full Xvfb AUnit suite passed 1272/1272 with zero failed assertions
+or unexpected errors; the Help/Mallard checks, standalone fake-device capture
+harness, and existing GTK interaction harness passed. Dictation tests use
+loopback HTTP and deterministic GUI result injection. Strict ZDR is the default,
+standard OpenRouter routing is an explicit opt-out, the model/provider/price
+picker is implemented, and preference persistence is tested including legacy
+ZDR-on migration. Live microphone, sound-backend, and OpenRouter qualification
+remain open. These are developer checks, not product acceptance.
 
 PCR-128 adds conversation `Text_Safety`: first Configure must be on GTK and
 binds its Ada task; later off-task boundary mutations are rejected. Other GTK

@@ -1,9 +1,18 @@
 # coyote Requirements Specification (SRS-CORE)
 
 **Component:** coyote (core agent executable and shared libraries)
-**Version:** 1.45
-**Date:** 2026-12-13
+**Version:** 1.47
+**Date:** 2026-12-22
 **Status:** PCR-130/131 Canvas and CLI design accepted; PCR-133 revision display/edit behavior, PCR-134 finger Pencil/Eraser behavior, and PCR-135 live Eraser implemented and developer-tested. Formal and physical-device/performance qualification remain pending. The existing PCR-116 automated qualification remains complete; DEM-060 desktop qualification remains pending.
+
+**Dictation amendment (2026-12-22):** REQ-CORE-503a records the required SDL2
+build/runtime dependency without mandatory audio initialization at startup.
+REQ-CORE-503b specifies opt-in Linux GTK dictation through an explicitly
+selected OpenRouter speech model, explicit stop-and-transcribe upload authority,
+strict public zero-data-retention routing by default, an explicit per-user
+standard-routing opt-out, and draft-only insertion. Automated evidence is
+developer testing only; live microphone and provider qualification remain
+pending.
 
 PCR-101, PCR-103, and PCR-104 closure text below remains historical. This
 revision records the Canvas and CLI amendments, including clipboard-image
@@ -2313,8 +2322,8 @@ GPRbuild. No other Ada compiler is required to be supported.
 
 **REQ-CORE-501** (I)
 The current GUI and Plain frontends shall not require plan9port, Acme,
-plumber, or any other desktop integration service beyond the GUI frontend's
-documented GTK3 runtime dependency.
+plumber, or any other desktop integration service for ordinary operation.
+The documented shared-library dependencies still apply.
 
 **REQ-CORE-502** (I)
 The GUI frontend shall require GTK3 runtime libraries to be present on the
@@ -2322,6 +2331,24 @@ target system.
 
 **REQ-CORE-503** (I)
 All frontends require libcurl (HTTPS) at runtime.
+
+**REQ-CORE-503a** (I)
+The Coyote application and test builds shall require SDL2 development files
+at version 2.24 or later. The linked Coyote executable shall require the
+compatible SDL2 shared library at runtime. Ordinary startup and prompt entry
+shall not initialize SDL audio or require an audio server or microphone.
+
+**REQ-CORE-503b** (A)
+The Linux GTK frontend shall provide opt-in dictation through an explicitly
+selected OpenRouter speech model. Audio shall be captured only while recording
+and be sent only after an explicit stop-and-transcribe action. By default,
+transcription shall use publicly listed strict zero-data-retention routes
+without automatic fallback to a weaker route. An explicit per-user opt-out
+shall permit standard OpenRouter provider routing with a visible warning that
+providers may retain or train on audio and that account or guardrail policy
+still applies. Transcription results shall be inserted at the prompt cursor
+without sending; cancellation, target changes and shutdown shall discard
+uncommitted results.
 
 **REQ-CORE-504** (I)
 The GUI frontend requires libcmark-gfm at runtime for Markdown rendering.
@@ -2597,6 +2624,8 @@ STP §4.6.
 | REQ-CORE-300..302 | Internal interfaces | I | TC-300..302 |
 | REQ-CORE-400..402 | Internal data | I | TC-400..402 |
 | REQ-CORE-500..505 | Environment requirements | I | TC-500..505 |
+| REQ-CORE-503a | SDL2 build and runtime dependency; no audio initialization for ordinary use | I | TC-503a |
+| REQ-CORE-503b | Opt-in Linux GTK dictation, upload authorization and draft-only insertion | D/T/I | TC-503b; live microphone/provider demonstration |
 | REQ-CORE-504a | Yelp runtime dependency and installed Mallard Help | I/T | TC-504a; DEM-039 |
 | REQ-CORE-600..601 | Resource requirements | A | TC-600..601 |
 | REQ-CORE-700..704 | Quality factors | D/I | TC-700..704 |

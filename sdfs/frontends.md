@@ -1,5 +1,38 @@
 # Component Development Log — Frontends
 
+## 2026-12-22 — Direct-linked SDL2 capture adapter
+
+`Coyote_Dictation_Capture` imports SDL2 device lifecycle functions directly.
+Its C shim handles `SDL_AudioSpec`, the callback, and bounded PCM storage;
+Ada owns device lifetime and writes the in-memory 16 kHz mono PCM WAV only
+after closing the device. The initial adapter uses SDL2's PulseAudio backend
+(including PipeWire's PulseAudio service), with monitor filtering and no
+fallback to a different input. The owner must call it from a worker, not GTK.
+
+`sh test/tools/check-dictation-capture.sh` uses fake SDL devices and clocks to
+check startup failures, single ownership, format, limits, disconnect, and
+cleanup. Both development builds and the standalone check passed. A direct
+link probe with real SDL2 kept audio uninitialized; the existing display-backed
+GTK interaction checks passed 9/9. These checks do not qualify real microphone
+capture. No microphone was opened and no audio was uploaded.
+
+The worker, GTK controls, model picker and OpenRouter client are now wired.
+`Options > Dictation Model...` opens a searchable model/provider/price table
+with an explicit `Require strict ZDR routes` option (default on); disabling it
+uses standard OpenRouter routing with a retention/training warning. The atomic
+preference file stores model and policy, and legacy one-line files default to
+strict ZDR. `Dictate`, `Stop & Transcribe`, and `Cancel Dictation` drive the
+composer; results insert at the cursor without sending. Agent/session changes
+and accepted sends cancel pending work. Tests add nine loopback transcription
+cases and three GTK cases, including preference persistence and ZDR legacy
+migration. Final developer verification on 2026-12-22 passed both development
+builds, the full Xvfb suite (1272/1272, zero failed assertions or unexpected
+errors), Help/Mallard checks, the standalone fake-device capture harness, and
+the existing GTK interaction harness. Direct interactive picker selection and
+live microphone/provider qualification remain open. See the
+[offline test guide](../plan/integration-test-guide.md#offline-sdl2-capture-adapter)
+and the [remaining live gates](../plan/openrouter-dictation-plan.md).
+
 ## 2026-12-12 — Typed turn summaries and shared footer fields
 
 Completed turn and step summaries in the GUI now render from a typed

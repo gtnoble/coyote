@@ -6,5 +6,6 @@
   </info>
   <title>Prompt Area</title>
   <p>Enter a request in the prompt area and choose <gui style="button">Send</gui>. Press <key>Return</key>, keypad Enter, or <key>Ctrl</key>+<key>Return</key> to submit. Press <key>Shift</key>+<key>Return</key> or <key>Alt</key>+<key>Return</key> to insert a new line.</p>
+  <p>Choose <gui>Options</gui> → <gui>Dictation Model...</gui> to enable Linux GTK dictation by selecting an OpenRouter speech model. The dialog shows upstream providers and prices and provides <gui>Require strict ZDR routes</gui>, enabled by default. <gui style="button">Dictate</gui> records a short clip from the default input; <gui style="button">Stop &amp; Transcribe</gui> uploads it and inserts the returned text at the cursor. <gui style="button">Cancel Dictation</gui> discards the clip or result. Dictation never sends the prompt. If you clear strict ZDR, standard OpenRouter routing may allow audio to be retained or used for training; account or guardrail settings still apply. With strict ZDR enabled, set your OpenRouter account or guardrail to <gui>ZDR only</gui>; public route eligibility cannot verify account settings. Audio is uploaded to OpenRouter and an upstream provider, and charges may apply.</p>
   <p>See <link xref="send-prompt">Send a Prompt</link> for the complete task.</p>
 </page>

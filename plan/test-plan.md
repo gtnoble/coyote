@@ -1,9 +1,9 @@
 # Test Plan — coyote (STP)
 
-**Version:** 1.51
-**Date:** 2026-11-22
+**Version:** 1.53
+**Date:** 2026-12-22
 
-**Status:** PCR-114 C-loader, PCR-116, and PCR-117 qualification retained as historical evidence; PCR-118 verified; PCR-119 native qualification verified; PCR-120/121 development builds and recorded tests verified; DEM-060 desktop qualification pending; PCR-134 developer-tested; PCR-135 developer-tested; physical-device and performance qualification pending
+**Status:** PCR-114 C-loader, PCR-116, and PCR-117 qualification retained as historical evidence; PCR-118 verified; PCR-119 native qualification verified; PCR-120/121 development builds and recorded tests verified; Linux GTK dictation developer-tested with fake capture and loopback HTTP, live microphone/provider qualification pending; DEM-060 desktop qualification pending; PCR-134 developer-tested; PCR-135 developer-tested; physical-device and performance qualification pending
 **Requirements:** `requirements/coyote-requirements.md` (SRS-CORE)
 **Project Plan:** `plan/project-plan.md`
 
@@ -92,6 +92,7 @@ owner) is invited to independently review test results before accepting them.
 |---|---|---|
 | GTK3 runtime + dev headers | GUI frontend, coyote_sqc | ≥ 3.0 |
 | libcurl + dev headers | All providers (LLM.HTTP) | Any current |
+| SDL2 runtime + dev headers | Direct-linked application and test builds; headers for standalone capture harness | ≥ 2.24 |
 | libcmark-gfm + dev headers | GUI frontend markdown rendering | Any current |
 | Bundled KaTeX 0.16.22 math fonts and metrics | Native Ada math rendering | `share/coyote/math/fonts/` |
 | libnotify4 + notification daemon | GTK completion notifications | 0.8.3-compatible |
@@ -104,6 +105,24 @@ owner) is invited to independently review test results before accepting them.
 The suite is self-contained except for GTK widget tests, which require GTK3
 and a display or `xvfb-run`. Non-GUI tests run without a live display or external desktop service.
 live LLM provider, or display. Fixtures are in `test/fixtures/`.
+
+**Standalone SDL2 capture verification:** Run
+`sh test/tools/check-dictation-capture.sh` from the repository root. It links
+the production adapter against fake SDL functions and covers rejected inputs,
+concurrent recorder exclusion, caps, stalls, disconnect, cancellation,
+close-before-return, and exact WAV output using synthetic PCM. `LLM.Transcription`
+AUnit cases cover strict request shape, standard routing, endpoint pricing,
+optional-ZDR discovery, unsafe and overlapping routes, upload veto, pre-set
+cancellation and sanitized errors with loopback HTTP. GUI cases cover caret
+insertion without sending, cancellation preserving the draft, and atomic
+preference persistence including legacy ZDR-on migration using deterministic
+result injection. These are not live microphone or live provider tests. The
+final 2026-12-22 developer run passed both development builds, the full Xvfb
+suite 1272/1272 (zero failed assertions or unexpected errors), the standalone
+capture harness, Help/Mallard checks, and the existing GTK interaction harness.
+Real default-device capture/release, live shutdown under capture, and live
+OpenRouter qualification remain open.
+See the [integration test guide](integration-test-guide.md#offline-sdl2-capture-adapter).
 
 **Integration tests:** Tests in the following files require a live environment
 and are **opt-in** (guarded by environment variable checks at test startup):
@@ -524,6 +543,8 @@ provider-payload tests. Run live provider checks only as separately authorized.
 | REQ-CORE-113d | D/T/I | `coyote_gui_session_stats_window_tests.adb`, DEM-040, source inspection |
 | REQ-CORE-113e | D/T/I | `coyote_gui_conversation_stack_tests.adb`, `llm_session_store_tests.adb`, DEM-041..043, source inspection |
 | REQ-CORE-133..139 | D/T/I/A | `coyote_gui_conversation_stack_tests.adb`, DEM-042..044, source inspection, performance analysis |
+| REQ-CORE-503b | T/D/I | `llm_transcription_tests.adb`, dictation GUI tests in `coyote_app_frontend_gui_tests.adb`, `test/tools/check-dictation-capture.sh`; live microphone/provider demonstration pending |
+| REQ-CORE-503a | I | TC-503a: inspect build manifests and linker options, confirm SDL2 in the executable’s dynamic dependencies, and inspect startup/prompt paths for absence of SDL audio initialization. |
 | REQ-CORE-504a | I/T | `coyote_help_tests.adb`, `yelp-check`, DEM-039 |
 | REQ-CORE-125 | T/D | `coyote_gui_zoom_tests.adb`, DEM-014, DEM-046 |
 | REQ-CORE-132 | D/T | `coyote_gui_navigation_tests.adb`, `coyote_gui_prompt_queue_tests.adb`, DEM-014 |

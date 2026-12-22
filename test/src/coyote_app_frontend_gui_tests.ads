@@ -68,6 +68,10 @@ package Coyote_App_Frontend_GUI_Tests is
    procedure Test_Sandbox_Profiles_Menu (T : in out Test);
 
    procedure Test_Canvas_Brush_Guide (T : in out Test);
+   procedure Test_Dictation_Insert_Only (T : in out Test);
+   procedure Test_Dictation_Cancel_Preserves_Draft
+     (T : in out Test);
+   procedure Test_Dictation_Preference_Persistence (T : in out Test);
 
    function Suite return AUnit.Test_Suites.Access_Test_Suite;
 

@@ -335,6 +335,10 @@ package Coyote_App.Frontend.GUI.Testing is
    --  Replace the prompt draft text.
 
    function Prompt_Text (F : Instance) return String;
+
+   procedure Set_Prompt_Caret (F : in out Instance; Offset : Natural);
+   procedure Deliver_Dictation_Result
+     (F : in out Instance; Text : String);
    --  Current prompt draft text.
 
 end Coyote_App.Frontend.GUI.Testing;

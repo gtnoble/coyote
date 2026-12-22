@@ -90,6 +90,9 @@ with Coyote_App.Utils;
 with Coyote_Turn_Summaries;
 with Coyote_Help;
 with Coyote_GUI.Footer_Fields;
+with Coyote_GUI.Dictation_Settings;
+with Coyote_Dictation_Jobs;
+with LLM.Transcription;
 with Coyote_GUI.Footer_Group;
 with Coyote_GUI.Session_Stats_Window;
 with Coyote_GUI.Mnemonics;
@@ -117,6 +120,7 @@ package body Coyote_App.Frontend.GUI is
    use type Gtk.Check_Menu_Item.Gtk_Check_Menu_Item;
    use type Gtk.Window.Gtk_Window;
    use type Gtk.Search_Entry.Gtk_Search_Entry;
+   use type Gtk.Button.Gtk_Button;
    use type Gtk.Box.Gtk_Box;
    use type Gtk.Label.Gtk_Label;
    use type Gtk.Widget.Gtk_Widget;
@@ -124,6 +128,199 @@ package body Coyote_App.Frontend.GUI is
 
    --  Global access for signal callbacks (single window per process).
    Current_Frontend : access Instance := null;
+
+   package Dictation renames Coyote_Dictation_Jobs;
+   package Dictation_Settings renames Coyote_GUI.Dictation_Settings;
+   use type Dictation.Phase;
+   use type Glib.Main.G_Source_Id;
+
+   procedure Update_Dictation (F : in out Instance; Message : String := "");
+   procedure Detach_Dictation (F : in out Instance);
+   procedure On_Dictation_Model
+     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class);
+   procedure On_Dictate
+     (Self : access Gtk.Button.Gtk_Button_Record'Class);
+   procedure On_Dictation_Stop
+     (Self : access Gtk.Button.Gtk_Button_Record'Class);
+   procedure On_Dictation_Cancel
+     (Self : access Gtk.Button.Gtk_Button_Record'Class);
+
+   procedure Update_Dictation (F : in out Instance; Message : String := "") is
+      use Ada.Real_Time;
+      Phase : constant Dictation.Phase := Dictation.Current;
+      Model : constant String := To_String (F.Dictation_Model);
+   begin
+      F.Dictate_Btn.Set_Sensitive (Phase = Dictation.Idle and Model /= "");
+      F.Dictation_Stop.Set_Sensitive (Phase = Dictation.Recording);
+      F.Dictation_Cancel.Set_Sensitive
+        (Phase not in Dictation.Idle | Dictation.Canceling);
+      declare
+         Policy : constant String :=
+           (if F.Dictation_Require_ZDR then " (ZDR)" else " (standard)");
+      begin
+         F.Dictation_Label.Set_Text
+           ((if Message /= "" then Message
+             else (case Phase is
+               when Dictation.Idle => (if Model = "" then
+                 "Dictation off (Options > Dictation Model)" else Model & Policy),
+               when Dictation.Loading_Models => "Loading speech models...",
+               when Dictation.Opening => "Opening microphone: " & Model & Policy,
+               when Dictation.Recording => "Recording (" & Natural'Image
+                 (Natural (Duration'Max (0.0, To_Duration
+                   (Clock - F.Dictation_Started)))) & " s): " & Model & Policy,
+               when Dictation.Closing => "Closing microphone...",
+               when Dictation.Checking_Route => "Checking OpenRouter routes...",
+               when Dictation.Uploading => "Transcribing with OpenRouter...",
+               when Dictation.Canceling => "Canceling dictation...",
+               when others => "")));
+      end;
+   end Update_Dictation;
+
+   procedure Detach_Dictation (F : in out Instance) is
+   begin
+      --  Only the GTK owner may remove this source. Background shutdown
+      --  cancels via the protected worker and posts the existing GUI update.
+      Dictation.Cancel;
+      if F.Dictation_Timer /= 0 then
+         Glib.Main.Remove (F.Dictation_Timer);
+         F.Dictation_Timer := 0;
+      end if;
+   end Detach_Dictation;
+
+   procedure Cancel_Dictation (F : in out Instance) is
+   begin
+      Dictation.Cancel;
+      Ensure_Dictation_Timer (F);
+   end Cancel_Dictation;
+
+   function Poll_Dictation return Boolean is
+      F : constant access Instance := Current_Frontend;
+      Phase : constant Dictation.Phase := Dictation.Current;
+      Text : Unbounded_String;
+   begin
+      if F = null or else F.Dictation_Timer = 0 then
+         return False;
+      end if;
+      case Phase is
+         when Dictation.Catalog_Ready =>
+            declare
+               Catalog : LLM.Transcription.Refresh_Result;
+            begin
+               Dictation.Take_Catalog (Catalog);
+               F.Dictation_Timer := 0;
+               Dictation_Settings.Choose (F.Win, Catalog);
+               if Current_Frontend = F and then F.Dictate_Btn /= null then
+                  F.Dictation_Model := To_Unbounded_String
+                    (Dictation_Settings.Load_Model);
+                  F.Dictation_Require_ZDR :=
+                    Dictation_Settings.Load_Require_ZDR;
+                  Update_Dictation (F.all);
+               end if;
+               return False;
+            end;
+         when Dictation.Text_Ready =>
+            Dictation.Take_Text (Text);
+            if Length (Text) > 0 then
+               F.Prompt_Buf.Insert_At_Cursor (To_String (Text));
+               Update_Dictation (F.all, "Dictation inserted into draft.");
+            else
+               Update_Dictation (F.all);
+            end if;
+         when Dictation.Failed =>
+            Dictation.Take_Error (Text);
+            Update_Dictation (F.all, To_String (Text));
+         when others =>
+            Update_Dictation (F.all);
+      end case;
+      if Dictation.Current = Dictation.Idle then
+         F.Dictation_Timer := 0;
+         return False;
+      end if;
+      return True;
+   exception
+      when others =>
+         Cancel_Dictation (Current_Frontend.all);
+         if F /= null then
+            F.Dictation_Timer := 0;
+         end if;
+         return False;
+   end Poll_Dictation;
+
+   procedure Ensure_Dictation_Timer (F : in out Instance) is
+   begin
+      if F.Dictation_Timer = 0 then
+         F.Dictation_Timer := Glib.Main.Timeout_Add
+           (100, Poll_Dictation'Access);
+      end if;
+      Update_Dictation (F);
+   end Ensure_Dictation_Timer;
+
+   procedure On_Dictation_Model
+     (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class)
+   is
+      pragma Unreferenced (Self);
+      Accepted : Boolean;
+   begin
+      if Current_Frontend /= null then
+         Dictation.Load_Models (Accepted);
+         if Accepted then
+            Ensure_Dictation_Timer (Current_Frontend.all);
+         end if;
+      end if;
+   end On_Dictation_Model;
+
+   procedure On_Dictate
+     (Self : access Gtk.Button.Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+      Accepted : Boolean;
+   begin
+      if Current_Frontend = null or else Dictation.Current /= Dictation.Idle then
+         return;
+      end if;
+      declare
+         F : Instance renames Current_Frontend.all;
+         Model : constant String := Dictation_Settings.Load_Model;
+         Require_ZDR : constant Boolean :=
+           Dictation_Settings.Load_Require_ZDR;
+      begin
+         F.Dictation_Model := To_Unbounded_String (Model);
+         F.Dictation_Require_ZDR := Require_ZDR;
+         if Model = "" then
+            Update_Dictation (F);
+         elsif LLM.Settings.Resolve_Api_Key ("openrouter") = "" then
+            Update_Dictation (F, "Set an OpenRouter key in Options > Providers.");
+         else
+            Dictation.Start (Model, Require_ZDR, Accepted);
+            if Accepted then
+               F.Dictation_Started := Ada.Real_Time.Clock;
+               Ensure_Dictation_Timer (F);
+            end if;
+         end if;
+      end;
+   end On_Dictate;
+
+   procedure On_Dictation_Stop
+     (Self : access Gtk.Button.Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      Dictation.Stop;
+      if Current_Frontend /= null then
+         Update_Dictation (Current_Frontend.all);
+      end if;
+   end On_Dictation_Stop;
+
+   procedure On_Dictation_Cancel
+     (Self : access Gtk.Button.Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      Dictation.Cancel;
+      if Current_Frontend /= null then
+         Update_Dictation (Current_Frontend.all);
+      end if;
+   end On_Dictation_Cancel;
 
    procedure Report_GUI_Exception
      (Context : String; Occurrence : Ada.Exceptions.Exception_Occurrence)
@@ -894,6 +1091,9 @@ package body Coyote_App.Frontend.GUI is
              (Current_Frontend.Agent_Registry,
               Coyote_App.Agent_Registry.Create_Agent_Id (Runtime_Id))
          then
+            if To_String (Current_Frontend.Selected_Agent_Id) /= Runtime_Id then
+               Dictation.Cancel;
+            end if;
             Current_Frontend.Selected_Agent_Id :=
               To_Unbounded_String (Runtime_Id);
             Replay_Selected_History (Current_Frontend.all);
@@ -2783,6 +2983,7 @@ package body Coyote_App.Frontend.GUI is
             Apply_Agent_Menu_Sensitivity (F);
 
          when Reset_Agents =>
+            Cancel_Dictation (F);
             Reject_Steering_For (F, "", "The coordinator session changed.");
             Advance_Canvas_Binding (F);
             F.Canvas_Bound := False;
@@ -2855,6 +3056,7 @@ package body Coyote_App.Frontend.GUI is
             --  History is replayed before bootstrap publishes its identity.
             --  Reset_Agents already retired any previous binding.
             if F.Canvas_Bound and then F.Canvas_Session /= U.Text then
+               Dictation.Cancel;
                Advance_Canvas_Binding (F);
             end if;
             F.Canvas_Bound := True;
@@ -2919,6 +3121,7 @@ package body Coyote_App.Frontend.GUI is
                To_String (U.Text2), To_String (U.Text3));
 
          when Shutdown =>
+            Detach_Dictation (F);
             if not Coyote_GUI.Canvas.Flush (F.Canvas_Window) then
                Ada.Text_IO.Put_Line (Ada.Text_IO.Standard_Error,
                                      "Unsaved Canvas changes at shutdown.");
@@ -3049,6 +3252,7 @@ package body Coyote_App.Frontend.GUI is
 
    procedure Request_Shutdown (F : in out Instance) is
    begin
+      Detach_Dictation (F);
       Coyote_Process_Control.Stop_Monitor;
       Stop_RPC_Service (F);
       F.Agent_Sess.Request_Abort;
@@ -3107,6 +3311,7 @@ package body Coyote_App.Frontend.GUI is
       pragma Unreferenced (Self, Event);
    begin
       if Current_Frontend /= null then
+         Cancel_Dictation (Current_Frontend.all);
          if not Confirm_Canvas_Discard (Current_Frontend.all) then
             return True;
          end if;
@@ -3203,6 +3408,7 @@ package body Coyote_App.Frontend.GUI is
                return;
          end;
       end if;
+      Dictation.Cancel;
       --  Keep the draft until application. Receipts are dispatched on GTK.
       F.Pending_Steering.Append
         (Steering_Delivery'
@@ -3265,6 +3471,7 @@ package body Coyote_App.Frontend.GUI is
                    Canvas_Text => To_Unbounded_String (Text), Canvas_Session => F.Canvas_Session,
                    Request_Id => F.Attachment_Serial, Images => F.Attachments), Accepted);
                if Accepted then
+                  Cancel_Dictation (F);
                   F.Attachment_Text := To_Unbounded_String (Text);
                   F.Attachment_Pending := True;
                   F.Attachment_Pending_Steering := False;
@@ -3291,6 +3498,7 @@ package body Coyote_App.Frontend.GUI is
              Text            => To_Unbounded_String (Text)),
             Accepted);
          if Accepted then
+            Cancel_Dictation (Current_Frontend.all);
             Current_Frontend.Prompt_Buf.Set_Text ("");
          else
             Current_Frontend.Append_Notice
@@ -3383,6 +3591,7 @@ package body Coyote_App.Frontend.GUI is
       pragma Unreferenced (Self);
    begin
       if Current_Frontend /= null then
+         Cancel_Dictation (Current_Frontend.all);
          if not Confirm_Canvas_Discard (Current_Frontend.all) then
             return;
          end if;
@@ -3506,6 +3715,8 @@ package body Coyote_App.Frontend.GUI is
         Gtk.Widget.Gtk_Widget (Current_Frontend.Win) = Gtk.Widget.Gtk_Widget (Self)
       then
          Coyote_GUI.Canvas.Destroy (Current_Frontend.Canvas_Window);
+         Detach_Dictation (Current_Frontend.all);
+         Current_Frontend.Dictate_Btn := null;
          Current_Frontend.Footer_Zoom_Style := null;
       end if;
    end On_Main_Destroy;
@@ -5560,6 +5771,12 @@ package body Coyote_App.Frontend.GUI is
       F.Providers_Item :=
         Make_Item ("Pro_viders...", Options_Menu, Options_Mnemonics);
       F.Providers_Item.On_Activate (On_Providers_Activate'Access);
+      declare
+         Item : constant Gtk_Menu_Item :=
+           Make_Item ("_Dictation Model...", Options_Menu, Options_Mnemonics);
+      begin
+         Item.On_Activate (On_Dictation_Model'Access);
+      end;
 
       --  Agent menu
       Gtk.Menu.Gtk_New (Agent_Menu);
@@ -6011,6 +6228,30 @@ package body Coyote_App.Frontend.GUI is
 
       Prompt_Box.Pack_Start
         (Bottom_Box, Expand => True, Fill => True, Padding => 0);
+      declare
+         Dictation_Row : Gtk.Box.Gtk_Box;
+      begin
+         Gtk.Box.Gtk_New_Hbox (Dictation_Row, False, 4);
+         Gtk.Button.Gtk_New (F.Dictate_Btn, "Dictate");
+         Gtk.Button.Gtk_New (F.Dictation_Stop, "Stop & Transcribe");
+         Gtk.Button.Gtk_New (F.Dictation_Cancel, "Cancel Dictation");
+         Gtk.Label.Gtk_New (F.Dictation_Label, "");
+         F.Dictation_Label.Set_Xalign (0.0);
+         F.Dictation_Label.Set_Line_Wrap (True);
+         F.Dictate_Btn.On_Clicked (On_Dictate'Access);
+         F.Dictation_Stop.On_Clicked (On_Dictation_Stop'Access);
+         F.Dictation_Cancel.On_Clicked (On_Dictation_Cancel'Access);
+         Dictation_Row.Pack_Start (F.Dictate_Btn, False, False, 0);
+         Dictation_Row.Pack_Start (F.Dictation_Stop, False, False, 0);
+         Dictation_Row.Pack_Start (F.Dictation_Cancel, False, False, 0);
+         Dictation_Row.Pack_Start (F.Dictation_Label, True, True, 4);
+         Prompt_Box.Pack_Start (Dictation_Row, False, True, 0);
+         Dictation.Reset;
+         F.Dictation_Model := To_Unbounded_String
+           (Dictation_Settings.Load_Model);
+         F.Dictation_Require_ZDR := Dictation_Settings.Load_Require_ZDR;
+         Update_Dictation (F);
+      end;
       F.Outer_Box.Pack_Start
         (Prompt_Box, Expand => False, Fill => False, Padding => 2);
 
@@ -6477,6 +6718,7 @@ package body Coyote_App.Frontend.GUI is
    overriding procedure Shutdown (F : in out Instance) is
       U : Coyote_GUI.Update;
    begin
+      Dictation.Shutdown;
       Stop_RPC_Service (F);
       F.PQ.Shutdown;
       U.Kind := Coyote_GUI.Shutdown;

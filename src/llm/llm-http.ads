@@ -75,11 +75,13 @@ package LLM.HTTP is
    --  Status receives the HTTP response code.
    --  Raises Curl_Error on transport, TLS, or cancellation failures.
    procedure Get
-     (URL         :     String;
-      Headers     :     Header_List;
-      On_Chunk    :     not null access procedure (Data : String);
-      Status      : out Natural;
-      Abort_Check :     LLM.Tools.Abort_Flag_Access := null);
+     (URL                     :     String;
+      Headers                 :     Header_List;
+      On_Chunk                :     not null access procedure (Data : String);
+      Status                  : out Natural;
+      Abort_Check             :     LLM.Tools.Abort_Flag_Access := null;
+      Connect_Timeout_Seconds :     Natural := 0;
+      Total_Timeout_Seconds   :     Natural := 0);
 
    Curl_Error : exception;
 
