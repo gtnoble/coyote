@@ -109,8 +109,9 @@ live LLM provider, or display. Fixtures are in `test/fixtures/`.
 **Standalone SDL2 capture verification:** Run
 `sh test/tools/check-dictation-capture.sh` from the repository root. It links
 the production adapter against fake SDL functions and covers rejected inputs,
-concurrent recorder exclusion, caps, stalls, disconnect, cancellation,
-close-before-return, and exact WAV output using synthetic PCM. `LLM.Transcription`
+concurrent recorder exclusion, stalls, disconnect, cancellation, exact WAV
+output and the sparse RIFF ceiling using synthetic PCM. The worker loopback
+harness covers streaming over 25 MB, provider refusal and WAV export. `LLM.Transcription`
 AUnit cases cover strict request shape, standard routing, endpoint pricing,
 optional-ZDR discovery, unsafe and overlapping routes, upload veto, pre-set
 cancellation and sanitized errors with loopback HTTP. GUI cases cover caret

@@ -7,6 +7,7 @@ package body Coyote_Dictation_Capture is
    use type Interfaces.C.unsigned;
    use type Interfaces.C.Strings.chars_ptr;
    use type Interfaces.Unsigned_32;
+   use type Interfaces.Unsigned_64;
    use type System.Address;
 
    subtype Device_Id is Interfaces.Unsigned_32;
@@ -44,17 +45,20 @@ package body Coyote_Dictation_Capture is
      External_Name => "SDL_UnlockAudioDevice";
 
    procedure Stop_Device (R : in out Recorder);
-   function Little_Endian (Value : Natural; Bytes : Positive) return String;
+   procedure Release_Device (R : in out Recorder);
+   function Status (R : Recorder) return Capture_State;
+   function Little_Endian
+     (Value : Interfaces.Unsigned_64; Bytes : Positive) return String;
 
    procedure Close_Device (Device : Device_Id)
    with Import, Convention => C,
      External_Name => "SDL_CloseAudioDevice";
 
-   function New_Buffer (Capacity : C_Count) return System.Address
+   function New_Buffer return System.Address
    with Import, Convention => C, External_Name => "coyote_capture_new";
 
    procedure Free_Buffer (Buffer : System.Address)
-   with Import, Convention => C, External_Name => "free";
+   with Import, Convention => C, External_Name => "coyote_capture_free";
 
    function Open_Device
      (Buffer : System.Address; Device : access Device_Id)
@@ -70,12 +74,42 @@ package body Coyote_Dictation_Capture is
    function Buffer_State (Buffer : System.Address) return C_Count
    with Import, Convention => C, External_Name => "coyote_capture_state";
 
-   function Buffer_Length (Buffer : System.Address) return C_Count
+   function Buffer_Length (Buffer : System.Address)
+      return Interfaces.Unsigned_64
    with Import, Convention => C, External_Name => "coyote_capture_length";
 
-   function Copy_Samples
-     (Buffer, Target : System.Address; Capacity : C_Count) return C_Count
-   with Import, Convention => C, External_Name => "coyote_capture_copy";
+   function Drain (Buffer : System.Address) return Interfaces.C.int
+   with Import, Convention => C, External_Name => "coyote_capture_drain";
+
+   function Write_Header (Buffer, Header : System.Address)
+      return Interfaces.C.int
+   with Import, Convention => C, External_Name => "coyote_capture_header";
+
+   function Read_Bytes
+     (Buffer, Target : System.Address; Offset : Interfaces.Unsigned_64;
+      Count : C_Count) return Interfaces.C.int
+   with Import, Convention => C, External_Name => "coyote_capture_read";
+
+   type Cancel_Callback is access function (Context : System.Address)
+     return Interfaces.C.int with Convention => C;
+
+   function Is_Canceled (Context : System.Address) return Interfaces.C.int
+   with Convention => C;
+
+   function Export_File
+     (Buffer : System.Address; Path : Interfaces.C.char_array;
+      Check : Cancel_Callback; Context : System.Address) return Interfaces.C.int
+   with Import, Convention => C, External_Name => "coyote_capture_export";
+
+   function Is_Canceled (Context : System.Address) return Interfaces.C.int is
+      Check : access function return Boolean;
+      for Check'Address use Context;
+      pragma Import (Ada, Check);
+   begin
+      return (if Check.all then 1 else 0);
+   exception
+      when others => return 1;
+   end Is_Canceled;
 
    --  SDL audio driver initialization is process-global. Do not hold this
    --  protected object across an SDL call or wait for a second recorder.
@@ -107,31 +141,37 @@ package body Coyote_Dictation_Capture is
       end if;
    end Stop_Device;
 
-   procedure Cancel (R : in out Recorder) is
+   procedure Release_Device (R : in out Recorder) is
    begin
-      if R.Buffer /= System.Null_Address then
-         Disarm (R.Buffer);
-      end if;
       Stop_Device (R);
       if R.Audio then
          Audio_Quit;
          R.Audio := False;
       end if;
-      if R.Buffer /= System.Null_Address then
-         Free_Buffer (R.Buffer);
-         R.Buffer := System.Null_Address;
-      end if;
       if R.Claimed then
          R.Claimed := False;
          Owner.Release;
       end if;
+   end Release_Device;
+
+   procedure Cancel (R : in out Recorder) is
+   begin
+      if R.Buffer /= System.Null_Address then
+         Disarm (R.Buffer);
+      end if;
+      Release_Device (R);
+      if R.Buffer /= System.Null_Address then
+         Free_Buffer (R.Buffer);
+         R.Buffer := System.Null_Address;
+      end if;
+      R.Size := 0;
    end Cancel;
 
    procedure Start (R : in out Recorder) is
       Device : aliased Device_Id := 0;
       Code   : Interfaces.C.int;
    begin
-      if R.Claimed then
+      if R.Buffer /= System.Null_Address then
          raise Capture_Error with "A recording is already active.";
       end if;
       Owner.Claim (R.Claimed);
@@ -147,9 +187,9 @@ package body Coyote_Dictation_Capture is
               & "Check your sound server or PipeWire PulseAudio service.";
          end if;
          R.Audio := True;
-         R.Buffer := New_Buffer (Max_PCM_Bytes);
+         R.Buffer := New_Buffer;
          if R.Buffer = System.Null_Address then
-            raise Capture_Error with "Cannot allocate the audio buffer.";
+            raise Capture_Error with "Cannot create the temporary dictation recording.";
          end if;
          Code := Open_Device (Buffer => R.Buffer, Device => Device'Access);
          R.Device := Device;
@@ -186,15 +226,26 @@ package body Coyote_Dictation_Capture is
          when 1      => return Recording;
          when 2      => return Stalled;
          when 3      => return Limit_Reached;
+         when 5      => return Overflow;
          when others => return Input_Lost;
       end case;
    end Status;
 
-   function Little_Endian (Value : Natural; Bytes : Positive)
+   function Poll (R : in out Recorder) return Capture_State is
+      State : constant Capture_State := Status (R);
+   begin
+      if State in Recording | Limit_Reached and then Drain (R.Buffer) /= 0 then
+         raise Capture_Error with "Cannot write the temporary dictation WAV.";
+      end if;
+      return State;
+   end Poll;
+
+   function Little_Endian
+     (Value : Interfaces.Unsigned_64; Bytes : Positive)
       return String
    is
       Result : String (1 .. Bytes);
-      Rest   : Natural := Value;
+      Rest   : Interfaces.Unsigned_64 := Value;
    begin
       for Byte of Result loop
          Byte := Character'Val (Rest mod 256);
@@ -203,22 +254,23 @@ package body Coyote_Dictation_Capture is
       return Result;
    end Little_Endian;
 
-   function WAV_Header (Size : Natural) return String is
+   function WAV_Header (Size : Interfaces.Unsigned_64) return String is
      ("RIFF" & Little_Endian (Size + 36, 4) & "WAVEfmt "
       & Little_Endian (16, 4) & Little_Endian (1, 2)
       & Little_Endian (1, 2) & Little_Endian (16_000, 4)
       & Little_Endian (32_000, 4) & Little_Endian (2, 2)
       & Little_Endian (16, 2) & "data" & Little_Endian (Size, 4));
 
-   function Finish (R : in out Recorder) return String is
+   procedure Finish (R : in out Recorder) is
       State : Capture_State;
    begin
-      if R.Buffer = System.Null_Address then
+      if R.Size /= 0 then
+         return;
+      elsif R.Device = 0 then
          raise Capture_Error with "No recording is active.";
       end if;
       Disarm (R.Buffer);
-      --  Wait for any callback already inside the audio lock before
-      --  validating the final state. Never close while holding the lock.
+      --  A callback already inside the audio lock may still publish data.
       Lock_Device (R.Device);
       begin
          State := Status (R);
@@ -228,39 +280,72 @@ package body Coyote_Dictation_Capture is
             raise;
       end;
       Unlock_Device (R.Device);
-      Stop_Device (R);
+      Release_Device (R);
       case State is
-         when Recording => null;
+         when Recording | Limit_Reached => null;
          when Waiting_For_Audio =>
             raise Capture_Error with "No microphone audio was captured.";
-         when Limit_Reached =>
-            raise Capture_Error with "Recording limit reached.";
+         when Overflow =>
+            raise Capture_Error with "Disk writing fell behind audio capture.";
          when others =>
             raise Capture_Error with "Microphone capture was interrupted.";
       end case;
+      if Drain (R.Buffer) /= 0 then
+         raise Capture_Error with "Cannot write the temporary dictation WAV.";
+      end if;
       declare
-         Size : constant Natural := Natural (Buffer_Length (R.Buffer));
+         Count : constant Interfaces.Unsigned_64 := Buffer_Length (R.Buffer);
       begin
-         if Size = 0 or else Size >= Max_PCM_Bytes or else Size mod 2 /= 0
+         if Count = 0 or else Count > Max_PCM_Bytes or else Count mod 2 /= 0
          then
             raise Capture_Error with "No valid microphone audio captured.";
          end if;
-         return WAV : String (1 .. WAV_Header_Size + Size) do
-            WAV (1 .. WAV_Header_Size) := WAV_Header (Size);
-            if Copy_Samples
-                (Buffer   => R.Buffer,
-                 Target   => WAV (WAV_Header_Size + 1)'Address,
-                 Capacity => C_Count (Size)) /= C_Count (Size)
-            then
-               raise Capture_Error with "Microphone capture was interrupted.";
+         declare
+            Header : constant String := WAV_Header (Count);
+         begin
+            if Write_Header (R.Buffer, Header'Address) /= 0 then
+               raise Capture_Error with "Cannot finalize the dictation WAV.";
             end if;
-            Cancel (R);
-         end return;
+         end;
+         R.Size := WAV_Header_Size + Count;
       end;
    exception
       when others =>
          Cancel (R);
          raise;
    end Finish;
+
+   function WAV_Size (R : Recorder) return Interfaces.Unsigned_64 is (R.Size);
+
+   function Read_WAV
+     (R : Recorder; Offset : Interfaces.Unsigned_64; Count : Natural)
+      return String is
+   begin
+      if R.Size = 0 or else Offset > R.Size
+        or else Interfaces.Unsigned_64 (Count) > R.Size - Offset
+      then
+         raise Capture_Error with "Invalid dictation WAV read.";
+      end if;
+      return Result : String (1 .. Count) do
+         if Read_Bytes (R.Buffer, Result'Address, Offset, C_Count (Count)) /= 0
+         then
+            raise Capture_Error with "Cannot read the temporary dictation WAV.";
+         end if;
+      end return;
+   end Read_WAV;
+
+   procedure Export_WAV
+     (R : Recorder; Path : String;
+      Canceled : not null access function return Boolean) is
+   begin
+      if R.Size = 0 or else Path = "" or else
+        (for some C of Path => C = ASCII.NUL)
+        or else Export_File (R.Buffer, Interfaces.C.To_C (Path),
+                            Is_Canceled'Access, Canceled'Address) /= 0
+      then
+         raise Capture_Error with
+           "Cannot save WAV. Choose a new file in a writable folder.";
+      end if;
+   end Export_WAV;
 
 end Coyote_Dictation_Capture;

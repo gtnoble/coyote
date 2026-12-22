@@ -9,9 +9,9 @@ trap 'exit 1' HUP INT TERM
 : "${TIMEOUT:=timeout}"
 cd "$tmp"
 "$CC" -std=c11 -Wall -Wextra -Wpedantic -Werror -g \
-    -c "$repo/src/coyote_dictation_capture_c.c" -o capture.o
+    -DCOYOTE_CAPTURE_TEST -c "$repo/src/coyote_dictation_capture_c.c" -o capture.o
 "$CC" -std=c11 -Wall -Wextra -Wpedantic -Werror -g \
-    -c "$repo/test/native/dictation_capture_fake_sdl.c" -o fake_sdl.o
+    -DCOYOTE_CAPTURE_TEST -c "$repo/test/native/dictation_capture_fake_sdl.c" -o fake_sdl.o
 "$GNATMAKE" -q -gnat2022 -gnata -I"$repo/src" \
     "$repo/test/native/dictation_capture_test.adb" \
     -largs capture.o fake_sdl.o

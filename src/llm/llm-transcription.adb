@@ -6,12 +6,12 @@ with Coyote_Utils;
 with GNATCOLL.Coders;
 with GNATCOLL.Coders.Base64;
 with GNATCOLL.JSON; use GNATCOLL.JSON;
-with GNATCOLL.Strings_Impl;
 with LLM.HTTP;
 with LLM.Settings;
 
 package body LLM.Transcription is
    use type LLM.Tools.Abort_Flag_Access;
+   use type Interfaces.Unsigned_64;
    Malformed, Too_Large, Encoding_Canceled : exception;
 
    type ZDR_Match is record
@@ -31,9 +31,10 @@ package body LLM.Transcription is
    function Valid_Id (Id : String; Maximum : Positive) return Boolean;
    function Valid_Config (Config : Client_Config) return Boolean;
    function Aborted (Flag : LLM.Tools.Abort_Flag_Access) return Boolean;
-   function Base64
-     (Data : String; Flag : LLM.Tools.Abort_Flag_Access) return UTF8_XString
-     with Pre => Data'Length in 1 .. Max_WAV_Bytes;
+   Input_Chunk_Size : constant := 3 * 4_096;
+   Encoded_Chunk_Size : constant := 4 * (Input_Chunk_Size / 3);
+   function Base64 (Data : String) return String
+   with Pre => Data'Length in 1 .. Input_Chunk_Size;
    function Get_JSON
      (Config : Client_Config; Path : String;
       Flag : LLM.Tools.Abort_Flag_Access) return JSON_Value;
@@ -111,65 +112,32 @@ package body LLM.Transcription is
    function Aborted (Flag : LLM.Tools.Abort_Flag_Access) return Boolean is
      (Flag /= null and then Flag.Requested);
 
-   function Base64
-     (Data : String; Flag : LLM.Tools.Abort_Flag_Access) return UTF8_XString
-   is
+   function Base64 (Data : String) return String is
       package Codec renames GNATCOLL.Coders.Base64;
-      --  Full chunks end on a Base64 group boundary, so only the last
-      --  call needs Finish. Leave room for the codec to finish even when
-      --  the last chunk produces exactly Encoded_Chunk_Size bytes.
-      Input_Chunk_Size   : constant := 3 * 4_096;
-      Encoded_Chunk_Size : constant := 4 * (Input_Chunk_Size / 3);
-      Encoded_Length : constant GNATCOLL.Strings_Impl.String_Size :=
-        GNATCOLL.Strings_Impl.String_Size (4 * ((Data'Length + 2) / 3));
-      Encoder  : Codec.Encoder_Type;
-      Input    : Stream_Element_Array (1 .. Input_Chunk_Size);
-      Output   : Stream_Element_Array (1 .. Encoded_Chunk_Size + 1);
-      Chunk    : String (1 .. Encoded_Chunk_Size);
-      Result   : UTF8_XString;
-      Consumed : Natural := 0;
+      Encoder : Codec.Encoder_Type;
+      Input : Stream_Element_Array (1 .. Stream_Element_Offset (Data'Length));
+      Output : Stream_Element_Array (1 .. Encoded_Chunk_Size + 1);
+      In_Last, Out_Last : Stream_Element_Offset;
    begin
-      Result.Reserve (Encoded_Length);
+      for I in Input'Range loop
+         Input (I) := Character'Pos (Data (Data'First + Integer (I) - 1));
+      end loop;
       Codec.Initialize (Encoder);
-      Encode_Chunks :
-      while Consumed < Data'Length loop
-         if Aborted (Flag) then
-            raise Encoding_Canceled;
-         end if;
-         Encode_Chunk :
-         declare
-            Count : constant Natural :=
-              Natural'Min (Input_Chunk_Size, Data'Length - Consumed);
-            Last_Chunk : constant Boolean := Consumed + Count = Data'Length;
-            In_Last  : Stream_Element_Offset;
-            Out_Last : Stream_Element_Offset;
-         begin
-            for I in 1 .. Stream_Element_Offset (Count) loop
-               Input (I) := Character'Pos
-                 (Data (Data'First + (Consumed + Integer (I) - 1)));
-            end loop;
-            Codec.Transcode
-              (Coder    => Encoder,
-               In_Data  => Input (1 .. Stream_Element_Offset (Count)),
-               In_Last  => In_Last,
-               Out_Data => Output,
-               Out_Last => Out_Last,
-               Flush    => (if Last_Chunk then GNATCOLL.Coders.Finish
-                            else GNATCOLL.Coders.No_Flush));
-            if In_Last /= Stream_Element_Offset (Count)
-              or else Out_Last /= Stream_Element_Offset (4 * ((Count + 2) / 3))
-              or else (Last_Chunk and then not Codec.Finished (Encoder))
-            then
-               raise Malformed;
-            end if;
-            for I in 1 .. Integer (Out_Last) loop
-               Chunk (I) := Character'Val (Output (Stream_Element_Offset (I)));
-            end loop;
-            Result.Append (Chunk (1 .. Integer (Out_Last)));
-            Consumed := Consumed + Count;
-         end Encode_Chunk;
-      end loop Encode_Chunks;
-      return Result;
+      Codec.Transcode
+        (Coder => Encoder, In_Data => Input, In_Last => In_Last,
+         Out_Data => Output, Out_Last => Out_Last,
+         Flush => GNATCOLL.Coders.Finish);
+      if In_Last /= Input'Last
+        or else Out_Last /= Stream_Element_Offset (4 * ((Data'Length + 2) / 3))
+        or else not Codec.Finished (Encoder)
+      then
+         raise Malformed;
+      end if;
+      return Text : String (1 .. Integer (Out_Last)) do
+         for I in Text'Range loop
+            Text (I) := Character'Val (Output (Stream_Element_Offset (I)));
+         end loop;
+      end return;
    end Base64;
 
    function Get_JSON
@@ -728,6 +696,27 @@ package body LLM.Transcription is
       Before_Upload : access function return Boolean := null;
       Require_ZDR : Boolean := True)
    is
+      function Read_WAV (Offset : Interfaces.Unsigned_64; Count : Natural)
+         return String is
+        (WAV_Bytes (WAV_Bytes'First + Natural (Offset) ..
+                    WAV_Bytes'First + Natural (Offset) + Count - 1));
+   begin
+      Transcribe (Interfaces.Unsigned_64 (WAV_Bytes'Length), Read_WAV'Access,
+                  Model_Id, Result, Abort_Check, Config, Before_Upload,
+                  Require_ZDR);
+   end Transcribe;
+
+   procedure Transcribe
+     (WAV_Size : Interfaces.Unsigned_64;
+      Read_WAV : not null access function
+        (Offset : Interfaces.Unsigned_64; Count : Natural) return String;
+      Model_Id : String;
+      Result : out Transcription_Result;
+      Abort_Check : LLM.Tools.Abort_Flag_Access := null;
+      Config : Client_Config := Default_Client_Config;
+      Before_Upload : access function return Boolean := null;
+      Require_ZDR : Boolean := True)
+   is
       Models : Refresh_Result;
       Allowed : JSON_Array := Empty_Array;
       Reply : Unbounded_String;
@@ -735,14 +724,17 @@ package body LLM.Transcription is
       Headers : HTTP.Header_List;
       Has_JSON : Boolean := False;
       procedure Fail (Code : Transcription_Status; Message : String);
-      procedure Chunk (Data : String);
+      procedure Chunk (Data : String; Status : Natural);
       procedure Fail (Code : Transcription_Status; Message : String) is
       begin
          Result.Status := Code;
          Result.Error_Message := To_Unbounded_String (Message);
       end Fail;
-      procedure Chunk (Data : String) is
+      procedure Chunk (Data : String; Status : Natural) is
       begin
+         if Status /= 200 then
+            return;
+         end if;
          if Data'Length > Max_Transcription_Response_Bytes - Length (Reply) then
             Overflow := True;
             raise Too_Large;
@@ -752,9 +744,9 @@ package body LLM.Transcription is
    begin
       Result := (others => <>);
       if not Valid_Config (Config) or else not Valid_Id (Model_Id, Max_Model_Id_Length)
-        or else WAV_Bytes'Length not in 46 .. Max_WAV_Bytes
-        or else not Prefix (WAV_Bytes, "RIFF")
-        or else WAV_Bytes (WAV_Bytes'First + 8 .. WAV_Bytes'First + 11) /= "WAVE"
+        or else WAV_Size not in 46 .. 2 ** 32 + 6
+        or else Read_WAV (0, 4) /= "RIFF"
+        or else Read_WAV (8, 4) /= "WAVE"
       then
          Fail (Invalid_Input, "Invalid dictation recording or configuration.");
          return;
@@ -810,12 +802,8 @@ package body LLM.Transcription is
       HTTP.Add_Header (Headers, "Content-Type", "application/json");
       declare
          Req : constant JSON_Value := Create_Object;
-         Audio : constant JSON_Value := Create_Object;
       begin
-         Audio.Set_Field ("format", "wav");
-         Audio.Set_Field ("data", Create (Base64 (WAV_Bytes, Abort_Check)));
          Req.Set_Field ("model", Model_Id);
-         Req.Set_Field ("input_audio", Audio);
          if Require_ZDR then
             declare
                Provider : constant JSON_Value := Create_Object;
@@ -827,7 +815,61 @@ package body LLM.Transcription is
             end;
          end if;
          declare
-            Payload : constant String := Req.Write;
+            Metadata : constant String := Req.Write;
+            Head : constant String := "{""input_audio"":{""format"":""wav"",""data"":""";
+            Tail : constant String := """}," & Metadata (Metadata'First + 1 .. Metadata'Last);
+            Encoded : String (1 .. Encoded_Chunk_Size);
+            Encoded_First : Positive := 1;
+            Encoded_Last : Natural := 0;
+            Offset : Interfaces.Unsigned_64 := 0;
+            Head_Pos : Positive := Head'First;
+            Tail_Pos : Positive := Tail'First;
+            Length : constant Interfaces.Unsigned_64 :=
+              Head'Length + 4 * ((WAV_Size + 2) / 3) + Tail'Length;
+            function Fill (Data : out String) return Natural;
+            function Fill (Data : out String) return Natural is
+               Pos : Positive := Data'First;
+               procedure Copy (Source : String; First : in out Positive);
+               procedure Copy (Source : String; First : in out Positive) is
+                  N : constant Natural := Natural'Min
+                    (Source'Last - First + 1, Data'Last - Pos + 1);
+               begin
+                  if N > 0 then
+                     Data (Pos .. Pos + N - 1) := Source (First .. First + N - 1);
+                     First := First + N;
+                     Pos := Pos + N;
+                  end if;
+               end Copy;
+            begin
+               if Aborted (Abort_Check) then
+                  raise Encoding_Canceled;
+               end if;
+               Copy (Head, Head_Pos);
+               Fill_Buffer : while Pos <= Data'Last loop
+                  if Encoded_First <= Encoded_Last then
+                     Copy (Encoded (1 .. Encoded_Last), Encoded_First);
+                  elsif Offset < WAV_Size then
+                     declare
+                        Count : constant Natural := Natural
+                          (Interfaces.Unsigned_64'Min
+                             (Input_Chunk_Size, WAV_Size - Offset));
+                        Bytes : constant String := Read_WAV (Offset, Count);
+                     begin
+                        if Bytes'Length /= Count then
+                           raise Malformed;
+                        end if;
+                        Encoded_Last := 4 * ((Count + 2) / 3);
+                        Encoded (1 .. Encoded_Last) := Base64 (Bytes);
+                        Encoded_First := 1;
+                        Offset := Offset + Interfaces.Unsigned_64 (Count);
+                     end;
+                  else
+                     Copy (Tail, Tail_Pos);
+                     exit Fill_Buffer;
+                  end if;
+               end loop Fill_Buffer;
+               return Pos - Data'First;
+            end Fill;
          begin
             if Aborted (Abort_Check) or else
               (Before_Upload /= null and then not Before_Upload.all)
@@ -835,10 +877,10 @@ package body LLM.Transcription is
                Fail (Canceled, "Dictation canceled; no audio uploaded.");
                return;
             end if;
-            HTTP.Post (To_String (Config.Base_Url) & Transcription_Path,
-                       Headers, Payload, Chunk'Access, Result.Http_Status,
-                       Abort_Check, Connect_Timeout_Seconds,
-                       Total_Timeout_Seconds);
+            HTTP.Post_Stream
+              (To_String (Config.Base_Url) & Transcription_Path, Headers,
+               Length, Fill'Access, Chunk'Access, Result.Http_Status,
+               Abort_Check, Connect_Timeout_Seconds);
          end;
       end;
       if Result.Http_Status /= 200 then
@@ -848,6 +890,7 @@ package body LLM.Transcription is
            when 404 => (if Require_ZDR then
               "The selected strict transcription route is unavailable."
               else "The selected transcription route is unavailable."),
+           when 413 => "OpenRouter rejected the WAV as too large.",
            when 429 => "OpenRouter is rate limiting dictation.",
            when others => "OpenRouter rejected the transcription request."));
          return;

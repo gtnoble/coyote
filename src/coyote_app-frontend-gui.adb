@@ -136,11 +136,20 @@ package body Coyote_App.Frontend.GUI is
 
    procedure Update_Dictation (F : in out Instance; Message : String := "");
    procedure Detach_Dictation (F : in out Instance);
+   procedure Cancel_Dictation (F : in out Instance);
+   procedure Invalidate_Dictation_Target (F : in out Instance);
+   procedure Stop_Dictation_For_Target_Change (F : in out Instance);
+   function Begin_Dictation_Chooser (F : in out Instance) return Natural;
+   procedure End_Dictation_Chooser (F : in out Instance; Serial : Natural);
+   function Dictation_Chooser_Matches
+     (F : Instance; Serial : Natural; Generation : Natural) return Boolean;
    procedure On_Dictation_Model
      (Self : access Gtk.Menu_Item.Gtk_Menu_Item_Record'Class);
    procedure On_Dictate
      (Self : access Gtk.Button.Gtk_Button_Record'Class);
    procedure On_Dictation_Stop
+     (Self : access Gtk.Button.Gtk_Button_Record'Class);
+   procedure On_Dictation_Save
      (Self : access Gtk.Button.Gtk_Button_Record'Class);
    procedure On_Dictation_Cancel
      (Self : access Gtk.Button.Gtk_Button_Record'Class);
@@ -153,9 +162,19 @@ package body Coyote_App.Frontend.GUI is
       Model : constant String := To_String (F.Dictation_Model);
    begin
       F.Dictate_Btn.Set_Sensitive (Phase = Dictation.Idle and Model /= "");
-      F.Dictation_Stop.Set_Sensitive (Phase = Dictation.Recording);
+      F.Dictation_Stop.Set_Sensitive
+        (Phase in Dictation.Recording | Dictation.Limit_Ready);
+      if Phase in Dictation.WAV_Available | Dictation.Saving then
+         F.Dictation_Stop.Hide;
+         F.Dictation_Save.Show;
+      else
+         F.Dictation_Save.Hide;
+         F.Dictation_Stop.Show;
+      end if;
+      F.Dictation_Save.Set_Sensitive (Phase = Dictation.WAV_Available);
       F.Dictation_Cancel.Set_Sensitive
-        (Phase not in Dictation.Idle | Dictation.Canceling);
+        (Phase not in Dictation.Idle | Dictation.Canceling
+         | Dictation.Saving | Dictation.WAV_Saved);
       declare
          Policy : constant String :=
            (if F.Dictation_Require_ZDR then " (ZDR)" else " (standard)");
@@ -171,17 +190,67 @@ package body Coyote_App.Frontend.GUI is
                  (Natural (Duration'Max (0.0, To_Duration
                    (Clock - F.Dictation_Started)))) & " s): " & Model & Policy,
                when Dictation.Closing => "Closing microphone...",
+               when Dictation.Limit_Ready =>
+                 "Recording limit reached; microphone closed: "
+                 & Model & Policy
+                 & ". Choose Stop & Transcribe or Cancel.",
                when Dictation.Checking_Route => "Checking OpenRouter routes...",
                when Dictation.Uploading => "Transcribing with OpenRouter...",
                when Dictation.Canceling => "Canceling dictation...",
+               when Dictation.WAV_Available =>
+                 (if Length (F.Dictation_Error) > 0
+                  then To_String (F.Dictation_Error)
+                  else "Transcription failed; WAV retained. "
+                    & "Choose Save WAV or Cancel."),
+               when Dictation.Saving => "Saving WAV...",
+               when Dictation.WAV_Saved => "WAV saved.",
                when others => "")));
       end;
    end Update_Dictation;
+
+   procedure Invalidate_Dictation_Target (F : in out Instance) is
+   begin
+      F.Dictation_Generation := F.Dictation_Generation + 1;
+      F.Dictation_Chooser_Active := False;
+      F.Dictation_Error := Null_Unbounded_String;
+   end Invalidate_Dictation_Target;
+
+   function Begin_Dictation_Chooser (F : in out Instance) return Natural is
+   begin
+      F.Dictation_Chooser_Serial := F.Dictation_Chooser_Serial + 1;
+      F.Dictation_Chooser_Active := True;
+      F.Dictation_Chooser_Generation := F.Dictation_Generation;
+      return F.Dictation_Chooser_Serial;
+   end Begin_Dictation_Chooser;
+
+   procedure End_Dictation_Chooser (F : in out Instance; Serial : Natural) is
+   begin
+      if F.Dictation_Chooser_Serial = Serial then
+         F.Dictation_Chooser_Active := False;
+      end if;
+   end End_Dictation_Chooser;
+
+   function Dictation_Chooser_Matches
+     (F : Instance; Serial : Natural; Generation : Natural) return Boolean
+   is
+   begin
+      return F.Dictation_Chooser_Serial = Serial
+        and then F.Dictation_Chooser_Active
+        and then F.Dictation_Chooser_Generation = Generation
+        and then F.Dictation_Generation = Generation;
+   end Dictation_Chooser_Matches;
+
+   procedure Stop_Dictation_For_Target_Change (F : in out Instance) is
+   begin
+      Invalidate_Dictation_Target (F);
+      Dictation.Cancel;
+   end Stop_Dictation_For_Target_Change;
 
    procedure Detach_Dictation (F : in out Instance) is
    begin
       --  Only the GTK owner may remove this source. Background shutdown
       --  cancels via the protected worker and posts the existing GUI update.
+      Invalidate_Dictation_Target (F);
       Dictation.Cancel;
       if F.Dictation_Timer /= 0 then
          Glib.Main.Remove (F.Dictation_Timer);
@@ -191,6 +260,7 @@ package body Coyote_App.Frontend.GUI is
 
    procedure Cancel_Dictation (F : in out Instance) is
    begin
+      Invalidate_Dictation_Target (F);
       Dictation.Cancel;
       Ensure_Dictation_Timer (F);
    end Cancel_Dictation;
@@ -205,23 +275,38 @@ package body Coyote_App.Frontend.GUI is
       end if;
       case Phase is
          when Dictation.Catalog_Ready =>
+            if F.Dictation_Chooser_Active then
+               return True;
+            end if;
             declare
                Catalog : LLM.Transcription.Refresh_Result;
+               Serial : Natural;
+               Generation : Natural;
             begin
                Dictation.Take_Catalog (Catalog);
                F.Dictation_Timer := 0;
+               Serial := Begin_Dictation_Chooser (F.all);
+               Generation := F.Dictation_Generation;
                Dictation_Settings.Choose (F.Win, Catalog);
                if Current_Frontend = F and then F.Dictate_Btn /= null then
-                  F.Dictation_Model := To_Unbounded_String
-                    (Dictation_Settings.Load_Model);
-                  F.Dictation_Require_ZDR :=
-                    Dictation_Settings.Load_Require_ZDR;
+                  if Dictation_Chooser_Matches
+                    (F.all, Serial, Generation)
+                  then
+                     F.Dictation_Model := To_Unbounded_String
+                       (Dictation_Settings.Load_Model);
+                     F.Dictation_Require_ZDR :=
+                       Dictation_Settings.Load_Require_ZDR;
+                  end if;
+                  End_Dictation_Chooser (F.all, Serial);
                   Update_Dictation (F.all);
+               elsif Current_Frontend = F then
+                  End_Dictation_Chooser (F.all, Serial);
                end if;
                return False;
             end;
          when Dictation.Text_Ready =>
             Dictation.Take_Text (Text);
+            Invalidate_Dictation_Target (F.all);
             if Length (Text) > 0 then
                F.Prompt_Buf.Insert_At_Cursor (To_String (Text));
                Update_Dictation (F.all, "Dictation inserted into draft.");
@@ -230,7 +315,23 @@ package body Coyote_App.Frontend.GUI is
             end if;
          when Dictation.Failed =>
             Dictation.Take_Error (Text);
+            Invalidate_Dictation_Target (F.all);
             Update_Dictation (F.all, To_String (Text));
+         when Dictation.WAV_Available =>
+            Dictation.Take_Error (Text);
+            if Length (Text) > 0 then
+               F.Dictation_Error := Text;
+            end if;
+            Update_Dictation (F.all);
+         when Dictation.WAV_Saved =>
+            Dictation.Take_Saved (Text);
+            Invalidate_Dictation_Target (F.all);
+            Update_Dictation
+              (F.all,
+               (if Length (Text) > 0 then To_String (Text) else "WAV saved."));
+         when Dictation.Idle =>
+            Invalidate_Dictation_Target (F.all);
+            Update_Dictation (F.all);
          when others =>
             Update_Dictation (F.all);
       end case;
@@ -243,6 +344,7 @@ package body Coyote_App.Frontend.GUI is
       when E : others =>
          Report_GUI_Exception ("Dictation update failed", E);
          if F /= null then
+            Invalidate_Dictation_Target (F.all);
             Dictation.Cancel;
             F.Dictation_Timer := 0;
             Update_Dictation (F.all, "Dictation failed; see notice/error log.");
@@ -290,6 +392,7 @@ package body Coyote_App.Frontend.GUI is
       begin
          F.Dictation_Model := To_Unbounded_String (Model);
          F.Dictation_Require_ZDR := Require_ZDR;
+         F.Dictation_Error := Null_Unbounded_String;
          if Model = "" then
             Update_Dictation (F);
          elsif LLM.Settings.Resolve_Api_Key ("openrouter") = "" then
@@ -297,6 +400,8 @@ package body Coyote_App.Frontend.GUI is
          else
             Dictation.Start (Model, Require_ZDR, Accepted);
             if Accepted then
+               F.Dictation_Generation := F.Dictation_Generation + 1;
+               F.Dictation_Chooser_Active := False;
                F.Dictation_Started := Ada.Real_Time.Clock;
                Ensure_Dictation_Timer (F);
             end if;
@@ -309,20 +414,97 @@ package body Coyote_App.Frontend.GUI is
    is
       pragma Unreferenced (Self);
    begin
-      Dictation.Stop;
-      if Current_Frontend /= null then
-         Update_Dictation (Current_Frontend.all);
+      if Current_Frontend = null then
+         return;
+      end if;
+      if Dictation.Current in Dictation.Recording
+        | Dictation.Limit_Ready
+      then
+         Dictation.Stop;
+         Ensure_Dictation_Timer (Current_Frontend.all);
       end if;
    end On_Dictation_Stop;
+
+   procedure On_Dictation_Save
+     (Self : access Gtk.Button.Gtk_Button_Record'Class)
+   is
+      pragma Unreferenced (Self);
+   begin
+      if Current_Frontend = null then
+         return;
+      end if;
+      declare
+         F : constant access Instance := Current_Frontend;
+         use Gtk.File_Chooser_Dialog;
+         use Gtk.File_Chooser;
+         use type Gtk.Dialog.Gtk_Response_Type;
+         Dialog : Gtk_File_Chooser_Dialog;
+         Dummy : Gtk.Widget.Gtk_Widget;
+         pragma Unreferenced (Dummy);
+         Response : Gtk.Dialog.Gtk_Response_Type;
+         Serial : Natural;
+         Generation : Natural;
+      begin
+         if F.Dictation_Chooser_Active
+           or else Dictation.Current /= Dictation.WAV_Available
+         then
+            return;
+         end if;
+         Serial := Begin_Dictation_Chooser (F.all);
+         Generation := F.Dictation_Generation;
+         Gtk.File_Chooser_Dialog.Gtk_New
+           (Dialog,
+            Title  => "Save WAV",
+            Parent => F.Win,
+            Action => Gtk.File_Chooser.Action_Save);
+         Dummy := Gtk.Dialog.Gtk_Dialog (Dialog).Add_Button
+           ("_Cancel", Gtk.Dialog.Gtk_Response_Cancel);
+         Dummy := Gtk.Dialog.Gtk_Dialog (Dialog).Add_Button
+           ("_Save", Gtk.Dialog.Gtk_Response_OK);
+         Gtk.Dialog.Gtk_Dialog (Dialog).Set_Default_Response
+           (Gtk.Dialog.Gtk_Response_Cancel);
+         Gtk.Dialog.Gtk_Dialog (Dialog).Set_Modal (True);
+         Dialog.Set_Do_Overwrite_Confirmation (False);
+         Dialog.Set_Local_Only (True);
+         Dialog.Set_Current_Name ("dictation.wav");
+         Dialog.Show_All;
+         Response := Gtk.Dialog.Gtk_Dialog (Dialog).Run;
+         declare
+            Path : constant String :=
+              (if Response = Gtk.Dialog.Gtk_Response_OK
+               then Dialog.Get_Filename else "");
+            Same_Job : constant Boolean :=
+              Current_Frontend = F
+              and then Dictation_Chooser_Matches
+                (F.all, Serial, Generation)
+              and then Dictation.Current = Dictation.WAV_Available;
+         begin
+            Dialog.Destroy;
+            if Current_Frontend = F then
+               End_Dictation_Chooser (F.all, Serial);
+               if F.Dictate_Btn /= null then
+                  if Response = Gtk.Dialog.Gtk_Response_OK
+                    and then Path'Length > 0
+                    and then Same_Job
+                  then
+                     Dictation.Save_WAV (Path);
+                     Ensure_Dictation_Timer (F.all);
+                  else
+                     Update_Dictation (F.all);
+                  end if;
+               end if;
+            end if;
+         end;
+      end;
+   end On_Dictation_Save;
 
    procedure On_Dictation_Cancel
      (Self : access Gtk.Button.Gtk_Button_Record'Class)
    is
       pragma Unreferenced (Self);
    begin
-      Dictation.Cancel;
       if Current_Frontend /= null then
-         Update_Dictation (Current_Frontend.all);
+         Cancel_Dictation (Current_Frontend.all);
       end if;
    end On_Dictation_Cancel;
 
@@ -1096,7 +1278,7 @@ package body Coyote_App.Frontend.GUI is
               Coyote_App.Agent_Registry.Create_Agent_Id (Runtime_Id))
          then
             if To_String (Current_Frontend.Selected_Agent_Id) /= Runtime_Id then
-               Dictation.Cancel;
+               Stop_Dictation_For_Target_Change (Current_Frontend.all);
             end if;
             Current_Frontend.Selected_Agent_Id :=
               To_Unbounded_String (Runtime_Id);
@@ -3060,7 +3242,7 @@ package body Coyote_App.Frontend.GUI is
             --  History is replayed before bootstrap publishes its identity.
             --  Reset_Agents already retired any previous binding.
             if F.Canvas_Bound and then F.Canvas_Session /= U.Text then
-               Dictation.Cancel;
+               Stop_Dictation_For_Target_Change (F);
                Advance_Canvas_Binding (F);
             end if;
             F.Canvas_Bound := True;
@@ -3412,7 +3594,7 @@ package body Coyote_App.Frontend.GUI is
                return;
          end;
       end if;
-      Dictation.Cancel;
+      Stop_Dictation_For_Target_Change (F);
       --  Keep the draft until application. Receipts are dispatched on GTK.
       F.Pending_Steering.Append
         (Steering_Delivery'
@@ -6249,6 +6431,15 @@ package body Coyote_App.Frontend.GUI is
          F.Dictation_Stop.Set_Always_Show_Image (True);
 
          Gtk.Button.Gtk_New_From_Icon_Name
+           (F.Dictation_Save, "document-save-symbolic",
+            Gtk.Enums.Icon_Size_Button);
+         F.Dictation_Save.Set_Label ("Save WAV");
+         F.Dictation_Save.Set_Always_Show_Image (True);
+         --  Keep the two mutually exclusive actions in one visual slot.
+         F.Dictation_Stop.Set_No_Show_All (True);
+         F.Dictation_Save.Set_No_Show_All (True);
+
+         Gtk.Button.Gtk_New_From_Icon_Name
            (F.Dictation_Cancel, "window-close-symbolic",
             Gtk.Enums.Icon_Size_Button);
          F.Dictation_Cancel.Set_Label ("Cancel Dictation");
@@ -6257,14 +6448,18 @@ package body Coyote_App.Frontend.GUI is
          Gtk.Label.Gtk_New (F.Dictation_Label, "");
          F.Dictation_Label.Set_Xalign (0.0);
          F.Dictation_Label.Set_Line_Wrap (True);
+         F.Dictation_Label.Set_Line_Wrap_Mode
+           (Pango.Enums.Pango_Wrap_Word_Char);
          F.Dictate_Btn.On_Clicked (On_Dictate'Access);
          F.Dictation_Stop.On_Clicked (On_Dictation_Stop'Access);
+         F.Dictation_Save.On_Clicked (On_Dictation_Save'Access);
          F.Dictation_Cancel.On_Clicked (On_Dictation_Cancel'Access);
          Dictation_Row.Pack_Start (F.Dictate_Btn, False, False, 0);
          Dictation_Row.Pack_Start (F.Dictation_Stop, False, False, 0);
+         Dictation_Row.Pack_Start (F.Dictation_Save, False, False, 0);
          Dictation_Row.Pack_Start (F.Dictation_Cancel, False, False, 0);
-         Dictation_Row.Pack_Start (F.Dictation_Label, True, True, 4);
          Prompt_Box.Pack_Start (Dictation_Row, False, True, 0);
+         Prompt_Box.Pack_Start (F.Dictation_Label, False, True, 0);
          Dictation.Reset;
          F.Dictation_Model := To_Unbounded_String
            (Dictation_Settings.Load_Model);

@@ -18,7 +18,6 @@ TRANSCRIPTIONS = '/api/v1/audio/transcriptions'
 MODEL = 'safe/model'
 CHUNK = 3 * 4096
 HEADER = 44
-PCM_LIMIT = 1_920_000
 SAMPLE_PATTERN = bytes(range(251))
 
 
@@ -66,8 +65,9 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_json({}, 401)
             return
         length = int(self.headers['Content-Length'])
-        if not 0 < length < 3_000_000:
-            self.send_json({}, 413)
+        self.server.posts.append(length)
+        if self.server.scenario == 'refuse':
+            self.send_json({'private_detail': 'must not display'}, 413)
             return
         self.connection.settimeout(10)
         self.server.uploads.append(json.loads(self.rfile.read(length)))
@@ -95,29 +95,46 @@ def main():
                        check=True, timeout=15)
         with HTTPServer(('127.0.0.1', 0), Fixture) as server:
             server.uploads = []
+            server.posts = []
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                for size in (CHUNK - HEADER, CHUNK - HEADER + 2,
-                             CHUNK - HEADER + 4, PCM_LIMIT - 2):
+                cases = [('accept', n) for n in (
+                    CHUNK - HEADER, CHUNK - HEADER + 2, CHUNK - HEADER + 4,
+                    2_000_000, 25_000_002)]
+                cases += [('refuse', 25_000_002), ('cancel', 12_288)]
+                for index, (scenario, size) in enumerate(cases):
+                    run_dir = Path(temp) / str(index)
+                    run_dir.mkdir()
+                    (run_dir / 'existing.wav').write_bytes(b'do not overwrite')
+                    server.scenario = scenario
                     env = dict(HOME=temp, PATH=os.defpath, LC_ALL='C',
                                NO_PROXY='127.0.0.1', LD_PRELOAD=str(shim),
                                COYOTE_TEST_PCM_BYTES=str(size))
-                    subprocess.run([str(WORKER), str(server.server_port)],
-                                   check=True, env=env, timeout=20,
-                                   cwd=temp, stdin=subprocess.DEVNULL)
-                    assert len(server.uploads) == 1, 'expected one upload'
-                    request = server.uploads.pop()
-                    assert request['model'] == MODEL
-                    assert request['provider'] == {
-                        'zdr': True, 'data_collection': 'deny', 'only': ['strict'],
-                    }
-                    audio = request['input_audio']
-                    assert audio['format'] == 'wav'
-                    wav = expected_wav(size)
-                    assert base64.b64decode(audio['data'], validate=True) == wav
-                    assert audio['data'] == base64.b64encode(wav).decode('ascii')
-                    print(f'Dictation worker passed: {len(wav):,} WAV bytes')
+                    subprocess.run([str(WORKER), str(server.server_port),
+                                    scenario], check=True, env=env, timeout=24,
+                                   cwd=run_dir, stdin=subprocess.DEVNULL)
+                    assert len(server.posts) == (scenario != 'cancel'), scenario
+                    server.posts.clear()
+                    assert (run_dir / 'existing.wav').read_bytes() == b'do not overwrite'
+                    if scenario == 'refuse':
+                        assert not server.uploads
+                        assert (run_dir / 'saved.wav').read_bytes() == expected_wav(size)
+                    elif scenario == 'accept':
+                        assert len(server.uploads) == 1
+                        request = server.uploads.pop()
+                        assert request['model'] == MODEL
+                        assert request['provider'] == {
+                            'zdr': True, 'data_collection': 'deny', 'only': ['strict'],
+                        }
+                        audio = request['input_audio']
+                        assert audio['format'] == 'wav'
+                        wav = expected_wav(size)
+                        assert base64.b64decode(audio['data'], validate=True) == wav
+                        assert audio['data'] == base64.b64encode(wav).decode('ascii')
+                    else:
+                        assert not server.uploads
+                    print(f'Dictation worker passed: {scenario}, {size + HEADER:,} WAV bytes')
             finally:
                 server.shutdown()
                 thread.join()

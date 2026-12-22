@@ -13,6 +13,7 @@
 
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
+with Interfaces;
 with LLM.Tools;
 
 package LLM.Transcription is
@@ -31,7 +32,6 @@ package LLM.Transcription is
    Total_Timeout_Seconds : constant := 30;
    Max_Transcription_Response_Bytes : constant := 65_536;
    Max_Catalog_Response_Bytes : constant := 4 * 1_024 * 1_024;
-   Max_WAV_Bytes : constant := 1_920_044;
 
    --  Metadata field and collection bounds.
    Max_Model_Id_Length : constant := 256;
@@ -178,6 +178,20 @@ package LLM.Transcription is
    --  Never performs automatic retries or model/format fallback.
    procedure Transcribe
      (WAV_Bytes : String;
+      Model_Id : String;
+      Result : out Transcription_Result;
+      Abort_Check : LLM.Tools.Abort_Flag_Access := null;
+      Config : Client_Config := Default_Client_Config;
+      Before_Upload : access function return Boolean := null;
+      Require_ZDR : Boolean := True);
+
+   --  Bounded-memory source for a single finalized RIFF/WAV. Read_WAV
+   --  returns exactly Count bytes at a zero-based Offset. No assumed
+   --  provider upload-size limit is applied.
+   procedure Transcribe
+     (WAV_Size : Interfaces.Unsigned_64;
+      Read_WAV : not null access function
+        (Offset : Interfaces.Unsigned_64; Count : Natural) return String;
       Model_Id : String;
       Result : out Transcription_Result;
       Abort_Check : LLM.Tools.Abort_Flag_Access := null;

@@ -78,6 +78,14 @@ package LLM.HTTP.Curl_Binding is
    function Set_Post_Size (H : Handle; V : Interfaces.C.long) return Code with
      Import, Convention => C, External_Name => "curl_set_postfieldsize";
 
+   function Set_Post_Stream
+     (H : Handle; Length : Interfaces.C.unsigned_long_long;
+      Read : Write_Func; Context : System.Address) return Code with
+     Import, Convention => C, External_Name => "curl_set_post_stream";
+
+   function Abort_Read return Size_T with
+     Import, Convention => C, External_Name => "curl_abort_read";
+
    function Set_Http_Header (H : Handle; V : Slist) return Code with
      Import, Convention => C, External_Name => "curl_set_httpheader";
 

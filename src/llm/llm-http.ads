@@ -8,6 +8,7 @@
 
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Strings.Unbounded;
+with Interfaces;
 with LLM.Tools;
 with System;
 
@@ -50,6 +51,20 @@ package LLM.HTTP is
       Abort_Check             :     LLM.Tools.Abort_Flag_Access := null;
       Connect_Timeout_Seconds :     Natural := 0;
       Total_Timeout_Seconds   :     Natural := 0);
+
+   --  POST a known-length request incrementally. Read fills up to Data'Length
+   --  bytes and returns how many it supplied. Zero signals end of input.
+   procedure Post_Stream
+     (URL                     : String;
+      Headers                 : Header_List;
+      Length                  : Interfaces.Unsigned_64;
+      Read                    : not null access function
+        (Data : out String) return Natural;
+      On_Chunk                : not null access procedure
+        (Data : String; Status : Natural);
+      Status                  : out Natural;
+      Abort_Check             : LLM.Tools.Abort_Flag_Access := null;
+      Connect_Timeout_Seconds : Natural := 0);
 
    --  POST URL with a streaming callback that also receives the HTTP status.
    --  The response status is queried before each chunk is delivered.

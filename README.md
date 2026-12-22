@@ -106,8 +106,11 @@ discards the recording or result. A transcript is inserted at the cursor; it
 does not send the prompt. The selected speech model and routing policy are
 saved separately in `~/.coyote/dictation-model`; no model is enabled by default.
 
-Audio stays local until `Stop & Transcribe`. That action uploads a completed
-clip to OpenRouter and its upstream provider. By default, **Require strict ZDR
+Audio is stored in a temporary WAV and stays local until `Stop & Transcribe`.
+There is no recording timer; the classic WAV format ceiling is about 4 GiB
+(37 hours at the current audio format). Coyote streams one upload without
+assuming a provider size limit. If transcription fails, use `Save WAV` to
+keep the recording or `Cancel Dictation` to discard it. By default, **Require strict ZDR
 routes** is enabled and only publicly listed routes with explicit
 non-Safety-Retention ZDR evidence are allowed; verify that your OpenRouter
 account or guardrail is set to **ZDR only** because public catalog evidence

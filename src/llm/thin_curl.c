@@ -34,6 +34,24 @@ CURLcode curl_set_postfieldsize (CURL *h, long v)
   return curl_easy_setopt (h, CURLOPT_POSTFIELDSIZE, v);
 }
 
+CURLcode curl_set_post_stream (CURL *h, unsigned long long length,
+                               curl_read_callback reader, void *context)
+{
+  _Static_assert(sizeof(curl_off_t) >= 8, "64-bit curl offsets required");
+  CURLcode rc = curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE,
+                                 (curl_off_t)length);
+  if (rc == CURLE_OK)
+    rc = curl_easy_setopt(h, CURLOPT_READFUNCTION, reader);
+  if (rc == CURLE_OK)
+    rc = curl_easy_setopt(h, CURLOPT_READDATA, context);
+  return rc;
+}
+
+size_t curl_abort_read (void)
+{
+  return CURL_READFUNC_ABORT;
+}
+
 CURLcode curl_set_httpheader (CURL *h, struct curl_slist *v)
 {
   return curl_easy_setopt (h, CURLOPT_HTTPHEADER, v);

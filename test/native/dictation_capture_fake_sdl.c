@@ -2,12 +2,16 @@
 #include <SDL2/SDL.h>
 #include <assert.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 static int scenario, initialized, closed, locked;
 static Uint32 now;
 static SDL_AudioStatus status;
 static SDL_AudioSpec spec;
+#ifdef DICTATION_WORKER_TEST
+static size_t test_size, test_sent;
+#endif
 
 void fake_reset(int mode)
 {
@@ -28,6 +32,11 @@ void fake_emit(unsigned int size)
     samples[1] = 0x12;
     spec.callback(spec.userdata, samples, (int)size);
 }
+
+#ifdef COYOTE_CAPTURE_TEST
+void coyote_capture_seed_boundary(void *handle);
+void fake_seed_boundary(void) { coyote_capture_seed_boundary(spec.userdata); }
+#endif
 
 void fake_disconnect(void) { status = SDL_AUDIO_STOPPED; }
 
@@ -115,20 +124,9 @@ void SDLCALL SDL_PauseAudioDevice(SDL_AudioDeviceID id, int pause)
         status = pause ? SDL_AUDIO_PAUSED : SDL_AUDIO_PLAYING;
     }
 #ifdef DICTATION_WORKER_TEST
-    /* Emit on the worker thread when the armed device starts. */
     if (status == SDL_AUDIO_PLAYING) {
-        const char *size = getenv("COYOTE_TEST_PCM_BYTES");
-        char *end;
-        unsigned long count;
-        static Uint8 samples[1920000];
-
-        assert(size);
-        count = strtoul(size, &end, 10);
-        assert(end != size && !*end && count > 0 && count < sizeof samples);
-        for (unsigned long i = 0; i < count; ++i) {
-            samples[i] = (Uint8)(i % 251);
-        }
-        spec.callback(spec.userdata, samples, (int)count);
+        test_size = strtoul(getenv("COYOTE_TEST_PCM_BYTES"), NULL, 10);
+        test_sent = 0;
     }
 #endif
 }
@@ -136,6 +134,21 @@ void SDLCALL SDL_PauseAudioDevice(SDL_AudioDeviceID id, int pause)
 SDL_AudioStatus SDLCALL SDL_GetAudioDeviceStatus(SDL_AudioDeviceID id)
 {
     assert(id == 2 && initialized);
+#ifdef DICTATION_WORKER_TEST
+    if (status == SDL_AUDIO_PLAYING && test_sent < test_size && !locked) {
+        static Uint8 samples[131072];
+        size_t remain = test_size - test_sent;
+        size_t n = remain < sizeof samples ? remain : sizeof samples;
+        for (size_t i = 0; i < n; ++i)
+            samples[i] = (Uint8)((test_sent + i) % 251);
+        spec.callback(spec.userdata, samples, (int)n);
+        test_sent += n;
+        if (test_sent == test_size) {
+            FILE *done = fopen("recording-fed", "w");
+            assert(done && fclose(done) == 0);
+        }
+    }
+#endif
     return status;
 }
 
@@ -162,4 +175,4 @@ void SDLCALL SDL_CloseAudioDevice(SDL_AudioDeviceID id)
     spec = (SDL_AudioSpec){0};
 }
 
-Uint32 SDLCALL SDL_GetTicks(void) { return now; }
+Uint64 SDLCALL SDL_GetTicks64(void) { return now; }

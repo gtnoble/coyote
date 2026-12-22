@@ -430,21 +430,20 @@ requires monitor filtering, and opens the system default by name only if
 exactly one enumerated input matches. Native PipeWire without that service
 is not implemented, and this check does not establish a physical device ID.
 
-A single worker owns `Start`, `Status`, `Finish`, and `Cancel` and must clean
-up abandoned recordings. Ada imports SDL's device lifecycle operations and
-serializes ownership. The C shim holds `SDL_AudioSpec` and preallocated PCM
-storage; the SDL callback copies frames into that buffer without calling Ada,
-GTK, or the network. It rejects invalid frames and clips that hit the 60-second
-or 1,920,000-byte limit. `Status` polls device state and callback progress;
-no GTK or SDL event-loop integration is needed by the adapter. `Finish`
-disarms capture, takes a final status under SDL's device lock, releases the
-lock, and closes the device before copying accepted 16 kHz mono signed
-16-bit little-endian PCM into an in-memory WAV. `Cancel` closes and discards
-without returning audio. Opening and closing are potentially blocking; the
-adapter does not provide a hard native-call timeout.
+The worker owns the SDL lifecycle and a private, unlinked temporary WAV. The
+callback copies samples to a fixed ring; only the worker drains it to disk.
+`Poll` checks device status and callback progress, then drains available
+samples. `Finish` disarms capture, waits for any in-flight callback under
+SDL's lock, closes the device, drains final frames, and writes the WAV header.
+Capture has no duration timer. Classic RIFF caps the clip at 4,294,967,258 PCM
+bytes at 16 kHz mono signed 16-bit little-endian. A full recording waits for
+explicit transcription or discard. Device and disk operations may block the
+worker, not GTK.
 
 `Coyote_Dictation_Jobs` owns the single worker, polls capture, and performs a
-fresh public speech-catalog lookup before one HTTPS POST. In the default strict
+fresh public speech-catalog lookup before one HTTPS POST. The request streams
+base64 with a 64-bit content length and no guessed provider size ceiling. A
+transcription failure retains the clip for Save WAV or discard. In the default strict
 ZDR mode it also joins public ZDR route metadata and sends `provider.zdr: true`,
 `data_collection: deny`, and a guarded `provider.only` list; ambiguous provider
 prefixes are rejected. With the explicit standard-routing opt-out, no provider
@@ -697,9 +696,9 @@ not wait for the complete user turn.
 | `Coyote_Renderer.Tables` | GTK-independent GFM table extraction and metadata model | `src/coyote_renderer/coyote_renderer-tables.ads/.adb` |
 | `Coyote_Renderer.Session_View` | Read-only session replay renderer | `src/coyote_renderer/coyote_renderer-session_view.ads/.adb` |
 | `Coyote_Notify` | Ada binding to libnotify desktop notifications; private Ada imports own notification lifecycle and resource policy | `src/coyote_notify.ads/.adb` |
-| `Coyote_Dictation_Capture` | Worker-owned SDL2 input lifecycle and bounded in-memory WAV; C owns SDL capture structs and the audio callback | `src/coyote_dictation_capture.ads/.adb`, `src/coyote_dictation_capture_c.c` |
+| `Coyote_Dictation_Capture` | Worker-owned SDL2 input lifecycle and private disk-backed WAV; C owns SDL capture structs and the audio callback | `src/coyote_dictation_capture.ads/.adb`, `src/coyote_dictation_capture_c.c` |
 | Native dictation capture harness | Fake SDL device, clock, callback and teardown checks; no microphone or network | `test/native/dictation_capture_test.adb`, `test/native/dictation_capture_fake_sdl.c`, `test/tools/check-dictation-capture.sh` |
-| Dictation worker harness | Runs the real worker with fake SDL and loopback HTTP, checking strict routing and exact WAV uploads at chunk boundaries and near the capture limit | `test/tools/dictation_worker_test.adb`, `test/tools/check-dictation-worker.py` |
+| Dictation worker harness | Runs the real worker with fake SDL and loopback HTTP, checking strict routing and exact WAV uploads at encoding boundaries and above 25 MB, plus provider refusal, export, and cancel | `test/tools/dictation_worker_test.adb`, `test/tools/check-dictation-worker.py` |
 | `LLM.Transcription` | Public OpenRouter speech catalog, optional ZDR-route eligibility, provider display names and explicit-unit pricing; one-shot WAV transcription with fixed-size Base64 scratch buffers and a pre-reserved heap result | `src/llm/llm-transcription.ads/.adb` |
 | `Coyote_Dictation_Jobs` | Single background capture/transcription worker, synchronized upload authorization and cancellation | `src/coyote_dictation_jobs.ads/.adb` |
 | `Coyote_GUI.Dictation_Settings` | Opt-in searchable speech-model/provider/price table, default-on ZDR policy, and atomic per-user preference persistence | `src/coyote_gui/coyote_gui-dictation_settings.ads/.adb` |

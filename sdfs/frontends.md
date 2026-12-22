@@ -1,5 +1,19 @@
 # Component Development Log — Frontends
 
+## 2026-12-22 — Disk-backed dictation and streamed WAV upload
+
+The existing SDL2 capture callback now feeds a bounded ring; the worker
+writes an unlinked temporary WAV and stops at the classic RIFF format ceiling
+rather than a recording timer. After explicit consent, it streams a single
+base64 JSON request without a guessed provider payload limit or total upload
+deadline. A failed transcription can be saved without overwriting a file.
+
+Both development builds, the full Xvfb suite (1273/1273), standalone capture
+checks (including the sparse RIFF boundary), loopback worker checks, and
+Help/Mallard checks passed. The worker uploaded and
+verified a 25,000,046-byte WAV and saved it byte-for-byte after a simulated
+HTTP 413. No real microphone capture or live provider upload was performed.
+
 ## 2026-12-22 — Bound dictation encoding stack use
 
 Transcription now encodes the WAV in fixed-size chunks and reserves the full

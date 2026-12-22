@@ -1,6 +1,7 @@
 with Ada.Exceptions;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Coyote_Dictation_Capture;
+with Interfaces;
 with LLM.Tools;
 
 package body Coyote_Dictation_Jobs is
@@ -19,6 +20,9 @@ package body Coyote_Dictation_Jobs is
       function Current return Phase;
       procedure Advance (From, To : Phase);
       procedure Cancel;
+      procedure Request_Save (Path : String);
+      entry Await_Action (Action : out Phase; Path : out Unbounded_String);
+      procedure Take_Error (Value : out Unbounded_String);
       procedure Commit (Allowed : out Boolean);
       procedure Shutdown;
       procedure Reset;
@@ -35,6 +39,7 @@ package body Coyote_Dictation_Jobs is
       Selected_Config : Speech.Client_Config := Speech.Default_Client_Config;
       Cached_Models : Speech.Refresh_Result;
       Message : Unbounded_String;
+      Destination : Unbounded_String;
       Committed : Boolean := False;
       Closed : Boolean := False;
    end Job;
@@ -82,7 +87,7 @@ package body Coyote_Dictation_Jobs is
       begin
          case State is
             when Idle => null;
-            when Catalog_Ready | Failed | Text_Ready =>
+            when Catalog_Ready | Failed | Text_Ready | WAV_Saved =>
                State := Idle;
                Cached_Models := (others => <>);
                Message := Null_Unbounded_String;
@@ -91,6 +96,32 @@ package body Coyote_Dictation_Jobs is
                Flag.Set;
          end case;
       end Cancel;
+
+      procedure Request_Save (Path : String) is
+      begin
+         if State = WAV_Available and then not Closed then
+            Destination := To_Unbounded_String (Path);
+            State := Saving;
+         end if;
+      end Request_Save;
+
+      entry Await_Action (Action : out Phase; Path : out Unbounded_String)
+        when State not in Limit_Ready | WAV_Available is
+      begin
+         Action := State;
+         Path := Destination;
+         Destination := Null_Unbounded_String;
+      end Await_Action;
+
+      procedure Take_Error (Value : out Unbounded_String) is
+      begin
+         if State = WAV_Available then
+            Value := Message;
+            Message := Null_Unbounded_String;
+         else
+            Take (Failed, Value);
+         end if;
+      end Take_Error;
 
       procedure Commit (Allowed : out Boolean) is
       begin
@@ -127,10 +158,11 @@ package body Coyote_Dictation_Jobs is
       procedure Finish (Final : Phase; Value : Unbounded_String) is
       begin
          if State = Canceling then
-            Message := (if Committed then To_Unbounded_String
-              ("Canceled; OpenRouter may already have received audio.")
+            Message := (if Committed and then not Closed
+              then To_Unbounded_String
+                ("Canceled; OpenRouter may already have received audio.")
               else Null_Unbounded_String);
-            State := (if Committed then Failed else Idle);
+            State := (if Committed and then not Closed then Failed else Idle);
          else
             Message := Value;
             State := Final;
@@ -182,6 +214,78 @@ package body Coyote_Dictation_Jobs is
          Job.Commit (Allowed);
          return Allowed;
       end Before_Upload;
+      function Read_WAV (Offset : Interfaces.Unsigned_64; Count : Natural)
+        return String is (Capture.Read_WAV (R, Offset, Count));
+
+      function Canceled return Boolean is (Flag.Requested);
+
+      procedure Record_And_Transcribe;
+      procedure Record_And_Transcribe is
+         Reply : Speech.Transcription_Result;
+         Action : Phase;
+         Path : Unbounded_String;
+      begin
+         Capture.Start (R);
+         Capture_Loop :
+         while Job.Current in Opening | Recording loop
+            case Capture.Poll (R) is
+               when Capture.Recording => Job.Advance (Opening, Recording);
+               when Capture.Waiting_For_Audio => null;
+               when Capture.Limit_Reached =>
+                  Capture.Finish (R);
+                  Job.Advance (Opening, Limit_Ready);
+                  Job.Advance (Recording, Limit_Ready);
+                  exit Capture_Loop;
+               when Capture.Overflow =>
+                  raise Capture.Capture_Error with
+                    "Disk writing fell behind; no audio uploaded.";
+               when others =>
+                  raise Capture.Capture_Error with
+                    "Microphone capture was interrupted; no audio uploaded.";
+            end case;
+            delay 0.025;
+         end loop Capture_Loop;
+         Job.Await_Action (Action, Path);
+         if Action /= Closing then
+            Capture.Cancel (R);
+            Job.Finish (Idle, Null_Unbounded_String);
+            return;
+         end if;
+         Capture.Finish (R);
+         Job.Advance (Closing, Checking_Route);
+         if Job.Current = Checking_Route then
+            Speech.Transcribe
+              (Capture.WAV_Size (R), Read_WAV'Access, To_String (Model),
+               Reply, Flag'Access, Config => Config,
+               Before_Upload => Before_Upload'Access,
+               Require_ZDR => Require_ZDR);
+            if Reply.Ok then
+               Capture.Cancel (R);
+               Job.Finish (Text_Ready, Reply.Text);
+               return;
+            end if;
+            --  Publish the diagnostic before waiting for Save or Cancel.
+            Job.Finish (WAV_Available, Reply.Error_Message);
+            Save_Loop : loop
+               Job.Await_Action (Action, Path);
+               exit Save_Loop when Action /= Saving;
+               begin
+                  Capture.Export_WAV (R, To_String (Path), Canceled'Access);
+                  Capture.Cancel (R);
+                  Job.Finish (WAV_Saved, To_Unbounded_String ("WAV saved."));
+                  return;
+               exception
+                  when E : Capture.Capture_Error =>
+                     Job.Finish (WAV_Available, To_Unbounded_String
+                       (Ada.Exceptions.Exception_Message (E)));
+               end;
+            end loop Save_Loop;
+         end if;
+         Capture.Cancel (R);
+         if Job.Current = Canceling then
+            Job.Finish (Idle, Null_Unbounded_String);
+         end if;
+      end Record_And_Transcribe;
    begin
       loop
          select
@@ -199,49 +303,7 @@ package body Coyote_Dictation_Jobs is
                      Speech.Discover (Catalog, Flag'Access);
                      Job.Catalog (Catalog);
                   end;
-               when Opening =>
-                  Capture.Start (R);
-                  while Job.Current in Opening | Recording loop
-                     declare
-                        State : constant Capture.Capture_State :=
-                          Capture.Status (R);
-                     begin
-                        if State = Capture.Recording then
-                           Job.Advance (Opening, Recording);
-                        elsif State /= Capture.Waiting_For_Audio then
-                           raise Capture.Capture_Error with
-                             (if State = Capture.Limit_Reached then
-                                "Recording limit reached; no audio uploaded."
-                              else "Microphone capture was interrupted.");
-                        end if;
-                     end;
-                     delay 0.025;
-                  end loop;
-                  if Job.Current = Closing then
-                     declare
-                        WAV : constant String := Capture.Finish (R);
-                        Reply : Speech.Transcription_Result;
-                     begin
-                        Job.Advance (Closing, Checking_Route);
-                        if Job.Current = Checking_Route then
-                           Speech.Transcribe
-                             (WAV, To_String (Model), Reply, Flag'Access,
-                              Config => Config,
-                              Before_Upload => Before_Upload'Access,
-                              Require_ZDR => Require_ZDR);
-                           if Reply.Ok then
-                              Job.Finish (Text_Ready, Reply.Text);
-                           else
-                              Job.Finish (Failed, Reply.Error_Message);
-                           end if;
-                        else
-                           Job.Finish (Idle, Null_Unbounded_String);
-                        end if;
-                     end;
-                  else
-                     Capture.Cancel (R);
-                     Job.Finish (Idle, Null_Unbounded_String);
-                  end if;
+               when Opening => Record_And_Transcribe;
                when others => Job.Finish (Idle, Null_Unbounded_String);
             end case;
          exception
@@ -285,6 +347,7 @@ package body Coyote_Dictation_Jobs is
    procedure Stop is
    begin
       Job.Advance (Recording, Closing);
+      Job.Advance (Limit_Ready, Closing);
    end Stop;
 
    procedure Cancel is
@@ -296,6 +359,16 @@ package body Coyote_Dictation_Jobs is
    begin
       Job.Shutdown;
    end Shutdown;
+
+   procedure Save_WAV (Path : String) is
+   begin
+      Job.Request_Save (Path);
+   end Save_WAV;
+
+   procedure Take_Saved (Message : out Unbounded_String) is
+   begin
+      Job.Take (WAV_Saved, Message);
+   end Take_Saved;
 
    procedure Reset is
    begin
@@ -317,6 +390,6 @@ package body Coyote_Dictation_Jobs is
 
    procedure Take_Error (Text : out Unbounded_String) is
    begin
-      Job.Take (Failed, Text);
+      Job.Take_Error (Text);
    end Take_Error;
 end Coyote_Dictation_Jobs;

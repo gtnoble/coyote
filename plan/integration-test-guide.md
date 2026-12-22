@@ -56,9 +56,11 @@ python3 test/tools/check-dictation-worker.py
 
 On Linux it uses Python 3, a C11 compiler, SDL2 development headers, and
 loopback TCP. It runs `test/bin/dictation_worker_test` with fake SDL, and
-compares the exact uploaded WAV at a Base64 chunk boundary, for both padding
-lengths, and just below the recording limit. It uses no real microphone or
-provider credentials and does not change production worker stack size.
+compares exact WAV uploads at Base64 boundaries, past 60 seconds of PCM, and
+above 25 MB. It also checks provider refusal (HTTP 413), a byte-exact Save WAV
+without replacing an existing file, and cancellation without upload. The
+standalone harness checks the classic RIFF ceiling with a sparse file. No real
+microphone or provider credentials are used.
 
 ### Offline HTTP timeout lifecycle (PCR-126)
 

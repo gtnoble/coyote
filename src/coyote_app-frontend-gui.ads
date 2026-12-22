@@ -405,6 +405,7 @@ private
       Prompt_Buf              : Gtk.Text_Buffer.Gtk_Text_Buffer;
       Dictate_Btn             : Gtk.Button.Gtk_Button;
       Dictation_Stop          : Gtk.Button.Gtk_Button;
+      Dictation_Save          : Gtk.Button.Gtk_Button;
       Dictation_Cancel        : Gtk.Button.Gtk_Button;
       Dictation_Label         : Gtk.Label.Gtk_Label;
       Dictation_Timer         : Glib.Main.G_Source_Id := 0;
@@ -412,6 +413,11 @@ private
       Dictation_Require_ZDR   : Boolean := True;
       Dictation_Started       : Ada.Real_Time.Time :=
         Ada.Real_Time.Time_First;
+      Dictation_Error         : Unbounded_String;
+      Dictation_Generation    : Natural := 0;
+      Dictation_Chooser_Serial : Natural := 0;
+      Dictation_Chooser_Active : Boolean := False;
+      Dictation_Chooser_Generation : Natural := 0;
       Send_Btn                : Gtk.Button.Gtk_Button;
       Stop_Btn                : Gtk.Button.Gtk_Button;
       Displayed_Status        : Unbounded_String;

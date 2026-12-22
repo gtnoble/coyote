@@ -127,6 +127,30 @@ package body LLM.HTTP is
       end if;
    end Cleanup;
 
+   function Read_Callback
+     (Buffer : System.Address; Size, Count : Curl_Binding.Size_T;
+      Context : System.Address) return Curl_Binding.Size_T
+   with Convention => C;
+
+   function Read_Callback
+     (Buffer : System.Address; Size, Count : Curl_Binding.Size_T;
+      Context : System.Address) return Curl_Binding.Size_T
+   is
+      use type Curl_Binding.Size_T;
+      Reader : access function (Data : out String) return Natural;
+      for Reader'Address use Context;
+      pragma Import (Ada, Reader);
+      Data : String (1 .. Natural (Size * Count));
+      for Data'Address use Buffer;
+      pragma Import (Ada, Data);
+      N : constant Natural := Reader.all (Data);
+   begin
+      return (if N <= Data'Length then Curl_Binding.Size_T (N)
+              else Curl_Binding.Abort_Read);
+   exception
+      when others => return Curl_Binding.Abort_Read;
+   end Read_Callback;
+
    procedure Perform_Request
      (URL                     : String;
       Headers                 : Header_List;
@@ -138,7 +162,10 @@ package body LLM.HTTP is
       Status                  : out Natural;
       Abort_Check             : LLM.Tools.Abort_Flag_Access;
       Connect_Timeout_Seconds : Natural;
-      Total_Timeout_Seconds   : Natural)
+      Total_Timeout_Seconds   : Natural;
+      Stream_Length           : Interfaces.Unsigned_64 := 0;
+      Reader                  : access function
+        (Data : out String) return Natural := null)
    is
       H         : Curl_Binding.Handle            := Curl_Binding.Easy_Init;
       Header_S  : Curl_Binding.Slist             := Curl_Binding.NULL_SLIST;
@@ -221,15 +248,24 @@ package body LLM.HTTP is
       end if;
 
       if Use_Post then
-         Payload_C := Interfaces.C.Strings.New_String (Payload);
          Check
            (Curl_Binding.Set_Post (H, 1), "curl_easy_setopt(CURLOPT_POST)");
-         Check
-           (Curl_Binding.Set_Post_Fields (H, Payload_C),
-            "curl_easy_setopt(CURLOPT_POSTFIELDS)");
-         Check
-           (Curl_Binding.Set_Post_Size (H, Interfaces.C.long (Payload'Length)),
-            "curl_easy_setopt(CURLOPT_POSTFIELDSIZE)");
+         if Reader /= null then
+            Check
+              (Curl_Binding.Set_Post_Stream
+                 (H, Interfaces.C.unsigned_long_long (Stream_Length),
+                  Read_Callback'Access, Reader'Address),
+               "curl_easy_setopt(streaming POST)");
+         else
+            Payload_C := Interfaces.C.Strings.New_String (Payload);
+            Check
+              (Curl_Binding.Set_Post_Fields (H, Payload_C),
+               "curl_easy_setopt(CURLOPT_POSTFIELDS)");
+            Check
+              (Curl_Binding.Set_Post_Size
+                 (H, Interfaces.C.long (Payload'Length)),
+               "curl_easy_setopt(CURLOPT_POSTFIELDSIZE)");
+         end if;
       end if;
 
       declare
@@ -241,7 +277,14 @@ package body LLM.HTTP is
               with Ada.Strings.Unbounded.To_String (Ctx.Exception_Message);
          end if;
 
-         Check (Curl_Result, "curl_easy_perform");
+         --  A final HTTP refusal can arrive while the upload is in progress.
+         --  Preserve 413 even if the peer then closes the sending socket.
+         if Reader = null or else
+           Curl_Binding.Get_Response_Code (H, Response'Access) /= 0
+           or else Response /= 413
+         then
+            Check (Curl_Result, "curl_easy_perform");
+         end if;
       end;
 
       Check
@@ -290,6 +333,31 @@ package body LLM.HTTP is
          Connect_Timeout_Seconds => Connect_Timeout_Seconds,
          Total_Timeout_Seconds   => Total_Timeout_Seconds);
    end Post;
+
+   procedure Post_Stream
+     (URL                     : String;
+      Headers                 : Header_List;
+      Length                  : Interfaces.Unsigned_64;
+      Read                    : not null access function
+        (Data : out String) return Natural;
+      On_Chunk                : not null access procedure
+        (Data : String; Status : Natural);
+      Status                  : out Natural;
+      Abort_Check             : LLM.Tools.Abort_Flag_Access := null;
+      Connect_Timeout_Seconds : Natural := 0)
+   is
+      use type Interfaces.Unsigned_64;
+   begin
+      if Length > Interfaces.Unsigned_64 (Interfaces.C.long_long'Last) then
+         raise Curl_Error with "POST size does not fit curl_off_t";
+      end if;
+      Perform_Request
+        (URL => URL, Headers => Headers, Use_Post => True, Payload => "",
+         On_Chunk => null, On_Chunk_With_Status => On_Chunk,
+         Status => Status, Abort_Check => Abort_Check,
+         Connect_Timeout_Seconds => Connect_Timeout_Seconds,
+         Total_Timeout_Seconds => 0, Stream_Length => Length, Reader => Read);
+   end Post_Stream;
 
    procedure Post_With_Status
      (URL         :     String;

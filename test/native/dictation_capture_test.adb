@@ -6,7 +6,7 @@ with Interfaces.C;
 procedure Dictation_Capture_Test is
    use Coyote_Dictation_Capture;
    use type Interfaces.C.int;
-   use type Interfaces.C.unsigned;
+   use type Interfaces.Unsigned_64;
 
    procedure Reset (Mode : Interfaces.C.int)
    with Import, Convention => C, External_Name => "fake_reset";
@@ -14,6 +14,8 @@ procedure Dictation_Capture_Test is
    with Import, Convention => C, External_Name => "fake_advance";
    procedure Emit (Bytes : Interfaces.C.unsigned)
    with Import, Convention => C, External_Name => "fake_emit";
+   procedure Seed_Boundary
+   with Import, Convention => C, External_Name => "fake_seed_boundary";
    procedure Disconnect
    with Import, Convention => C, External_Name => "fake_disconnect";
    function Closed return Interfaces.C.int
@@ -32,12 +34,8 @@ procedure Dictation_Capture_Test is
 
    procedure Reject_Finish (R : in out Recorder) is
    begin
-      declare
-         WAV : constant String := Finish (R);
-         pragma Unreferenced (WAV);
-      begin
-         raise Program_Error with "Finish unexpectedly returned audio";
-      end;
+      Finish (R);
+      raise Program_Error with "Finish unexpectedly returned audio";
    exception
       when Capture_Error => null;
    end Reject_Finish;
@@ -52,29 +50,32 @@ procedure Dictation_Capture_Test is
      & Character'Val (16) & NUL & "data" & Character'Val (4) & NUL & NUL
      & NUL;
 begin
-   pragma Assert (Status (R) = Inactive);
+   pragma Assert (Poll (R) = Inactive);
    Cancel (R);
    Reject_Finish (R);
 
    for Mode in Interfaces.C.int range 1 .. 7 loop
       Reset (Mode);
       Reject_Start (R);
-      pragma Assert (Status (R) = Inactive);
+      pragma Assert (Poll (R) = Inactive);
       pragma Assert (Closed = (if Mode = 7 then 1 else 0));
    end loop;
 
    Reset (0);
    Start (R);
-   pragma Assert (Status (R) = Waiting_For_Audio);
+   pragma Assert (Poll (R) = Waiting_For_Audio);
    Reject_Start (Other);
    Reject_Start (R);
-   pragma Assert (Status (R) = Waiting_For_Audio);
+   pragma Assert (Poll (R) = Waiting_For_Audio);
    Emit (4);
-   pragma Assert (Status (R) = Recording);
+   pragma Assert (Poll (R) = Recording);
+   Finish (R);
+   pragma Assert (WAV_Size (R) = 48);
    pragma Assert
-     (Finish (R) = Expected_Header & '4' & Character'Val (16#12#)
+     (Read_WAV (R, 0, 48) = Expected_Header & '4' & Character'Val (16#12#)
       & NUL & NUL);
-   pragma Assert (Status (R) = Inactive and then Closed = 1);
+   pragma Assert (Poll (R) = Inactive and then Closed = 1);
+   Cancel (R);
 
    Reset (0);
    Start (R);
@@ -86,15 +87,15 @@ begin
    Emit (4);
    Cancel (R);
    Cancel (R);
-   pragma Assert (Closed = 1 and then Status (R) = Inactive);
+   pragma Assert (Closed = 1 and then Poll (R) = Inactive);
    Reject_Finish (R);
 
    Reset (0);
    Start (R);
    Advance (2_000);
-   pragma Assert (Status (R) = Stalled);
+   pragma Assert (Poll (R) = Stalled);
    Emit (2);
-   pragma Assert (Status (R) = Stalled);
+   pragma Assert (Poll (R) = Stalled);
    Reject_Finish (R);
 
    Reset (0);
@@ -102,36 +103,55 @@ begin
    Emit (2);
    Advance (1_000);
    Emit (2);
-   pragma Assert (Status (R) = Stalled);
+   pragma Assert (Poll (R) = Stalled);
    Reject_Finish (R);
 
    Reset (0);
    Start (R);
-   Emit (2);
-   Advance (60_000);
-   pragma Assert (Status (R) = Limit_Reached);
-   Reject_Finish (R);
+   for I in 1 .. 250 loop
+      Emit (8_000);
+      pragma Assert (Poll (R) = Recording);
+      Advance (250);
+   end loop;
+   Finish (R);
+   pragma Assert (WAV_Size (R) = 2_000_044);
+   pragma Assert (Read_WAV (R, 44, 2) = '4' & Character'Val (16#12#));
+   Cancel (R);
 
    Reset (0);
    Start (R);
-   Emit (Max_PCM_Bytes - 2);
-   pragma Assert (Status (R) = Recording);
-   Emit (2);
-   pragma Assert (Status (R) = Limit_Reached);
+   Seed_Boundary;
+   Emit (4);  -- Only the first two bytes fit.
+   pragma Assert (Poll (R) = Limit_Reached);
+   Emit (3);  -- No late callback can invalidate a completed clip.
+   Finish (R);
+   pragma Assert (WAV_Size (R) = 4_294_967_302);
+   pragma Assert (Read_WAV (R, 4, 4) = Character'Val (254)
+                  & (1 .. 3 => Character'Val (255)));
+   pragma Assert (Read_WAV (R, 40, 4) = Character'Val (218)
+                  & (1 .. 3 => Character'Val (255)));
+   pragma Assert (Read_WAV (R, WAV_Size (R) - 2, 2)
+                  = '4' & Character'Val (16#12#));
+   Cancel (R);
+
+   Reset (0);
+   Start (R);
+   Emit (262_146);
+   pragma Assert (Poll (R) = Overflow);
    Reject_Finish (R);
 
    Reset (0);
    Start (R);
    Emit (4);
    Emit (3);
-   pragma Assert (Status (R) = Input_Lost);
+   pragma Assert (Poll (R) = Input_Lost);
    Reject_Finish (R);
 
    Reset (0);
    Start (R);
    Emit (4);
    Disconnect;
-   pragma Assert (Status (R) = Input_Lost);
+   pragma Assert (Poll (R) = Input_Lost);
    Reject_Finish (R);
    pragma Assert (Closed = 1);
 
