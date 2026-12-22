@@ -455,7 +455,7 @@ package body Coyote_GUI.Dictation_Settings is
       end Update_Selection;
 
       procedure Rebuild is
-         Keep : String := Selected_Id;
+         Keep : Unbounded_String := To_Unbounded_String (Selected_Id);
          Visible_Models : Natural := 0;
          Query : constant String :=
            Ada.Characters.Handling.To_Lower (Search.Get_Text);
@@ -471,13 +471,13 @@ package body Coyote_GUI.Dictation_Settings is
             return False;
          end Has_Model;
       begin
-         if Keep = "" then
+         if Keep = Null_Unbounded_String then
             if Saved /= "" and then Has_Model (Saved) then
-               Keep := Saved;
+               Keep := To_Unbounded_String (Saved);
             elsif Has_Model (Recommended) then
-               Keep := Recommended;
+               Keep := To_Unbounded_String (Recommended);
             else
-               Keep := Disabled;
+               Keep := To_Unbounded_String (Disabled);
             end if;
          end if;
          Store.Clear;
@@ -520,7 +520,7 @@ package body Coyote_GUI.Dictation_Settings is
          Count.Set_Text
            (Coyote_App.Utils.Format_Model_Picker_Count
               (Visible => Visible_Models, Filtered => Query'Length > 0));
-         Select_Id (Keep, Selected);
+         Select_Id (To_String (Keep), Selected);
          if not Selected then
             Select_Id (Disabled, Selected);
          end if;

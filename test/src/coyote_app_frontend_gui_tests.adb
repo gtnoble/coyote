@@ -26,6 +26,7 @@ with Coyote_Canvas.Import_Service;
 with Coyote_Utils;
 with GNATCOLL.JSON;
 with LLM.Steering;
+with LLM.Transcription;
 with LLM.Tools.Shell;
 with LLM.Types;
 with Coyote_App.Agent_RPC.Transport;
@@ -37,6 +38,7 @@ with Coyote_GUI.Prompt_Queue;
 with Coyote_GUI.Canvas_Import_Jobs;
 with Coyote_Image_Jobs;
 with Glib.Error;
+with Glib.Main;
 with Gtk.File_Chooser_Dialog;
 with Coyote_Process_Control;
 with GNAT.OS_Lib;
@@ -114,6 +116,7 @@ package body Coyote_App_Frontend_GUI_Tests is
    use type Gtk.Box.Gtk_Box;
    use type Gtk.GEntry.Gtk_Entry;
    use type Gtk.Dialog.Gtk_Dialog;
+   use type Glib.Main.G_Source_Id;
    use type Gtk.Image.Gtk_Image;
    use type Gtk.Image.Gtk_Image_Type;
    use type Gtk.Icon_Theme.Gtk_Icon_Info;
@@ -7621,6 +7624,119 @@ package body Coyote_App_Frontend_GUI_Tests is
          raise;
    end Test_Dictation_Preference_Persistence;
 
+   Dictation_Picker_Answered : Boolean := False;
+   Dictation_Picker_Select_Sensitive : Boolean := False;
+
+   function Close_Dictation_Picker return Boolean is
+      use Gtk.Widget.Widget_List;
+      use type Gtk.Widget.Widget_List.Glist;
+      Windows : Glist := Gtk.Window.List_Toplevels;
+      Cursor : Glist := First (Windows);
+      Found : Gtk.Dialog.Gtk_Dialog := null;
+   begin
+      while Cursor /= Null_List loop
+         declare
+            Widget : constant Gtk.Widget.Gtk_Widget := Get_Data (Cursor);
+         begin
+            if Widget /= null then
+               declare
+                  Window : constant Gtk.Window.Gtk_Window :=
+                    Gtk.Window.Gtk_Window (Widget);
+               begin
+                  if Window.all in Gtk.Dialog.Gtk_Dialog_Record'Class
+                    and then Window.Get_Title = "Dictation Model"
+                  then
+                     Found := Gtk.Dialog.Gtk_Dialog (Window);
+                  end if;
+               end;
+            end if;
+         end;
+         Cursor := Next (Cursor);
+      end loop;
+      Free (Windows);
+      if Found = null then
+         return True;
+      end if;
+      declare
+         Ok_Button : constant Gtk.Widget.Gtk_Widget :=
+           Found.Get_Widget_For_Response (Gtk.Dialog.Gtk_Response_OK);
+      begin
+         Dictation_Picker_Select_Sensitive :=
+           Ok_Button /= null and then Ok_Button.Get_Sensitive;
+      end;
+      Found.Response (Gtk.Dialog.Gtk_Response_Cancel);
+      Dictation_Picker_Answered := True;
+      return False;
+   end Close_Dictation_Picker;
+
+   procedure Test_Dictation_Picker_Opens (T : in out Test) is
+      use Ada.Strings.Unbounded;
+      Home : constant String := "/tmp/coyote_dictation_picker_test";
+      Home_Was_Set : constant Boolean :=
+        Ada.Environment_Variables.Exists ("HOME");
+      Old_Home : constant String :=
+        Ada.Environment_Variables.Value ("HOME", "");
+      Parent : Gtk.Window.Gtk_Window;
+      Source : Glib.Main.G_Source_Id;
+      Catalog : LLM.Transcription.Refresh_Result;
+      Model : LLM.Transcription.Model_Info;
+      Route : LLM.Transcription.Route_Info;
+   begin
+      if not T.Display_Available then
+         return;
+      end if;
+      if Ada.Directories.Exists (Home) then
+         Ada.Directories.Delete_Tree (Home);
+      end if;
+      Ada.Directories.Create_Path (Home);
+      Ada.Environment_Variables.Set ("HOME", Home);
+      Route.Provider_Slug := To_Unbounded_String ("fixture");
+      Route.Tag := To_Unbounded_String ("fixture");
+      Route.Provider_Name := To_Unbounded_String ("Fixture Provider");
+      Route.Json_Supported := True;
+      Route.Strict_Eligible := True;
+      Route.Has_Price := True;
+      Route.Price_Prompt := 0.00000333;
+      Route.Unit := LLM.Transcription.Per_Audio_Second;
+      Model.Model_Id := To_Unbounded_String ("openai/whisper-large-v3-turbo");
+      Model.Name := To_Unbounded_String ("Whisper");
+      Model.Routes.Append (Route);
+      Catalog.Models.Append (Model);
+      Catalog.Success := True;
+      Catalog.Zdr_Loaded := True;
+      Gtk.Window.Gtk_New (Parent, Gtk.Enums.Window_Toplevel);
+      Dictation_Picker_Answered := False;
+      Dictation_Picker_Select_Sensitive := False;
+      Source := Glib.Main.Timeout_Add (10, Close_Dictation_Picker'Access);
+      Assert (Source /= 0, "could not schedule the dictation picker response");
+      Coyote_GUI.Dictation_Settings.Choose (Parent, Catalog);
+      if Source /= 0 and then not Dictation_Picker_Answered then
+         Glib.Main.Remove (Source);
+      end if;
+      Assert (Dictation_Picker_Answered,
+              "the dictation model dialog did not appear");
+      Assert (Dictation_Picker_Select_Sensitive,
+              "Apply must be sensitive for the eligible default model");
+      Parent.Destroy;
+      if Home_Was_Set then
+         Ada.Environment_Variables.Set ("HOME", Old_Home);
+      else
+         Ada.Environment_Variables.Clear ("HOME");
+      end if;
+      Ada.Directories.Delete_Tree (Home);
+   exception
+      when others =>
+         if Home_Was_Set then
+            Ada.Environment_Variables.Set ("HOME", Old_Home);
+         else
+            Ada.Environment_Variables.Clear ("HOME");
+         end if;
+         if Ada.Directories.Exists (Home) then
+            Ada.Directories.Delete_Tree (Home);
+         end if;
+         raise;
+   end Test_Dictation_Picker_Opens;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite :=
         AUnit.Test_Suites.New_Suite;
@@ -7787,6 +7903,10 @@ package body Coyote_App_Frontend_GUI_Tests is
         (Coyote_App_Frontend_GUI_Caller.Create
            ("Coyote.GUI dictation preference persists ZDR policy",
             Test_Dictation_Preference_Persistence'Access));
+      Result.Add_Test
+        (Coyote_App_Frontend_GUI_Caller.Create
+           ("Coyote.GUI dictation model picker opens",
+            Test_Dictation_Picker_Opens'Access));
       return Result;
    end Suite;
 

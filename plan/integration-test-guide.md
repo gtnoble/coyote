@@ -37,14 +37,13 @@ individually:
 ```sh
 cd test
 ./bin/coyote_test LLM.Transcription
-xvfb-run -a ./bin/coyote_test 'Coyote.GUI dictation inserts'
-xvfb-run -a ./bin/coyote_test 'Coyote.GUI cancelling dictation'
+xvfb-run -a ./bin/coyote_test 'Coyote.GUI dictation'
 ```
 
 These cover strict and standard routing, endpoint pricing and optional-ZDR
 discovery, no upload for unsafe routes or a veto, sanitized errors,
-cancellation, caret insertion, draft preservation, and atomic preference
-persistence including legacy ZDR-on migration. They do not qualify the real
+cancellation, caret insertion, draft preservation, atomic preference
+persistence including legacy ZDR-on migration, and modal picker opening. They do not qualify the real
 sound backend or live OpenRouter requests. See the
 [dictation plan](openrouter-dictation-plan.md) for the separate live gates.
 

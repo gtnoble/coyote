@@ -114,11 +114,11 @@ close-before-return, and exact WAV output using synthetic PCM. `LLM.Transcriptio
 AUnit cases cover strict request shape, standard routing, endpoint pricing,
 optional-ZDR discovery, unsafe and overlapping routes, upload veto, pre-set
 cancellation and sanitized errors with loopback HTTP. GUI cases cover caret
-insertion without sending, cancellation preserving the draft, and atomic
-preference persistence including legacy ZDR-on migration using deterministic
-result injection. These are not live microphone or live provider tests. The
+insertion without sending, cancellation preserving the draft, atomic
+preference persistence including legacy ZDR-on migration, and modal-dialog
+opening/cancellation using deterministic result injection. These are not live microphone or live provider tests. The
 final 2026-12-22 developer run passed both development builds, the full Xvfb
-suite 1272/1272 (zero failed assertions or unexpected errors), the standalone
+suite 1273/1273 (zero failed assertions or unexpected errors), the standalone
 capture harness, Help/Mallard checks, and the existing GTK interaction harness.
 Real default-device capture/release, live shutdown under capture, and live
 OpenRouter qualification remain open.

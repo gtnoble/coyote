@@ -158,13 +158,13 @@ grace period before escalation.
 ## Testing
 
 Linux GTK dictation developer checkpoint (2026-12-22): both development builds
-passed; the full Xvfb AUnit suite passed 1272/1272 with zero failed assertions
+passed; the full Xvfb AUnit suite passed 1273/1273 with zero failed assertions
 or unexpected errors; the Help/Mallard checks, standalone fake-device capture
 harness, and existing GTK interaction harness passed. Dictation tests use
 loopback HTTP and deterministic GUI result injection. Strict ZDR is the default,
 standard OpenRouter routing is an explicit opt-out, the model/provider/price
-picker is implemented, and preference persistence is tested including legacy
-ZDR-on migration. Live microphone, sound-backend, and OpenRouter qualification
+picker is implemented, and preference persistence plus modal-dialog opening are
+tested, including legacy ZDR-on migration. Live microphone, sound-backend, and OpenRouter qualification
 remain open. These are developer checks, not product acceptance.
 
 PCR-128 adds conversation `Text_Safety`: first Configure must be on GTK and

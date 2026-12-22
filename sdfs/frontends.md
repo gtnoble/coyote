@@ -24,12 +24,13 @@ preference file stores model and policy, and legacy one-line files default to
 strict ZDR. `Dictate`, `Stop & Transcribe`, and `Cancel Dictation` drive the
 composer; results insert at the cursor without sending. Agent/session changes
 and accepted sends cancel pending work. Tests add nine loopback transcription
-cases and three GTK cases, including preference persistence and ZDR legacy
-migration. Final developer verification on 2026-12-22 passed both development
-builds, the full Xvfb suite (1272/1272, zero failed assertions or unexpected
-errors), Help/Mallard checks, the standalone fake-device capture harness, and
-the existing GTK interaction harness. Direct interactive picker selection and
-live microphone/provider qualification remain open. See the
+cases and four GTK cases, including preference persistence, ZDR legacy
+migration, and modal-picker opening/cancellation. Final developer verification
+on 2026-12-22 passed both development builds, the full Xvfb suite (1273/1273,
+zero failed assertions or unexpected errors), Help/Mallard checks, the
+standalone fake-device capture harness, and the existing GTK interaction
+harness. Direct interactive model/provider selection and live
+microphone/provider qualification remain open. See the
 [offline test guide](../plan/integration-test-guide.md#offline-sdl2-capture-adapter)
 and the [remaining live gates](../plan/openrouter-dictation-plan.md).
 

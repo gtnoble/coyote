@@ -144,6 +144,8 @@ package body Coyote_App.Frontend.GUI is
      (Self : access Gtk.Button.Gtk_Button_Record'Class);
    procedure On_Dictation_Cancel
      (Self : access Gtk.Button.Gtk_Button_Record'Class);
+   procedure Report_GUI_Exception
+     (Context : String; Occurrence : Ada.Exceptions.Exception_Occurrence);
 
    procedure Update_Dictation (F : in out Instance; Message : String := "") is
       use Ada.Real_Time;
@@ -238,10 +240,12 @@ package body Coyote_App.Frontend.GUI is
       end if;
       return True;
    exception
-      when others =>
-         Cancel_Dictation (Current_Frontend.all);
+      when E : others =>
+         Report_GUI_Exception ("Dictation update failed", E);
          if F /= null then
+            Dictation.Cancel;
             F.Dictation_Timer := 0;
+            Update_Dictation (F.all, "Dictation failed; see notice/error log.");
          end if;
          return False;
    end Poll_Dictation;

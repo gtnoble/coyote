@@ -1,7 +1,7 @@
 # OpenRouter dictation for Coyote
 
 **Date:** 2026-12-22
-**Status:** Linux GTK implementation completed and developer-tested: both development builds, full Xvfb suite 1272/1272, capture fake-device harness, Help/Mallard checks, nine loopback transcription cases, and GUI persistence coverage. Live microphone, sound-backend and OpenRouter qualification remain open.
+**Status:** Linux GTK implementation completed and developer-tested: both development builds, full Xvfb suite 1273/1273, capture fake-device harness, Help/Mallard checks, nine loopback transcription cases, and GUI persistence/picker-opening coverage. Live microphone, sound-backend and OpenRouter qualification remain open.
 
 ## Goal and first-release scope
 
