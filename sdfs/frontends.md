@@ -1,5 +1,12 @@
 # Component Development Log — Frontends
 
+## 2026-12-22 — GTK dictation button icons
+
+The composer displays a microphone for `Dictate`, a page and pencil for
+`Stop & Transcribe`, and an X for `Cancel Dictation`. The GTK theme icons
+supplement the existing text labels; button availability, recording, and
+upload and cancellation behavior are unchanged.
+
 ## 2026-12-22 — Direct-linked SDL2 capture adapter
 
 `Coyote_Dictation_Capture` imports SDL2 device lifecycle functions directly.

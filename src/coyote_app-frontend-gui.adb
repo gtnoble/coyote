@@ -6236,9 +6236,24 @@ package body Coyote_App.Frontend.GUI is
          Dictation_Row : Gtk.Box.Gtk_Box;
       begin
          Gtk.Box.Gtk_New_Hbox (Dictation_Row, False, 4);
-         Gtk.Button.Gtk_New (F.Dictate_Btn, "Dictate");
-         Gtk.Button.Gtk_New (F.Dictation_Stop, "Stop & Transcribe");
-         Gtk.Button.Gtk_New (F.Dictation_Cancel, "Cancel Dictation");
+         Gtk.Button.Gtk_New_From_Icon_Name
+           (F.Dictate_Btn, "audio-input-microphone-symbolic",
+            Gtk.Enums.Icon_Size_Button);
+         F.Dictate_Btn.Set_Label ("Dictate");
+         F.Dictate_Btn.Set_Always_Show_Image (True);
+
+         Gtk.Button.Gtk_New_From_Icon_Name
+           (F.Dictation_Stop, "document-edit-symbolic",
+            Gtk.Enums.Icon_Size_Button);
+         F.Dictation_Stop.Set_Label ("Stop & Transcribe");
+         F.Dictation_Stop.Set_Always_Show_Image (True);
+
+         Gtk.Button.Gtk_New_From_Icon_Name
+           (F.Dictation_Cancel, "window-close-symbolic",
+            Gtk.Enums.Icon_Size_Button);
+         F.Dictation_Cancel.Set_Label ("Cancel Dictation");
+         F.Dictation_Cancel.Set_Always_Show_Image (True);
+
          Gtk.Label.Gtk_New (F.Dictation_Label, "");
          F.Dictation_Label.Set_Xalign (0.0);
          F.Dictation_Label.Set_Line_Wrap (True);
