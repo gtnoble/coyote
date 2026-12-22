@@ -12,10 +12,10 @@ package body Coyote_Dictation_Jobs is
    protected Job is
       procedure Begin_Job
         (Initial : Phase; Model : String; Require_ZDR : Boolean;
-         Accepted : out Boolean);
+         Config : Speech.Client_Config; Accepted : out Boolean);
       entry Next
         (Initial : out Phase; Model : out Unbounded_String;
-         Require_ZDR : out Boolean);
+         Require_ZDR : out Boolean; Config : out Speech.Client_Config);
       function Current return Phase;
       procedure Advance (From, To : Phase);
       procedure Cancel;
@@ -32,6 +32,7 @@ package body Coyote_Dictation_Jobs is
       Pending : Boolean := False;
       Selected : Unbounded_String;
       Selected_ZDR : Boolean := True;
+      Selected_Config : Speech.Client_Config := Speech.Default_Client_Config;
       Cached_Models : Speech.Refresh_Result;
       Message : Unbounded_String;
       Committed : Boolean := False;
@@ -41,7 +42,7 @@ package body Coyote_Dictation_Jobs is
    protected body Job is
       procedure Begin_Job
         (Initial : Phase; Model : String; Require_ZDR : Boolean;
-         Accepted : out Boolean) is
+         Config : Speech.Client_Config; Accepted : out Boolean) is
       begin
          Accepted := State = Idle and then not Closed;
          if Accepted then
@@ -49,6 +50,7 @@ package body Coyote_Dictation_Jobs is
             Committed := False;
             Selected := To_Unbounded_String (Model);
             Selected_ZDR := Require_ZDR;
+            Selected_Config := Config;
             State := Initial;
             Pending := True;
          end if;
@@ -56,13 +58,15 @@ package body Coyote_Dictation_Jobs is
 
       entry Next
         (Initial : out Phase; Model : out Unbounded_String;
-         Require_ZDR : out Boolean)
+         Require_ZDR : out Boolean; Config : out Speech.Client_Config)
         when Pending is
       begin
          Pending := False;
          Initial := State;
          Model := Selected;
          Require_ZDR := Selected_ZDR;
+         Config := Selected_Config;
+         Selected_Config := Speech.Default_Client_Config;
       end Next;
 
       function Current return Phase is (State);
@@ -170,6 +174,7 @@ package body Coyote_Dictation_Jobs is
       Initial : Phase;
       Model : Unbounded_String;
       Require_ZDR : Boolean := True;
+      Config : Speech.Client_Config;
       function Before_Upload return Boolean;
       function Before_Upload return Boolean is
          Allowed : Boolean;
@@ -184,7 +189,7 @@ package body Coyote_Dictation_Jobs is
          or
             terminate;
          end select;
-         Job.Next (Initial, Model, Require_ZDR);
+         Job.Next (Initial, Model, Require_ZDR, Config);
          begin
             case Initial is
                when Loading_Models =>
@@ -221,6 +226,7 @@ package body Coyote_Dictation_Jobs is
                         if Job.Current = Checking_Route then
                            Speech.Transcribe
                              (WAV, To_String (Model), Reply, Flag'Access,
+                              Config => Config,
                               Before_Upload => Before_Upload'Access,
                               Require_ZDR => Require_ZDR);
                            if Reply.Ok then
@@ -248,6 +254,7 @@ package body Coyote_Dictation_Jobs is
                Job.Finish (Failed, To_Unbounded_String
                  ("Dictation could not complete."));
          end;
+         Config := Speech.Default_Client_Config;
       end loop;
    end Worker;
 
@@ -255,17 +262,21 @@ package body Coyote_Dictation_Jobs is
 
    procedure Load_Models (Accepted : out Boolean) is
    begin
-      Job.Begin_Job (Loading_Models, "", True, Accepted);
+      Job.Begin_Job
+        (Loading_Models, "", True, Speech.Default_Client_Config, Accepted);
       if Accepted then
          Worker.Wake;
       end if;
    end Load_Models;
 
    procedure Start
-     (Model : String; Require_ZDR : Boolean; Accepted : out Boolean)
+     (Model : String;
+      Require_ZDR : Boolean;
+      Accepted : out Boolean;
+      Config : Speech.Client_Config := Speech.Default_Client_Config)
    is
    begin
-      Job.Begin_Job (Opening, Model, Require_ZDR, Accepted);
+      Job.Begin_Job (Opening, Model, Require_ZDR, Config, Accepted);
       if Accepted then
          Worker.Wake;
       end if;

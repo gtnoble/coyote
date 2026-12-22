@@ -114,6 +114,23 @@ void SDLCALL SDL_PauseAudioDevice(SDL_AudioDeviceID id, int pause)
     if (status != SDL_AUDIO_STOPPED) {
         status = pause ? SDL_AUDIO_PAUSED : SDL_AUDIO_PLAYING;
     }
+#ifdef DICTATION_WORKER_TEST
+    /* Emit on the worker thread when the armed device starts. */
+    if (status == SDL_AUDIO_PLAYING) {
+        const char *size = getenv("COYOTE_TEST_PCM_BYTES");
+        char *end;
+        unsigned long count;
+        static Uint8 samples[1920000];
+
+        assert(size);
+        count = strtoul(size, &end, 10);
+        assert(end != size && !*end && count > 0 && count < sizeof samples);
+        for (unsigned long i = 0; i < count; ++i) {
+            samples[i] = (Uint8)(i % 251);
+        }
+        spec.callback(spec.userdata, samples, (int)count);
+    }
+#endif
 }
 
 SDL_AudioStatus SDLCALL SDL_GetAudioDeviceStatus(SDL_AudioDeviceID id)

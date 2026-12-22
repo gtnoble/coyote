@@ -6,12 +6,13 @@ with Coyote_Utils;
 with GNATCOLL.Coders;
 with GNATCOLL.Coders.Base64;
 with GNATCOLL.JSON; use GNATCOLL.JSON;
+with GNATCOLL.Strings_Impl;
 with LLM.HTTP;
 with LLM.Settings;
 
 package body LLM.Transcription is
    use type LLM.Tools.Abort_Flag_Access;
-   Malformed, Too_Large : exception;
+   Malformed, Too_Large, Encoding_Canceled : exception;
 
    type ZDR_Match is record
       Found : Boolean := False;
@@ -30,7 +31,9 @@ package body LLM.Transcription is
    function Valid_Id (Id : String; Maximum : Positive) return Boolean;
    function Valid_Config (Config : Client_Config) return Boolean;
    function Aborted (Flag : LLM.Tools.Abort_Flag_Access) return Boolean;
-   function Base64 (Data : String) return String;
+   function Base64
+     (Data : String; Flag : LLM.Tools.Abort_Flag_Access) return UTF8_XString
+     with Pre => Data'Length in 1 .. Max_WAV_Bytes;
    function Get_JSON
      (Config : Client_Config; Path : String;
       Flag : LLM.Tools.Abort_Flag_Access) return JSON_Value;
@@ -108,27 +111,65 @@ package body LLM.Transcription is
    function Aborted (Flag : LLM.Tools.Abort_Flag_Access) return Boolean is
      (Flag /= null and then Flag.Requested);
 
-   function Base64 (Data : String) return String is
+   function Base64
+     (Data : String; Flag : LLM.Tools.Abort_Flag_Access) return UTF8_XString
+   is
       package Codec renames GNATCOLL.Coders.Base64;
-      Encoder : Codec.Encoder_Type;
-      Input : Stream_Element_Array (1 .. Stream_Element_Offset (Data'Length));
-      Output : Stream_Element_Array (1 .. 4 * ((Input'Length + 2) / 3));
-      In_Last, Out_Last : Stream_Element_Offset;
+      --  Full chunks end on a Base64 group boundary, so only the last
+      --  call needs Finish. Leave room for the codec to finish even when
+      --  the last chunk produces exactly Encoded_Chunk_Size bytes.
+      Input_Chunk_Size   : constant := 3 * 4_096;
+      Encoded_Chunk_Size : constant := 4 * (Input_Chunk_Size / 3);
+      Encoded_Length : constant GNATCOLL.Strings_Impl.String_Size :=
+        GNATCOLL.Strings_Impl.String_Size (4 * ((Data'Length + 2) / 3));
+      Encoder  : Codec.Encoder_Type;
+      Input    : Stream_Element_Array (1 .. Input_Chunk_Size);
+      Output   : Stream_Element_Array (1 .. Encoded_Chunk_Size + 1);
+      Chunk    : String (1 .. Encoded_Chunk_Size);
+      Result   : UTF8_XString;
+      Consumed : Natural := 0;
    begin
-      for I in Input'Range loop
-         Input (I) := Character'Pos (Data (Data'First + Integer (I) - 1));
-      end loop;
+      Result.Reserve (Encoded_Length);
       Codec.Initialize (Encoder);
-      Codec.Transcode
-        (Encoder, Input, In_Last, Output, Out_Last, GNATCOLL.Coders.Finish);
-      if In_Last /= Input'Last or else Out_Last /= Output'Last then
-         raise Malformed;
-      end if;
-      return Result : String (1 .. Integer (Out_Last)) do
-         for I in Result'Range loop
-            Result (I) := Character'Val (Output (Stream_Element_Offset (I)));
-         end loop;
-      end return;
+      Encode_Chunks :
+      while Consumed < Data'Length loop
+         if Aborted (Flag) then
+            raise Encoding_Canceled;
+         end if;
+         Encode_Chunk :
+         declare
+            Count : constant Natural :=
+              Natural'Min (Input_Chunk_Size, Data'Length - Consumed);
+            Last_Chunk : constant Boolean := Consumed + Count = Data'Length;
+            In_Last  : Stream_Element_Offset;
+            Out_Last : Stream_Element_Offset;
+         begin
+            for I in 1 .. Stream_Element_Offset (Count) loop
+               Input (I) := Character'Pos
+                 (Data (Data'First + (Consumed + Integer (I) - 1)));
+            end loop;
+            Codec.Transcode
+              (Coder    => Encoder,
+               In_Data  => Input (1 .. Stream_Element_Offset (Count)),
+               In_Last  => In_Last,
+               Out_Data => Output,
+               Out_Last => Out_Last,
+               Flush    => (if Last_Chunk then GNATCOLL.Coders.Finish
+                            else GNATCOLL.Coders.No_Flush));
+            if In_Last /= Stream_Element_Offset (Count)
+              or else Out_Last /= Stream_Element_Offset (4 * ((Count + 2) / 3))
+              or else (Last_Chunk and then not Codec.Finished (Encoder))
+            then
+               raise Malformed;
+            end if;
+            for I in 1 .. Integer (Out_Last) loop
+               Chunk (I) := Character'Val (Output (Stream_Element_Offset (I)));
+            end loop;
+            Result.Append (Chunk (1 .. Integer (Out_Last)));
+            Consumed := Consumed + Count;
+         end Encode_Chunk;
+      end loop Encode_Chunks;
+      return Result;
    end Base64;
 
    function Get_JSON
@@ -772,7 +813,7 @@ package body LLM.Transcription is
          Audio : constant JSON_Value := Create_Object;
       begin
          Audio.Set_Field ("format", "wav");
-         Audio.Set_Field ("data", Base64 (WAV_Bytes));
+         Audio.Set_Field ("data", Create (Base64 (WAV_Bytes, Abort_Check)));
          Req.Set_Field ("model", Model_Id);
          Req.Set_Field ("input_audio", Audio);
          if Require_ZDR then
@@ -826,6 +867,8 @@ package body LLM.Transcription is
          Result.Ok := True;
       end;
    exception
+      when Encoding_Canceled =>
+         Fail (Canceled, "Dictation canceled; no audio uploaded.");
       when E : HTTP.Curl_Error =>
          if Overflow then
             Fail (Response_Too_Large, "Transcription response exceeded the size limit.");

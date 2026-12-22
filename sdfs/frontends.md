@@ -1,5 +1,17 @@
 # Component Development Log — Frontends
 
+## 2026-12-22 — Bound dictation encoding stack use
+
+Transcription now encodes the WAV in fixed-size chunks and reserves the full
+Base64 output capacity in a managed heap string. The worker stack and recording
+limit are unchanged. Encoding observes cancellation between chunks, and the
+existing upload authorization gate and routing policy remain in force.
+
+Both development builds and the full Xvfb AUnit suite (1273/1273) passed. The
+native fake-device check passed, and the real-worker loopback check verified
+byte-for-byte WAV uploads at a chunk boundary, for both padding lengths, and
+at 1,920,042 WAV bytes. Live audio and provider qualification remain open.
+
 ## 2026-12-22 — GTK dictation button icons
 
 The composer displays a microphone for `Dictate`, a page and pencil for

@@ -47,6 +47,19 @@ persistence including legacy ZDR-on migration, and modal picker opening. They do
 sound backend or live OpenRouter requests. See the
 [dictation plan](openrouter-dictation-plan.md) for the separate live gates.
 
+After building the test project, run this worker regression from the
+repository root:
+
+```sh
+python3 test/tools/check-dictation-worker.py
+```
+
+On Linux it uses Python 3, a C11 compiler, SDL2 development headers, and
+loopback TCP. It runs `test/bin/dictation_worker_test` with fake SDL, and
+compares the exact uploaded WAV at a Base64 chunk boundary, for both padding
+lengths, and just below the recording limit. It uses no real microphone or
+provider credentials and does not change production worker stack size.
+
 ### Offline HTTP timeout lifecycle (PCR-126)
 
 After `alr build --development` from the repository root, run:

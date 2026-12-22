@@ -10,7 +10,7 @@ project Coyote_Test is
                  "help_test_worker.adb", "notify_test_worker.adb",
                  "signal_shutdown_worker.adb", "gtk_interaction_worker.adb",
                  "session_publication_worker.adb",
-                 "executable_path_worker.adb");
+                 "executable_path_worker.adb", "dictation_worker_test.adb");
 
    package Compiler is
       for Default_Switches ("Ada") use Coyote_Test_Config.Ada_Compiler_Switches;

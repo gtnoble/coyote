@@ -9,8 +9,13 @@ package Coyote_Dictation_Jobs is
 
    function Current return Phase;
    procedure Load_Models (Accepted : out Boolean);
+   --  Config defaults to production; tests may supply explicit loopback.
    procedure Start
-     (Model : String; Require_ZDR : Boolean; Accepted : out Boolean);
+     (Model : String;
+      Require_ZDR : Boolean;
+      Accepted : out Boolean;
+      Config : LLM.Transcription.Client_Config :=
+        LLM.Transcription.Default_Client_Config);
    procedure Stop;
    procedure Cancel;
    --  Thread-safe; reject new jobs, cancel work and discard pending results.
