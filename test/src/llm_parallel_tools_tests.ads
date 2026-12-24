@@ -17,8 +17,8 @@ package LLM_Parallel_Tools_Tests is
 
    --  A slow and fast grouped tool run concurrently; both start before either
    --  finishes, the fast tool's end event is emitted first, and persisted
-   --  results retain call order.  Also checks that run_group is stripped from
-   --  the arguments passed to the executor.
+   --  results retain call order.  Also checks that run_group remains visible
+   --  in start-event arguments while the worker strips it before execution.
    procedure Test_Parallel_Tools_Run_Concurrently (T : in out Test);
 
    --  Abort is requested while two grouped tools are running; the agent ends

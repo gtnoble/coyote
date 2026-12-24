@@ -404,7 +404,7 @@ package body LLM_Parallel_Tools_Tests is
       Old_Url         : constant String :=
         Ada.Environment_Variables.Value ("COYOTE_OPENROUTER_BASE_URL", "");
       Trace          : Trace_Log;
-      Stripped_Ok    : Boolean := True;
+      Display_Groups_Ok : Boolean := True;
 
       procedure Record_Event (E : LLM.Events.Agent_Event'Class) is
       begin
@@ -415,9 +415,9 @@ package body LLM_Parallel_Tools_Tests is
             begin
                Append_Trace (Trace, Trace_Start, Event.Tool_Call_Id);
                if Ada.Strings.Fixed.Index
-                 (To_String (Event.Args_Json), "run_group") > 0
+                 (To_String (Event.Args_Json), "run_group") = 0
                then
-                  Stripped_Ok := False;
+                  Display_Groups_Ok := False;
                end if;
             end;
          elsif E in LLM.Events.Tool_Execution_Running_Event then
@@ -566,8 +566,8 @@ package body LLM_Parallel_Tools_Tests is
          "Start events should precede all running events, and both"
          & " grouped tools should start before either finishes");
       Assert
-        (Stripped_Ok,
-         "run_group should be stripped from tool arguments before execution");
+        (Display_Groups_Ok,
+         "run_group should remain visible in start event arguments");
       Assert
         (Messages.Length = 5,
          "Expected user, assistant tool batch, two results, and reply");
@@ -1019,7 +1019,7 @@ package body LLM_Parallel_Tools_Tests is
       Before         : Ada.Real_Time.Time;
       After          : Ada.Real_Time.Time;
       Trace          : Trace_Log;
-      Stripped_Ok    : Boolean           := True;
+      Display_Groups_Ok : Boolean       := True;
       Server_Stopped : Boolean           := False;
       Home_Was_Set   : constant Boolean  :=
         Ada.Environment_Variables.Exists ("HOME");
@@ -1043,9 +1043,9 @@ package body LLM_Parallel_Tools_Tests is
             begin
                Append_Trace (Trace, Trace_Start, Event.Tool_Call_Id);
                if Ada.Strings.Fixed.Index
-                 (To_String (Event.Args_Json), "run_group") > 0
+                 (To_String (Event.Args_Json), "run_group") = 0
                then
-                  Stripped_Ok := False;
+                  Display_Groups_Ok := False;
                end if;
             end;
          elsif E in LLM.Events.Tool_Execution_Running_Event then
@@ -1247,8 +1247,8 @@ package body LLM_Parallel_Tools_Tests is
          & " order regardless of call-list order");
 
       Assert
-        (Stripped_Ok,
-         "run_group should be stripped from tool arguments before execution");
+        (Display_Groups_Ok,
+         "run_group should remain visible in start event arguments");
 
       --  Groups are serialized: group 2 (0.35 s) + group 5 (0.15 s) must
       --  take at least ~0.5 s, while parallel groups would finish faster.
@@ -1300,7 +1300,7 @@ package body LLM_Parallel_Tools_Tests is
       Before         : Ada.Real_Time.Time;
       After          : Ada.Real_Time.Time;
       Trace          : Trace_Log;
-      Stripped_Ok    : Boolean           := True;
+      Display_Groups_Ok : Boolean       := True;
       Server_Stopped : Boolean           := False;
       Home_Was_Set   : constant Boolean  :=
         Ada.Environment_Variables.Exists ("HOME");
@@ -1323,11 +1323,11 @@ package body LLM_Parallel_Tools_Tests is
                  LLM.Events.Tool_Execution_Start_Event (E);
             begin
                Append_Trace (Trace, Trace_Start, Event.Tool_Call_Id);
-               if To_String (Event.Tool_Call_Id) = "call_x1"
+               if To_String (Event.Tool_Call_Id) /= "call_x2"
                  and then Ada.Strings.Fixed.Index
-                   (To_String (Event.Args_Json), "run_group") > 0
+                   (To_String (Event.Args_Json), "run_group") = 0
                then
-                  Stripped_Ok := False;
+                  Display_Groups_Ok := False;
                end if;
             end;
          elsif E in LLM.Events.Tool_Execution_Running_Event then
@@ -1496,8 +1496,8 @@ package body LLM_Parallel_Tools_Tests is
          & " order with no overlap");
 
       Assert
-        (Stripped_Ok,
-         "Positive run_group should be stripped before execution");
+        (Display_Groups_Ok,
+         "run_group fields should remain visible in start event arguments");
 
       Assert
         (Elapsed (Before, After) > 0.85,

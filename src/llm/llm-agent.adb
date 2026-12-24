@@ -235,20 +235,25 @@ package body LLM.Agent is
             Is_Error   := True;
             Status     := LLM.Tools.Shell.Aborted;
          elsif To_String (My_Tool.Tool_Name) = "shell" then
-            LLM.Tools.Shell.Execute_With_Status
-              (Args_Json       => To_String (My_Tool.Arguments_Json),
-               Result          => Result,
-               Media_Type      => Media_Type,
-               Is_Error        => Is_Error,
-               Status          => Status,
-               Abort_Flg       => Abort_Flg,
-               Sandbox_Profile => To_String (Sandbox_Profile.all),
-               Canvas_Target   => Canvas_Target.all,
-               Archive_Directory => LLM.Tool_Capture.New_Directory
-                 (To_String (Archive_Root_Path)),
-               Preview_Limit =>
-                 LLM.Tools.Temp_File.Result_Threshold (Context_Window),
-               Capture => Capture);
+            declare
+               Exec_Args : constant String :=
+                 Strip_Run_Group (To_String (My_Tool.Arguments_Json));
+            begin
+               LLM.Tools.Shell.Execute_With_Status
+                 (Args_Json       => Exec_Args,
+                  Result          => Result,
+                  Media_Type      => Media_Type,
+                  Is_Error        => Is_Error,
+                  Status          => Status,
+                  Abort_Flg       => Abort_Flg,
+                  Sandbox_Profile => To_String (Sandbox_Profile.all),
+                  Canvas_Target   => Canvas_Target.all,
+                  Archive_Directory => LLM.Tool_Capture.New_Directory
+                    (To_String (Archive_Root_Path)),
+                  Preview_Limit =>
+                    LLM.Tools.Temp_File.Result_Threshold (Context_Window),
+                  Capture => Capture);
+            end;
          else
             --  The model called a tool name that is not registered.
             Result     :=
@@ -1471,14 +1476,13 @@ package body LLM.Agent is
                      Args_Json : constant String  :=
                        To_String (Update.Delta_Text);
                      Group : constant Natural := Extract_Run_Group (Args_Json);
-                     Cleaned   : constant String  :=
-                       (if Group > 0 then Strip_Run_Group (Args_Json)
-                        else Args_Json);
                   begin
+                     --  Retain raw arguments for display events; the worker
+                     --  strips run_group before invoking the executor.
                      Pending_Tools.Append
                        ((Tool_Call_Id   => Update.Tool_Call_Id,
                          Tool_Name      => Update.Tool_Name,
-                         Arguments_Json => To_Unbounded_String (Cleaned),
+                         Arguments_Json => To_Unbounded_String (Args_Json),
                          Run_Group      => Group));
                   end;
                end if;
