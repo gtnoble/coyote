@@ -1,9 +1,9 @@
---  LLM_Parallel_Tools_Tests — AUnit tests for parallel tool-call execution.
+--  LLM_Parallel_Tools_Tests — AUnit tests for run_group tool-call execution.
 --
---  These tests verify that when the agent receives multiple tool calls in a
---  single assistant turn they are dispatched in parallel rather than
---  sequentially, and that abort during a parallel batch leaves session history
---  in a valid state.
+--  These tests verify execution ordering: ungrouped and mixed batches run
+--  sequentially in call order, grouped tools overlap within a group, groups
+--  run in ascending group-number order with a barrier between groups, and
+--  abort/cancellation leaves session history in a valid state.
 --
 --  Project: coyote
 
@@ -15,20 +15,38 @@ package LLM_Parallel_Tools_Tests is
 
    type Test is new AUnit.Test_Fixtures.Test_Fixture with null record;
 
-   --  A slow and fast grouped tool run concurrently; the fast tool's end
-   --  event must be emitted first while persisted results retain call order.
+   --  A slow and fast grouped tool run concurrently; both start before either
+   --  finishes, the fast tool's end event is emitted first, and persisted
+   --  results retain call order.  Also checks that run_group is stripped from
+   --  the arguments passed to the executor.
    procedure Test_Parallel_Tools_Run_Concurrently (T : in out Test);
 
-   --  Abort is requested while two tools are running; the agent ends with
-   --  Was_Aborted = True and only the user prompt is persisted.
+   --  Abort is requested while two grouped tools are running; the agent ends
+   --  with Was_Aborted = True and persists user, assistant, and tool results.
    procedure Test_Parallel_Abort_During_Batch (T : in out Test);
 
-   --  Two tools without run_group execute sequentially (default behaviour).
+   --  Two tools without run_group execute sequentially in call order; each
+   --  tool's running event precedes its end event and the next tool starts
+   --  only after the previous tool ends.
    procedure Test_Tools_Run_Sequentially_By_Default (T : in out Test);
 
-   --  Three tools in two groups: group 1 runs first in parallel, then
-   --  group 2 runs in parallel after group 1 completes.
+   --  Calls in groups 2, 5, and 7 (listed out of order) run in ascending
+   --  group order: both group-2 calls overlap, group 5 starts only after both
+   --  group-2 calls end, and group 7 starts only after group 5 ends.
    procedure Test_Tools_Run_In_Group_Order (T : in out Test);
+
+   --  A mixed batch (some calls grouped, some lacking or carrying invalid
+   --  run_group values) falls back to sequential execution in call order.
+   procedure Test_Mixed_Group_And_Ungrouped_Run_Sequentially
+     (T : in out Test);
+
+   --  Two calls in the same group rendezvous through marker files; neither
+   --  can succeed unless both execute concurrently.
+   procedure Test_Grouped_Tools_Overlap_With_Rendezvous (T : in out Test);
+
+   --  Aborting during the first ungrouped call must skip later calls in the
+   --  batch rather than executing them.
+   procedure Test_Sequential_Abort_Skips_Remaining_Tools (T : in out Test);
 
    --  A batch larger than the former 64-entry limit can cancel its final
    --  queued tool, preserve the note, and release the ID for a later batch.
